@@ -124,53 +124,184 @@
   }
 }
 
-/* Several banners (an account problem, an update) stack with a small gap. */
-.bannerStack {
+/* Slim notices: an account problem count and a Companion update, one line each. */
+.noticeStack {
   display: grid;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
   gap: 10px;
+  width: min(1080px, 100%);
+  margin-inline: auto;
+  padding: 7px 8px 7px 14px;
+  border: 1px solid rgba(183, 130, 8, 0.28);
+  border-radius: 11px;
+  background: rgba(250, 204, 21, 0.08);
+  color: #111827;
+  font-size: 13px;
 }
 
-/* An account whose daily check failed: red, so it's not mistaken for news. */
-.bannerProblem {
-  border-color: rgba(185, 67, 80, 0.34);
-  background: linear-gradient(135deg, rgba(254, 226, 226, 0.75), rgba(255, 255, 255, 0.96));
-  box-shadow: 0 8px 24px rgba(185, 67, 80, 0.08);
+.noticeProblem {
+  display: grid;
+  gap: 0;
+  border-color: rgba(185, 67, 80, 0.22);
+  background: rgba(254, 226, 226, 0.4);
 }
 
-.bannerProblem .bannerIcon {
-  background: linear-gradient(135deg, #e0656f, #b94350);
+.noticeHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
-button.bannerAction {
+.noticeIcon {
+  flex: 0 0 auto;
+  color: #b78208;
+}
+
+.noticeProblem .noticeIcon {
+  color: #b94350;
+}
+
+.noticeText {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: #4b5563;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.noticeText strong {
+  color: #111827;
+}
+
+.noticeToggle {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 0;
   border: 0;
+  color: #111827;
+  background: transparent;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
-  font-family: inherit;
 }
 
-button.bannerAction:disabled {
+.noticeHint {
+  color: #7c8796;
+  font-size: 12px;
+}
+
+.chevronOpen {
+  transform: rotate(180deg);
+}
+
+.noticeAction,
+.problemAction {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  border-radius: 8px;
+  color: #111827;
+  background: #fff;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.problemAction:disabled {
   cursor: default;
-  opacity: 0.75;
+  opacity: 0.7;
 }
 
-.bannerLink {
+.noticeLink {
   flex: 0 0 auto;
   color: #374151;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 700;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.bannerNote {
+.noticeDismiss {
+  display: grid;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  place-items: center;
+  color: #7c8796;
+  background: transparent;
+  cursor: pointer;
+}
+
+.noticeDismiss:hover {
+  color: #111827;
+  background: rgba(15, 23, 42, 0.06);
+}
+
+.problemList {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0 2px 25px;
+  padding: 6px 0 0;
+  border-top: 1px solid rgba(185, 67, 80, 0.14);
+  list-style: none;
+}
+
+.problemRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 34px;
+}
+
+.problemName {
+  flex: 0 0 170px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.problemWhy {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: #5b6574;
+}
+
+.problemNote {
   flex: 0 0 auto;
   color: #5b6574;
   font-size: 12.5px;
 }
 
 .spin {
-  animation: bannerSpin 0.9s linear infinite;
+  animation: noticeSpin 0.9s linear infinite;
 }
 
-@keyframes bannerSpin {
+@keyframes noticeSpin {
   to { transform: rotate(360deg); }
+}
+
+@media (max-width: 780px) {
+  .noticeHint { display: none; }
+  .noticeText { white-space: normal; }
+  .problemRow { flex-wrap: wrap; gap: 4px 10px; padding: 4px 0; }
+  .problemName { flex-basis: 100%; }
 }
