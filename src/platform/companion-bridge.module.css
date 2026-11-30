@@ -123,3 +123,54 @@
     justify-content: center;
   }
 }
+
+/* Several banners (an account problem, an update) stack with a small gap. */
+.bannerStack {
+  display: grid;
+  gap: 10px;
+}
+
+/* An account whose daily check failed: red, so it's not mistaken for news. */
+.bannerProblem {
+  border-color: rgba(185, 67, 80, 0.34);
+  background: linear-gradient(135deg, rgba(254, 226, 226, 0.75), rgba(255, 255, 255, 0.96));
+  box-shadow: 0 8px 24px rgba(185, 67, 80, 0.08);
+}
+
+.bannerProblem .bannerIcon {
+  background: linear-gradient(135deg, #e0656f, #b94350);
+}
+
+button.bannerAction {
+  border: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+button.bannerAction:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+
+.bannerLink {
+  flex: 0 0 auto;
+  color: #374151;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.bannerNote {
+  flex: 0 0 auto;
+  color: #5b6574;
+  font-size: 12.5px;
+}
+
+.spin {
+  animation: bannerSpin 0.9s linear infinite;
+}
+
+@keyframes bannerSpin {
+  to { transform: rotate(360deg); }
+}

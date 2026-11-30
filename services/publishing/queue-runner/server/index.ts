@@ -119,6 +119,7 @@ import {
   publishingAttentionNotice,
   withAccountPage,
 } from "./services/publisher.js";
+import { AccountCheckError, checkAccountReady } from "./services/account-check.js";
 import { collectYoutubeComments } from "../../../../src/platform/social-inbox/youtube-collector.js";
 import { collectLinkedinActivity } from "../../../../src/platform/social-inbox/linkedin-collector.js";
 import { collectXMentions } from "../../../../src/platform/social-inbox/x-collector.js";
@@ -219,7 +220,16 @@ type CentralInboxJob = {
   payload: { kind?: string; unansweredOnly?: boolean };
 };
 
-type CentralCompanionJob = CentralPublishingJob | CentralScrapingJob | CentralInboxJob;
+// The daily account check: sign in and open the post window, post nothing.
+type CentralAccountCheckJob = {
+  id: string;
+  type: "check.account";
+  platform: string;
+  accountId: string;
+  payload: Record<string, unknown>;
+};
+
+type CentralCompanionJob = CentralPublishingJob | CentralScrapingJob | CentralInboxJob | CentralAccountCheckJob;
 
 let centralPollingTimer: NodeJS.Timeout | null = null;
 let centralPollInFlight = false;
@@ -719,6 +729,24 @@ async function runCentralInboxJob(pairing: CentralCompanionPairing, job: Central
   }
 }
 
+async function runCentralAccountCheck(pairing: CentralCompanionPairing, job: CentralAccountCheckJob) {
+  const platform = job.platform as PlatformUpload["platform"];
+  try {
+    await updateCentralJobStatus(pairing, job.id, "running", "Checking the account is ready to post.", false, { stage: "checking" });
+    const steps = await withAccountPage(job.accountId, pairing.workspaceId, (page) => checkAccountReady(page, platform), "Daily check: signing in and opening the post window (nothing is posted)");
+    await updateCentralJobStatus(pairing, job.id, "success", "Signed in, and the post window opens.", false, { stage: "complete" }, {
+      ok: true, steps, checkedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const step = error instanceof AccountCheckError ? error.step : /sign|log ?in|connect/i.test(message) ? "signed_in" : "";
+    const code = error instanceof AccountCheckError ? error.code : /already busy/i.test(message) ? "account_busy" : "check_failed";
+    await updateCentralJobStatus(pairing, job.id, "failed", message.slice(0, 500), false, {}, null, {
+      code, step, message: message.slice(0, 500),
+    }).catch(() => undefined);
+  }
+}
+
 async function runCentralScrapingJob(
   pairing: CentralCompanionPairing,
   job: CentralScrapingJob,
@@ -821,10 +849,14 @@ async function pollCentralWorkspaceCompanion() {
     const publishing = (jobs || []).filter((job): job is CentralPublishingJob => job.type === "publish");
     const scraping = (jobs || []).filter((job): job is CentralScrapingJob => job.type === "scrape.instagram" || job.type === "scrape.facebook");
     const inbox = (jobs || []).filter((job): job is CentralInboxJob => job.type === "collect.inbox");
+    const checks = (jobs || []).filter((job): job is CentralAccountCheckJob => job.type === "check.account");
     await Promise.all([
       runCentralPublishingJobs(pairing, publishing),
       (async () => { for (const job of scraping) await runCentralScrapingJob(pairing, job); })(),
-      (async () => { for (const job of inbox) await runCentralInboxJob(pairing, job); })(),
+      (async () => {
+        for (const job of inbox) await runCentralInboxJob(pairing, job);
+        for (const job of checks) await runCentralAccountCheck(pairing, job);
+      })(),
     ]);
   } catch (error) {
     // A network outage is normal while the server is unavailable. The next

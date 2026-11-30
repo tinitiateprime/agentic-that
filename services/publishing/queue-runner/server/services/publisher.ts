@@ -364,13 +364,14 @@ export async function withAccountPage<T>(
   accountId: string,
   workspaceId: string | undefined,
   work: (page: Page, session: PublishingBrowserSession) => Promise<T>,
+  detail = "Checking new comments (read-only)",
 ): Promise<T> {
   const account = await getPublishingAccount(accountId, workspaceId);
   if (!account) throw new Error("This account isn't on this Companion. Connect it here first.");
   if (!account.credentialConfigured) throw new Error(`${account.displayName} needs to be connected again in the Companion.`);
   const session = await launchAccountBrowser(account, "publish");
   try {
-    await session.update({ state: "opening", detail: "Checking new comments (read-only)" }).catch(() => undefined);
+    await session.update({ state: "opening", detail }).catch(() => undefined);
     return await work(session.page, session);
   } finally {
     await session.close().catch(() => undefined);

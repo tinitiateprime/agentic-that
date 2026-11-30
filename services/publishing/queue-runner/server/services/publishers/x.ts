@@ -185,7 +185,7 @@ async function getLoginError(page: Page) {
   return null;
 }
 
-async function openPostComposer(page: Page) {
+export async function openPostComposer(page: Page) {
   console.log("Opening X post composer...");
   await dismissXInterruptions(page);
   const composeButton = await waitForVisible([

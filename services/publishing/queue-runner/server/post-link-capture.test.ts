@@ -24,6 +24,30 @@ test("reads the new Instagram post", () => {
   assert.equal(postLinkFromCreateReply("instagram", reply), "https://www.instagram.com/p/DFx_Ab-12cd/");
 });
 
+test("recognises X and LinkedIn create-post requests", () => {
+  assert.equal(isCreatePostRequest("x", "https://x.com/i/api/graphql/abc123/CreateTweet", "POST", "{}"), true);
+  assert.equal(isCreatePostRequest("x", "https://x.com/i/api/graphql/abc123/CreateNoteTweet?x=1", "POST", "{}"), true);
+  assert.equal(isCreatePostRequest("x", "https://x.com/i/api/graphql/abc123/CreateTweetDownvote", "POST", "{}"), false);
+  assert.equal(isCreatePostRequest("x", "https://x.com/i/api/graphql/abc123/HomeTimeline", "POST", "{}"), false);
+  assert.equal(isCreatePostRequest("linkedin", "https://www.linkedin.com/voyager/api/graphql?action=execute&queryId=voyagerContentcreationDashShares.9f1c", "POST", "{}"), true);
+  assert.equal(isCreatePostRequest("linkedin", "https://www.linkedin.com/voyager/api/contentcreation/normShares", "POST", "{}"), true);
+  assert.equal(isCreatePostRequest("linkedin", "https://www.linkedin.com/voyager/api/feed/updates", "POST", "{}"), false);
+});
+
+test("reads the new X post, not the author's id", () => {
+  const reply = '{"data":{"create_tweet":{"tweet_results":{"result":{"rest_id":"2127274049244180714","core":{"user_results":{"result":{"rest_id":"1500000000000000000"}}}}}}}}';
+  assert.equal(postLinkFromCreateReply("x", reply), "https://x.com/i/status/2127274049244180714");
+  const typed = '{"data":{"notetweet_create":{"tweet_results":{"result":{"__typename":"Tweet","rest_id":"2127274049244180999"}}}}}';
+  assert.equal(postLinkFromCreateReply("x", typed), "https://x.com/i/status/2127274049244180999");
+  assert.equal(postLinkFromCreateReply("x", '{"errors":[{"message":"duplicate"}]}'), "");
+});
+
+test("reads the new LinkedIn post, preferring its activity", () => {
+  const reply = '{"value":{"entityUrn":"urn:li:share:7533039865123456789","updateUrn":"urn:li:activity:7533039866184552448"}}';
+  assert.equal(postLinkFromCreateReply("linkedin", reply), "https://www.linkedin.com/feed/update/urn:li:activity:7533039866184552448/");
+  assert.equal(postLinkFromCreateReply("linkedin", '{"value":{"urn":"urn:li:ugcPost:7533039865123456700"}}'), "https://www.linkedin.com/feed/update/urn:li:ugcPost:7533039865123456700/");
+});
+
 test("reads the new Facebook post from its url, or its id", () => {
   const withUrl = 'for (;;);{"data":{"story_create":{"story":{"id":"Uzpf","url":"https:\\/\\/www.facebook.com\\/agent01\\/posts\\/pfbid02abcXYZ","legacy_story_hideable_id":"1"}}}}';
   assert.equal(postLinkFromCreateReply("facebook", withUrl), "https://www.facebook.com/agent01/posts/pfbid02abcXYZ");

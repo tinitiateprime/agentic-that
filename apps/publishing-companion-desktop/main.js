@@ -453,6 +453,36 @@ function automaticUpdateBuild() {
   return process.platform === "darwin";
 }
 
+// The newest released Companion, from the website. Builds that can't update
+// themselves show it so the user knows fixes are waiting.
+let latestRelease = { version: "" };
+
+function versionNumbers(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(value || ""));
+  return match ? match.slice(1, 4).map(Number) : null;
+}
+
+function isNewerThanThisApp(value) {
+  const latest = versionNumbers(value);
+  const current = versionNumbers(APP_VERSION);
+  if (!latest || !current) return false;
+  for (let index = 0; index < 3; index += 1) {
+    if (latest[index] !== current[index]) return latest[index] > current[index];
+  }
+  return false;
+}
+
+async function checkLatestRelease() {
+  try {
+    const response = await fetch(`${DASHBOARD_ORIGIN}/api/companion-updates/latest`, { signal: AbortSignal.timeout(15_000) });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (versionNumbers(data?.version)) latestRelease = { version: String(data.version) };
+  } catch {
+    // Offline or the site is busy: try again on the next check.
+  }
+}
+
 function configureAutoUpdates() {
   if (!automaticUpdateBuild() || process.env.AGENTICTHAT_COMPANION_DISABLE_AUTO_UPDATE === "1") {
     setUpdateStatus("unsupported");
@@ -639,6 +669,8 @@ async function serviceStatus() {
       runtimeState,
       runtimeError,
       updateStatus,
+      latestVersion: latestRelease.version,
+      updateAvailable: isNewerThanThisApp(latestRelease.version),
       platform: process.platform,
       architecture: process.arch,
       operatingSystemName: DESKTOP_PLATFORM.name,
@@ -660,6 +692,8 @@ async function serviceStatus() {
       runtimeState,
       runtimeError,
       updateStatus,
+      latestVersion: latestRelease.version,
+      updateAvailable: isNewerThanThisApp(latestRelease.version),
       platform: process.platform,
       architecture: process.arch,
       operatingSystemName: DESKTOP_PLATFORM.name,
@@ -1686,6 +1720,10 @@ function registerIpc() {
     await globalThis.__AGENTICTHAT_SOCIAL_SEO_CONTROL__?.showWindow?.(provider);
     return true;
   });
+  ipcMain.handle("companion:open-download", () => {
+    void shell.openExternal(`${DASHBOARD_ORIGIN}/companion/download`);
+    return true;
+  });
   ipcMain.handle("companion:open-connections", () => {
     void shell.openExternal(PUBLISHING_CONNECTIONS_URL);
     return true;
@@ -1750,6 +1788,8 @@ if (started || !ownsSingleInstanceLock) {
     configureRuntimeEnvironment();
     installFileLogging();
     configureAutoUpdates();
+    void checkLatestRelease();
+    setInterval(() => void checkLatestRelease(), 3 * 60 * 60 * 1000).unref?.();
     registerIpc();
     createWindow();
     installPublishingDesktopHost();

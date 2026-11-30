@@ -810,7 +810,13 @@ function renderStatus(status) {
     applying: "Applying",
     error: "Check failed",
   };
-  byId("update-check").textContent = updateLabels[status.updateStatus] || "Checking";
+  byId("update-check").textContent = status.updateAvailable && status.updateStatus === "unsupported"
+    ? `Version ${status.latestVersion} available`
+    : updateLabels[status.updateStatus] || "Checking";
+  // QA builds can't update themselves: say when a newer Companion is out.
+  const notice = byId("update-notice");
+  notice.hidden = !status.updateAvailable || status.updateStatus !== "unsupported";
+  byId("update-notice-title").textContent = `Companion ${status.latestVersion} is available`;
   const consentGranted = status.publishingInteractionConsent === true;
   byId("permission-state").textContent = consentGranted ? "Workspace publishing allowed" : "Permission not granted";
   byId("permission-detail").textContent = consentGranted
@@ -952,6 +958,7 @@ byId("stop-scraping").addEventListener("click", async event => {
 });
 byId("empty-open-dashboard").addEventListener("click", () => api.openDashboard());
 byId("empty-open-connections").addEventListener("click", () => api.openConnections());
+byId("update-notice").addEventListener("click", () => api.openDownload());
 byId("open-data").addEventListener("click", () => api.openData());
 byId("open-logs").addEventListener("click", () => api.openLogs());
 byId("install-chrome").addEventListener("click", () => api.installChrome());

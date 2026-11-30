@@ -4,6 +4,7 @@ import Link from "next/link";
 import { BarChart3, BookUser, TrendingUp, ClipboardList, Globe2, Home, LogOut, Menu, MessageCircle, MessageCircleMore, MonitorDown, PhoneCall, PlugZap, Send, Settings2, SquarePen, Users, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CompanionBridgeBanner, CompanionBridgePill } from "./CompanionBridge";
+import CompanionUpdateBanner from "./CompanionUpdateBanner";
 import styles from "./product-shell.module.css";
 import { BrandSymbol } from "./BrandMark";
 import CompanySwitcher from "./CompanySwitcher";
@@ -245,6 +246,7 @@ export default function ProductShell({ user, active = "apps", companionBridge = 
 
       <div className={`${styles.productContent} ${onNavigate ? styles.hostContent : ""}`}>
         {companionBridge && <CompanionBridgeBanner />}
+        {companionBridge && <CompanionUpdateBanner />}
         {children}
       </div>
     </div>

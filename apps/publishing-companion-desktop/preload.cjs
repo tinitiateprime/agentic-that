@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld("publishingCompanion", {
   setLayout: layout => ipcRenderer.invoke("companion:set-layout", layout),
   openDashboard: () => ipcRenderer.invoke("companion:open-dashboard"),
   openConnections: () => ipcRenderer.invoke("companion:open-connections"),
+  openDownload: () => ipcRenderer.invoke("companion:open-download"),
   openSocialSeo: () => ipcRenderer.invoke("companion:open-social-seo"),
   showAiWindow: provider => ipcRenderer.invoke("companion:ai-show", provider),
   reloadDashboard: () => ipcRenderer.invoke("companion:reload-dashboard"),

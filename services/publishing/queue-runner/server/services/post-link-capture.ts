@@ -1,10 +1,12 @@
 import type { Page, Response } from "playwright-core";
 import type { PlatformUpload } from "../../shared/schema.js";
 
-// Instagram, Facebook and YouTube community posts show no link to the new post
-// on screen. The app's own reply to "create this post" carries the new post's
-// id, so the Companion listens for that reply while publishing. Read-only: it
-// only reads responses the page already receives and never sends anything.
+// The app's own reply to "create this post" carries the new post's id, so the
+// Companion listens for that reply while publishing (Instagram, Facebook,
+// YouTube community posts, X and LinkedIn). It gives the post's link where the
+// app shows none, and proves the post exists when the app's window doesn't
+// confirm it, so such a post is settled as published instead of "uncertain".
+// Read-only: it only reads responses the page already receives.
 
 type Platform = PlatformUpload["platform"];
 
@@ -27,6 +29,8 @@ export function isCreatePostRequest(platform: Platform, url: string, method: str
     const name = friendlyName(body);
     return /facebook\.com\/api\/graphql/i.test(url) && /mutation/i.test(name) && /composer|storycreate|publish/i.test(name);
   }
+  if (platform === "x") return /\/i\/api\/graphql\/[^/]+\/Create(Note)?Tweet(\?|$)/i.test(url);
+  if (platform === "linkedin") return /linkedin\.com\/voyager\/api\/.*(contentcreation|ContentcreationDashShares|normShares)/i.test(url);
   return false;
 }
 
@@ -47,6 +51,16 @@ export function postLinkFromCreateReply(platform: Platform, text: string): strin
     const id = /"(?:post_id|story_fbid)"\s*:\s*"(\d{6,})"/.exec(text)?.[1];
     return id ? `https://www.facebook.com/${id}` : "";
   }
+  if (platform === "x") {
+    // The new post's id sits right inside tweet_results (the author's id comes later).
+    const id = /"tweet_results"\s*:\s*\{\s*"result"\s*:\s*\{(?:\s*"__typename"\s*:\s*"Tweet"\s*,)?\s*"rest_id"\s*:\s*"(\d{5,})"/.exec(text)?.[1];
+    return id ? `https://x.com/i/status/${id}` : "";
+  }
+  if (platform === "linkedin") {
+    const urns = [...text.matchAll(/urn:li:(activity|share|ugcPost):(\d{6,})/g)];
+    const urn = urns.find((match) => match[1] === "activity") || urns[0];
+    return urn ? `https://www.linkedin.com/feed/update/urn:li:${urn[1]}:${urn[2]}/` : "";
+  }
   return "";
 }
 
@@ -59,13 +73,13 @@ export function watchPostLink(page: Page, platform: Platform) {
   let found = "";
   const seen: string[] = [];
   const pending = new Set<Promise<void>>();
-  const supported = platform === "youtube" || platform === "instagram" || platform === "facebook";
+  const supported = ["youtube", "instagram", "facebook", "x", "linkedin"].includes(platform);
 
   const onResponse = (response: Response) => {
     if (found) return;
     const url = response.url();
     // Only the app's own data endpoints; uploads and everything else are left alone.
-    if (!/\/youtubei\/v1\/backstage\/|\/api\/v1\/media\/configure|\/(api\/)?graphql/i.test(url)) return;
+    if (!/\/youtubei\/v1\/backstage\/|\/api\/v1\/media\/configure|\/(api\/)?graphql|\/voyager\/api\//i.test(url)) return;
     const request = response.request();
     const method = request.method();
     if (method !== "POST") return;

@@ -129,7 +129,7 @@ export async function workspaceActivityReport(principal, { days } = {}) {
            CASE WHEN jsonb_typeof(result.result->'results') = 'array' THEN jsonb_array_length(result.result->'results') END AS result_count
       FROM jobs job
       LEFT JOIN job_results result ON result.job_id = job.id
-     WHERE job.workspace_id = ${workspaceId} AND job.job_type <> 'publish' AND job.created_at >= ${since.toISOString()}
+     WHERE job.workspace_id = ${workspaceId} AND job.job_type IN ('scrape.instagram', 'scrape.facebook') AND job.created_at >= ${since.toISOString()}
      ORDER BY job.created_at DESC
      LIMIT 2000`;
   const messages = await sql`

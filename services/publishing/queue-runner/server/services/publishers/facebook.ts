@@ -270,7 +270,7 @@ async function waitForFacebookHome(page: Page) {
   if (!homeReady) throw new Error("Facebook home page did not become ready.");
 }
 
-async function clickWhatsOnYourMind(page: Page) {
+export async function clickWhatsOnYourMind(page: Page) {
   console.log("Clicking Facebook What's on your mind bar...");
   await dismissPostLoginPrompts(page);
   await blockNotificationPrompt(page);
@@ -332,7 +332,7 @@ async function updateSettingsIsVisible(page: Page) {
   return locatorIsVisible(updateSettingsDialog(page));
 }
 
-async function createPostComposerIsVisible(page: Page) {
+export async function createPostComposerIsVisible(page: Page) {
   return locatorIsVisible(createPostDialog(page));
 }
 
@@ -413,7 +413,7 @@ async function selectPublicAudience(page: Page) {
   }
 }
 
-async function waitForCreatePostComposerReady(page: Page) {
+export async function waitForCreatePostComposerReady(page: Page) {
   console.log("Checking Facebook audience screens...");
   const deadline = Date.now() + 60000;
 

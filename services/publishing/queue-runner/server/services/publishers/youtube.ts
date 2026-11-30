@@ -550,7 +550,7 @@ async function assertYouTubeKeptVideo(page: Page, videoId: string, overFifteenMi
   console.log("YouTube hasn't reported a problem with the video.");
 }
 
-async function openYouTubeCreateMenu(page: Page) {
+export async function openYouTubeCreateMenu(page: Page) {
   console.log("Opening YouTube Create menu...");
   await page.goto(YOUTUBE_HOME_URL, { timeout: 60000 });
   await page.waitForLoadState("domcontentloaded");
