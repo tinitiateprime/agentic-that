@@ -556,6 +556,42 @@ async function clickInstagramCaptionArea(page: Page) {
   throw new Error("Could not find Instagram caption area.");
 }
 
+const INSTAGRAM_CAPTION_BOX = [
+  '[role="dialog"] [contenteditable="true"][aria-label*="caption" i]',
+  '[role="dialog"] [role="textbox"][aria-label*="caption" i]',
+  '[role="dialog"] textarea[aria-label*="caption" i]',
+  '[role="dialog"] [contenteditable="true"]',
+  '[role="dialog"] textarea',
+].join(", ");
+
+const squash = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** Text in the composer's caption box(es); "" when none is found. */
+async function instagramCaptionBoxText(page: Page) {
+  const texts = await page.locator(INSTAGRAM_CAPTION_BOX).evaluateAll((boxes) => boxes.map((box) => (box as HTMLTextAreaElement).value ?? (box as HTMLElement).innerText ?? "")).catch(() => [] as string[]);
+  return texts.join(" ");
+}
+
+async function instagramCaptionBoxIsEmpty(page: Page) {
+  return !squash(await instagramCaptionBoxText(page));
+}
+
+/**
+ * Whether the caption is in the composer. The caption box itself is checked
+ * first: a short caption such as "profile" also matches Instagram's own
+ * labels elsewhere on the page, which are often hidden.
+ */
+export async function instagramCaptionShows(page: Page, preview: string): Promise<"shown" | "missing"> {
+  if (!preview) return "shown";
+  if (squash(await instagramCaptionBoxText(page)).includes(squash(preview))) return "shown";
+  const matches = page.locator('[role="dialog"]').getByText(preview, { exact: false });
+  const count = Math.min(await matches.count().catch(() => 0), 20);
+  for (let index = 0; index < count; index += 1) {
+    if (await matches.nth(index).isVisible().catch(() => false)) return "shown";
+  }
+  return "missing";
+}
+
 async function fillInstagramCaption(page: Page, caption: string) {
   const text = caption.trim();
   if (!text) return;
@@ -577,16 +613,19 @@ async function fillInstagramCaption(page: Page, caption: string) {
   await page.waitForTimeout(250);
 
   const preview = text.replace(/\s+/g, " ").trim().slice(0, 30);
-  const captionAppeared = !preview || await page.getByText(preview, { exact: false }).first().isVisible().catch(() => false);
+  const captionAppeared = await instagramCaptionShows(page, preview);
 
-  if (!captionAppeared) {
+  // Type again only into an empty caption box, so a caption that is there
+  // but wasn't recognised is never entered twice.
+  if (captionAppeared === "missing" && await instagramCaptionBoxIsEmpty(page)) {
     await clickInstagramCaptionArea(page);
     await page.keyboard.insertText(text);
     await page.waitForTimeout(250);
   }
 
-  const retryAppeared = !preview || await page.getByText(preview, { exact: false }).first().isVisible().catch(() => false);
-  if (!retryAppeared) throw new Error("Instagram caption was not entered into the composer.");
+  if (captionAppeared !== "shown" && await instagramCaptionShows(page, preview) === "missing") {
+    throw new Error("Instagram caption was not entered into the composer.");
+  }
 
   console.log("Instagram caption entered.");
 }

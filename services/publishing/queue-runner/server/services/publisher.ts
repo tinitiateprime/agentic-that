@@ -953,7 +953,16 @@ async function runAccountQueue(
               linkWatcher.stop();
               break;
             } catch (publishError) {
+              // The app's own reply said the post was created, with its address,
+              // even though its window didn't confirm it: the post is out.
+              const createdLink = finalActionSubmitted && !signal.aborted ? await linkWatcher.link().catch(() => "") : "";
               linkWatcher.stop();
+              if (createdLink) {
+                console.log(`${app} created the post (${createdLink}) although its window didn't confirm it: ${errorMessage(publishError)}`);
+                await updateUploadPostUrl(upload.id, createdLink).catch(() => undefined);
+                console.log(`Published post: ${createdLink}`);
+                break;
+              }
               if (signal.aborted) throw publishError;
               const outcome = await humanCheck.settle();
               if (outcome === "none") throw publishError;

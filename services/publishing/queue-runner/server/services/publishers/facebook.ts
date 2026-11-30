@@ -586,6 +586,9 @@ async function waitForFacebookPostComplete(page: Page, videoBytes?: number) {
     await page.waitForTimeout(300);
   }
 
+  // What Facebook was showing, for the log, so the next fix isn't a guess.
+  const showing = await createPostDialog(page).first().innerText({ timeout: 2000 }).catch(() => "");
+  if (showing) console.log(`Facebook Create post dialog still showed: ${showing.replace(/\s+/g, " ").trim().slice(0, 400)}`);
   throw new Error(
     `Facebook Create post dialog remained open for ${Math.round(timeout / 1000)} seconds after clicking Post; the final publish result is uncertain.`,
   );

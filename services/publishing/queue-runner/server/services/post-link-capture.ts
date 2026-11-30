@@ -63,10 +63,12 @@ export function watchPostLink(page: Page, platform: Platform) {
 
   const onResponse = (response: Response) => {
     if (found) return;
+    const url = response.url();
+    // Only the app's own data endpoints; uploads and everything else are left alone.
+    if (!/\/youtubei\/v1\/backstage\/|\/api\/v1\/media\/configure|\/(api\/)?graphql/i.test(url)) return;
     const request = response.request();
     const method = request.method();
     if (method !== "POST") return;
-    const url = response.url();
     const body = request.postData() || "";
     if (!isCreatePostRequest(platform, url, method, body)) {
       const name = friendlyName(body);
