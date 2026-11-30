@@ -3,6 +3,7 @@ import { publishingUploadFilePath } from "../runtime-paths.js";
 import { mp4DurationSeconds } from "./video-duration.js";
 import { videoFit } from "../../shared/video-limits.js";
 import { createHumanCheckGuard } from "./publishers/human-check.js";
+import { watchPostLink } from "./post-link-capture.js";
 import type { BrowserContext, Page } from "playwright-core";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -752,13 +753,17 @@ async function visiblePostLink(page: Page, platform: PlatformUpload["platform"])
   return "";
 }
 
-async function rememberPostLink(page: Page, upload: PlatformUpload, result: unknown) {
+async function rememberPostLink(page: Page, upload: PlatformUpload, result: unknown, watcher?: ReturnType<typeof watchPostLink>) {
   try {
     const fromStep = String((result as { postUrl?: unknown } | undefined)?.postUrl || "");
-    const link = /^https:\/\//.test(fromStep) ? fromStep : await visiblePostLink(page, upload.platform);
+    let link = /^https:\/\//.test(fromStep) ? fromStep : "";
+    if (!link && watcher) link = await watcher.link();
+    if (!link) link = await visiblePostLink(page, upload.platform);
     if (link) {
       await updateUploadPostUrl(upload.id, link);
       console.log(`Published post: ${link}`);
+    } else if (watcher?.seen().length) {
+      console.log(`The new post's link wasn't found. Post requests seen: ${watcher.seen().join(", ")}`);
     }
   } catch (error) {
     console.warn("The published post's link couldn't be saved:", errorMessage(error));
@@ -935,6 +940,7 @@ async function runAccountQueue(
         });
         try {
           for (let attempt = 1; ; attempt += 1) {
+            const linkWatcher = watchPostLink(page, upload.platform);
             try {
               const published = await publishOne(page, upload, {
                 ...options,
@@ -943,9 +949,11 @@ async function runAccountQueue(
                   await updateUploadPublishActionState(upload.id, "submitted");
                 },
               });
-              await rememberPostLink(page, upload, published);
+              await rememberPostLink(page, upload, published, linkWatcher);
+              linkWatcher.stop();
               break;
             } catch (publishError) {
+              linkWatcher.stop();
               if (signal.aborted) throw publishError;
               const outcome = await humanCheck.settle();
               if (outcome === "none") throw publishError;
