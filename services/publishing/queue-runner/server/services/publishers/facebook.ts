@@ -5,6 +5,8 @@ import fs from "fs";
 import { publishingUploadFilePath } from "../../runtime-paths.js";
 import { setLocalInputFile } from "./local-file-input.js";
 import { isFacebookMediaUpload, mediaUploadTimeoutMs, trackMediaUpload, waitForMediaUploadFinished } from "./media-upload-tracker.js";
+import { mediaIsMarkedAsAi } from "./ai-media.js";
+import { PlatformRefusedError } from "../publishing-errors.js";
 
 const FACEBOOK_HOME_URL = "https://www.facebook.com/";
 const FACEBOOK_LOGIN_URL = "https://www.facebook.com/login/";
@@ -39,6 +41,54 @@ async function clickIfVisible(locator: Locator, timeout = 1500) {
   } catch {
     return false;
   }
+}
+
+export const FACEBOOK_AI_LABEL_TEXT = /Add AI label|AI label/i;
+
+async function switchIsOn(control: Locator) {
+  return control.evaluate((element) => {
+    const aria = element.getAttribute("aria-checked");
+    if (aria !== null) return aria === "true";
+    return Boolean((element as HTMLInputElement).checked);
+  }).catch(() => false);
+}
+
+/** The "Add AI label" switch in the Create post window, if Facebook shows one. */
+async function facebookAiLabelSwitch(page: Page) {
+  const dialog = createPostDialog(page);
+  const named = await firstVisible([
+    dialog.getByRole("switch", { name: FACEBOOK_AI_LABEL_TEXT }),
+    dialog.getByRole("checkbox", { name: FACEBOOK_AI_LABEL_TEXT }),
+    dialog.locator('input[aria-label*="AI label" i], [role="switch"][aria-label*="AI label" i]'),
+  ]);
+  if (named) return named;
+  // Otherwise: the one switch in the row that says "Add AI label".
+  const rows = dialog.locator("div").filter({ hasText: /^\s*Add AI label/i }).filter({ has: page.locator('[role="switch"], input[type="checkbox"]') });
+  const count = Math.min(await rows.count().catch(() => 0), 12);
+  for (let index = count - 1; index >= 0; index -= 1) {
+    const switches = rows.nth(index).locator('[role="switch"], input[type="checkbox"]');
+    if (await switches.count().catch(() => 0) === 1) return switches.first();
+  }
+  return null;
+}
+
+/**
+ * Turns on Facebook's "Add AI label" for media made with AI. Facebook requires
+ * it for such media and otherwise keeps the post window open after Post.
+ * Returns whether the label is on.
+ */
+export async function turnOnFacebookAiLabel(page: Page) {
+  const control = await facebookAiLabelSwitch(page);
+  if (!control) return false;
+  if (await switchIsOn(control)) return true;
+  await control.click({ force: true, timeout: 10000 }).catch(() => undefined);
+  await page.waitForTimeout(400);
+  if (!await switchIsOn(control)) {
+    // Some switches take the click on their visible track, not the input.
+    await control.evaluate((element) => ((element.closest('[role="button"], label') as HTMLElement | null) ?? (element as HTMLElement)).click()).catch(() => undefined);
+    await page.waitForTimeout(400);
+  }
+  return switchIsOn(control);
 }
 
 async function firstVisible(locators: Locator[]) {
@@ -546,7 +596,7 @@ async function clickFacebookPostWhenReady(page: Page, onSubmitted?: () => Promis
   );
 }
 
-async function waitForFacebookPostComplete(page: Page, videoBytes?: number) {
+async function waitForFacebookPostComplete(page: Page, videoBytes?: number, aiMedia = false) {
   console.log("Post clicked. Waiting for Facebook to accept and close the composer...");
   const configuredTimeout = Number(process.env.FACEBOOK_POST_CONFIRMATION_TIMEOUT_MS);
   const standardTimeout = Number.isFinite(configuredTimeout)
@@ -554,8 +604,10 @@ async function waitForFacebookPostComplete(page: Page, videoBytes?: number) {
     : 180_000;
   // A big video can hold the dialog open for much longer; the wait ends as soon as it closes.
   const timeout = videoBytes === undefined ? standardTimeout : Math.max(standardTimeout, Math.min(30 * 60_000, mediaUploadTimeoutMs(videoBytes)));
-  const deadline = Date.now() + timeout;
+  const started = Date.now();
+  const deadline = started + timeout;
   let sawPostingProgress = false;
+  let aiLabelChecked = false;
 
   while (Date.now() < deadline) {
     const accepted = await firstVisible([
@@ -582,6 +634,14 @@ async function waitForFacebookPostComplete(page: Page, videoBytes?: number) {
     if (!await createPostComposerIsVisible(page)) {
       console.log("Facebook closed the Create post dialog after accepting the post.");
       return;
+    }
+    // Facebook keeps the post open, unposted, when media made with AI has no AI label.
+    if (aiMedia && Date.now() - started > 20_000 && !aiLabelChecked) {
+      aiLabelChecked = true;
+      const control = await facebookAiLabelSwitch(page);
+      if (control && !await switchIsOn(control)) {
+        throw new PlatformRefusedError("Facebook requires the AI label for this image or video, and it couldn't be turned on. Nothing was posted. Turn on \"Add AI label\" in Facebook, or post it again.");
+      }
     }
     await page.waitForTimeout(300);
   }
@@ -736,9 +796,17 @@ export async function postToFacebook(page: Page, upload: PlatformUpload, account
   const transfer = trackMediaUpload(page, isFacebookMediaUpload);
   try {
     if (!isTextOnly) await attachFacebookMedia(page, filePath);
+    const aiMedia = !isTextOnly && mediaIsMarkedAsAi(filePath);
+    if (aiMedia) {
+      // Facebook requires the AI label for media whose Content Credentials say it was made with AI.
+      await page.waitForTimeout(1500);
+      console.log(await turnOnFacebookAiLabel(page)
+        ? "This media was made with AI: Facebook's AI label is on."
+        : "This media was made with AI, but Facebook's AI label switch wasn't found.");
+    }
     const videoBytes = upload.postFormat === "video" ? upload.size : undefined;
     await clickFacebookPostWhenReady(page, accountLogin?.onFinalActionSubmitted, videoBytes);
-    await waitForFacebookPostComplete(page, videoBytes);
+    await waitForFacebookPostComplete(page, videoBytes, aiMedia);
     // Facebook closes its dialog while a video is still being sent in the background.
     if (upload.postFormat === "video") await waitForMediaUploadFinished(page, transfer, { app: "Facebook", sizeBytes: upload.size });
   } finally { transfer.dispose(); }
