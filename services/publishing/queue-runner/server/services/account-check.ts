@@ -74,9 +74,11 @@ export async function checkAccountReady(page: Page, platform: PlatformUpload["pl
   }
   if (platform === "youtube") {
     await step("signed_in", "YouTube", () => loginToYouTube(page, SAVED_SESSION));
-    // The upload page itself is YouTube's post window: its file picker must be there.
+    // The upload page itself is YouTube's post window: its "Select files"
+    // button (or a ready file picker) must be there. Nothing is clicked.
     await step("post_window", "YouTube", async () => {
-      await page.locator('input[type="file"]').first().waitFor({ state: "attached", timeout: 30_000 });
+      await page.locator('ytcp-uploads-dialog, input[type="file"], ytcp-button:has-text("Select files"), button:has-text("Select files")')
+        .first().waitFor({ state: "attached", timeout: 30_000 });
     });
     return ["signed_in", "post_window"];
   }

@@ -416,7 +416,25 @@ export async function clickStartPost(page: Page, managedPage = false) {
     }
   }
 
-  throw new Error("LinkedIn Start a post control did not open the post editor after three verified attempts.");
+  // The button didn't open it: LinkedIn's own share link opens the post window directly.
+  if (!managedPage) {
+    console.log("Opening LinkedIn's post window from its share link...");
+    await page.goto("https://www.linkedin.com/feed/?shareActive=true", { timeout: 60000, waitUntil: "domcontentloaded" }).catch(() => undefined);
+    if (await waitForLinkedInComposer(page, 15000)) {
+      await page.waitForTimeout(750);
+      console.log("LinkedIn post composer opened from the share link.");
+      return;
+    }
+  }
+
+  // What was on screen, so the next fix isn't a guess (no post text or personal data).
+  const seen = await page.evaluate(() => ({
+    path: location.pathname + location.search,
+    dialogs: document.querySelectorAll('[role="dialog"]').length,
+    editors: document.querySelectorAll('[contenteditable="true"]').length,
+    startButtons: [...document.querySelectorAll("button, [role=button]")].filter((element) => /start a post/i.test(element.textContent || element.getAttribute("aria-label") || "")).length,
+  })).catch(() => null);
+  throw new Error(`LinkedIn Start a post control did not open the post editor after three verified attempts.${seen ? ` Page ${seen.path}: ${seen.startButtons} Start a post control(s), ${seen.dialogs} dialog(s), ${seen.editors} editable area(s).` : ""}`);
 }
 
 function linkedInAdminPageId(urlInput: string) {
