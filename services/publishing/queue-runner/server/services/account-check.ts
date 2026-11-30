@@ -6,7 +6,7 @@ import { clickCreateButton, loginToInstagram } from "./publishers/instagram.js";
 import { clickStartPost, loginToLinkedIn } from "./publishers/linkedin.js";
 import { loginToReddit } from "./publishers/reddit.js";
 import { loginToX, openPostComposer } from "./publishers/x.js";
-import { loginToYouTube } from "./publishers/youtube.js";
+import { loginToYouTube, openYouTubeCreateMenu } from "./publishers/youtube.js";
 
 // The daily account check: in the account's own signed-in browser, sign in
 // with the saved session and open the post window the same way publishing
@@ -74,12 +74,20 @@ export async function checkAccountReady(page: Page, platform: PlatformUpload["pl
   }
   if (platform === "youtube") {
     await step("signed_in", "YouTube", () => loginToYouTube(page, SAVED_SESSION));
-    // The upload page itself is YouTube's post window: its "Select files"
-    // button (or a ready file picker) must be there. Nothing is clicked.
+    // Publishing starts from youtube.com's Create button, so the check does
+    // too: the Create menu must offer "Create post" or "Upload video". The
+    // menu is closed again without choosing anything.
     await step("post_window", "YouTube", async () => {
-      await page.locator('ytcp-uploads-dialog, input[type="file"], ytcp-button:has-text("Select files"), button:has-text("Select files")')
-        .first().waitFor({ state: "attached", timeout: 30_000 });
+      await openYouTubeCreateMenu(page);
+      const choice = page.locator('[role="menuitem"], ytd-compact-link-renderer, tp-yt-paper-item')
+        .filter({ hasText: /Create post|Upload video/i }).first();
+      await choice.waitFor({ state: "visible", timeout: 20_000 }).catch(async () => {
+        const items = await page.locator('[role="menuitem"], ytd-compact-link-renderer').allInnerTexts().catch(() => []);
+        const shown = items.map((item) => item.trim()).filter(Boolean).slice(0, 6).join(", ") || "nothing";
+        throw new Error(`YouTube's Create menu showed ${shown} on ${new URL(page.url()).pathname}, not Create post or Upload video.`);
+      });
     });
+    await closeWindow(page);
     return ["signed_in", "post_window"];
   }
   if (platform === "reddit") {
