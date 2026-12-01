@@ -894,6 +894,11 @@ function createUploadInDocument(document, principal, input = {}) {
     createdByUserId: principal.userId, createdByName: principal.name || principal.email || principal.userId,
     sourceSubmissionId, automation: { safetyDeferredUntil: null },
   };
+  // A persona's scheduled post remembers its persona and sheet row, so the
+  // sheet can show the post's status and the Companion knows a missed time.
+  if (input.persona?.id && input.persona?.rowId) {
+    upload.persona = { id: String(input.persona.id).slice(0, 80), rowId: String(input.persona.rowId).slice(0, 80) };
+  }
   document.uploads.push(upload);
   queueJob(document, upload);
   activity(document, principal.workspaceId, { type: "post.queued", summary: `A ${account.platform} post was queued.`, uploadId: upload.id });

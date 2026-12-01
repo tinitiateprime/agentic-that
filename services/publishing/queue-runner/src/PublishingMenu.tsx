@@ -1,18 +1,18 @@
 'use client';
 
-import { ArrowLeft, CalendarDays, ListFilter, Settings2, Sparkles, Upload } from 'lucide-react';
+import { ArrowLeft, CalendarDays, ListFilter, Settings2, Sparkles, Upload, UsersRound } from 'lucide-react';
 import styles from './publishing-menu.module.css';
 
 // One menu for the whole Publishing service: writing a post with AI and the
 // posting workboard (create, review, schedule). Social accounts and their
 // health are managed on Accounts. The workboard lives
 // on /publishing as one long page; from elsewhere its items open it at that part.
-export type PublishingView = 'ai' | 'overview' | 'operations' | 'schedule';
+export type PublishingView = 'ai' | 'personas' | 'overview' | 'operations' | 'schedule';
 
 type Props = {
   active: PublishingView;
   /** On the workboard: scroll to a part instead of loading the page. */
-  onNavigate?: (view: Exclude<PublishingView, 'ai'>) => void;
+  onNavigate?: (view: Exclude<PublishingView, 'ai' | 'personas'>) => void;
   reviewCount?: number;
   schedulingEnabled?: boolean;
   /** People without posting access only get Create with AI. */
@@ -20,7 +20,7 @@ type Props = {
 };
 
 export default function PublishingMenu({ active, onNavigate, reviewCount = 0, schedulingEnabled = true, showWorkboard = true }: Props) {
-  const go = (view: Exclude<PublishingView, 'ai'>) => {
+  const go = (view: Exclude<PublishingView, 'ai' | 'personas'>) => {
     if (onNavigate) onNavigate(view);
     else window.location.href = `/publishing#${view}`;
   };
@@ -37,6 +37,7 @@ export default function PublishingMenu({ active, onNavigate, reviewCount = 0, sc
           <button type='button' className={item('overview')} onClick={() => go('overview')}><Upload size={17} />Create</button>
           <button type='button' className={item('operations')} onClick={() => go('operations')}><ListFilter size={17} />Review {reviewCount > 0 && <small>{reviewCount}</small>}</button>
           {schedulingEnabled && <button type='button' className={item('schedule')} onClick={() => go('schedule')}><CalendarDays size={17} />Schedule</button>}
+          <a className={item('personas')} href='/publishing/personas' aria-current={active === 'personas' ? 'page' : undefined}><UsersRound size={17} />Personas</a>
         </>}
         <a className={styles.item} href='/config-manager?service=publishing'><Settings2 size={17} />Accounts</a>
       </nav>

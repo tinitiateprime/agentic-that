@@ -383,3 +383,26 @@ export async function prepareMediaForAi(media, onProgress) {
     orientation: orientationOf(first?.width, first?.height),
   };
 }
+
+/**
+ * Personas (Companion 2.18.0+): opens a persona's schedule sheet, skill file or
+ * folder on this computer. `what` is "sheet", "skill" or "folder".
+ */
+export function openPersonaOnComputer(personaId, what = "sheet") {
+  return call("/personas/open", { method: "POST", body: { personaId, what }, auth: true, timeoutMs: 90_000 });
+}
+
+/** Asks the Companion to bring the persona sheets up to date now. Never throws. */
+export function syncPersonasNow() {
+  return call("/personas/sync", { method: "POST", body: {}, auth: true, timeoutMs: 5_000 }).catch(() => null);
+}
+
+/** Where the Companion keeps persona folders, or null when it isn't running (or is older). */
+export async function personaFoldersRoot() {
+  try {
+    const result = await call("/personas/where", { timeoutMs: 2500 });
+    return result?.root || null;
+  } catch {
+    return null;
+  }
+}

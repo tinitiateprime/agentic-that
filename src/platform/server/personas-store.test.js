@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+process.env.DATA_STORE = "json";
+process.env.PERSONAS_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), "personas-store-"));
+
+const {
+  addPersonaRows,
+  applyCompanionPersonaChanges,
+  createPersona,
+  deletePersona,
+  deletePersonaRow,
+  editPersonaRow,
+  listPersonaViews,
+  personaAccountChoices,
+  personasTestHooks,
+  releasePersonaHolds,
+  updatePersona,
+} = await import("./personas-store.js");
+
+/** The workspace's publishing queue, in memory, with the real queue's rules that matter here. */
+function fakePublishing() {
+  const uploads = new Map();
+  const calls = [];
+  let next = 1;
+  const accounts = [
+    { id: "acc_li", platform: "linkedin", displayName: "Coach LinkedIn", handle: "coach", enabled: true, linkedinManagedPages: [{ id: "page_1", name: "Coach Page" }] },
+    { id: "acc_x", platform: "x", displayName: "Coach X", handle: "@coach", enabled: true },
+  ];
+  return {
+    uploads,
+    calls,
+    snapshot: async () => ({ accounts, uploads: [...uploads.values()].map((upload) => ({ ...upload })) }),
+    createUploads: async (principal, inputs) => inputs.map((input) => {
+      calls.push(["create", input.sourceSubmissionId]);
+      const existing = [...uploads.values()].find((upload) => upload.sourceSubmissionId === input.sourceSubmissionId && upload.accountId === input.accountId);
+      if (existing) return existing;
+      if (Date.parse(input.scheduledAt) <= Date.now()) throw new Error("Scheduled publishing time must be in the future.");
+      const upload = {
+        id: `up_${next++}`, workspaceId: principal.workspaceId, accountId: input.accountId, platform: accounts.find((item) => item.id === input.accountId).platform,
+        caption: input.caption, scheduledAt: input.scheduledAt, status: "queued", statusDetail: "queued", sourceSubmissionId: input.sourceSubmissionId,
+        persona: input.persona, linkedinTarget: input.linkedinTarget, createdByUserId: principal.userId,
+      };
+      uploads.set(upload.id, upload);
+      return upload;
+    }),
+    updateUpload: async (_principal, id, input) => {
+      calls.push(["update", id]);
+      Object.assign(uploads.get(id), input);
+      return uploads.get(id);
+    },
+    deleteUpload: async (_principal, id) => {
+      calls.push(["delete", id]);
+      if (!uploads.delete(id)) throw new Error("Post not found.");
+      return { ok: true };
+    },
+  };
+}
+
+const principal = { workspaceId: "ws_1", userId: "user_1", name: "Owner" };
+const inDays = (days) => new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10);
+
+test("a persona's rows become scheduled posts and follow every change", async () => {
+  const queue = fakePublishing();
+  personasTestHooks.usePublishing(queue);
+
+  const persona = await createPersona(principal, {
+    name: "Placement Coach",
+    skill: "# Placement Coach",
+    timeZone: "UTC",
+    cadence: { linkedin: { perWeek: 5, times: ["09:30"] } },
+    holdFirstWeek: false,
+  });
+  assert.deepEqual(persona.missingApps, ["LinkedIn"]);
+  await assert.rejects(createPersona(principal, { name: "placement coach", skill: "x" }), /already a persona/);
+  await assert.rejects(updatePersona(principal, persona.id, { accounts: { linkedin: "acc_x" } }), /on x, not linkedin/);
+
+  // A row before any account is linked waits.
+  let view = await addPersonaRows(principal, persona.id, [{ date: inDays(2), time: "09:30", app: "linkedin", text: "Resume tip" }]);
+  const rowId = view.rows[0].id;
+  assert.equal(view.rows[0].status, "⚠ No LinkedIn account yet");
+  assert.equal(queue.uploads.size, 0);
+
+  // Linking the account schedules it, on the chosen LinkedIn page.
+  view = await updatePersona(principal, persona.id, { accounts: { linkedin: { accountId: "acc_li", linkedinPageId: "page_1" } } });
+  assert.equal(view.rows[0].status, "Scheduled");
+  const [upload] = queue.uploads.values();
+  assert.equal(upload.scheduledAt, `${inDays(2)}T09:30:00.000Z`);
+  assert.deepEqual(upload.persona, { id: persona.id, rowId });
+  assert.equal(upload.linkedinTarget.id, "page_1");
+  assert.equal(upload.sourceSubmissionId, `persona:${persona.id}:${rowId}`);
+
+  // A new time and text update the same post.
+  view = await editPersonaRow(principal, persona.id, rowId, { time: "11:15", text: "Better resume tip" });
+  assert.equal(queue.uploads.size, 1);
+  assert.equal(upload.scheduledAt, `${inDays(2)}T11:15:00.000Z`);
+  assert.equal(upload.caption, "Better resume tip");
+
+  // Hold takes it out of the queue; letting it go puts it back.
+  view = await editPersonaRow(principal, persona.id, rowId, { hold: true });
+  assert.equal(queue.uploads.size, 0);
+  assert.equal(view.rows[0].status, "Hold");
+  view = await releasePersonaHolds(principal, persona.id);
+  assert.equal(queue.uploads.size, 1);
+  assert.equal(view.rows[0].status, "Scheduled");
+
+  // Moving it to X (no X account linked) takes it out again, with the reason.
+  view = await editPersonaRow(principal, persona.id, rowId, { app: "X" });
+  assert.equal(queue.uploads.size, 0);
+  assert.equal(view.rows[0].status, "⚠ No X account yet");
+  view = await updatePersona(principal, persona.id, { accounts: { linkedin: { accountId: "acc_li" }, x: { accountId: "acc_x" } } });
+  assert.equal([...queue.uploads.values()][0].accountId, "acc_x");
+
+  // Missed while the computer was off: a new time tries again with a fresh post.
+  const missed = [...queue.uploads.values()][0];
+  missed.status = "failed";
+  missed.failureReason = "Missed: the computer was off at the planned time.";
+  missed.updatedAt = new Date(Date.now() - 60_000).toISOString();
+  view = (await listPersonaViews("ws_1")).find((item) => item.id === persona.id);
+  assert.equal(view.rows[0].status, "Missed: computer was off");
+  view = await editPersonaRow(principal, persona.id, rowId, { date: inDays(3) });
+  assert.equal(view.rows[0].status, "Scheduled");
+  assert.equal(queue.uploads.has(missed.id), false);
+  const retried = [...queue.uploads.values()][0];
+  assert.equal(retried.sourceSubmissionId, `persona:${persona.id}:${rowId}:1`);
+  assert.equal(retried.scheduledAt, `${inDays(3)}T11:15:00.000Z`);
+
+  const choices = await personaAccountChoices("ws_1");
+  assert.deepEqual(choices.map((item) => [item.id, item.platform]), [["acc_li", "linkedin"], ["acc_x", "x"]]);
+});
+
+test("the Companion's sheet changes, a post removed in Publishing, and deleting the persona", async () => {
+  const queue = fakePublishing();
+  personasTestHooks.usePublishing(queue);
+  const persona = await createPersona(principal, {
+    name: "Career Switch Guide",
+    skill: "# Guide",
+    timeZone: "UTC",
+    accounts: { linkedin: { accountId: "acc_li" } },
+    holdFirstWeek: false,
+  });
+  let view = await addPersonaRows(principal, persona.id, [
+    { date: inDays(1), time: "09:00", app: "linkedin", text: "One" },
+    { date: inDays(2), time: "09:00", app: "linkedin", text: "Two" },
+  ]);
+  const [one, two] = view.rows;
+  assert.equal(queue.uploads.size, 2);
+
+  const result = await applyCompanionPersonaChanges("ws_1", persona.id, {
+    edits: [{ id: one.id, fields: { time: "10:00" } }],
+    creates: [{ date: inDays(3), time: "09:00", app: "linkedin", text: "Three", hold: false }],
+    deletes: [two.id],
+    baseWrittenAt: new Date(Date.now() - 1000).toISOString(),
+    editedAt: new Date().toISOString(),
+    skill: { text: "# Guide\nNewer", editedAt: new Date(Date.now() + 1000).toISOString() },
+  });
+  view = result.persona;
+  assert.deepEqual(view.rows.map((row) => [row.text, row.time, row.status]), [["One", "10:00", "Scheduled"], ["Three", "09:00", "Scheduled"]]);
+  assert.equal(view.skill, "# Guide\nNewer");
+  assert.equal(queue.uploads.size, 2);
+  assert.deepEqual(view.skips, [`linkedin|${inDays(2)}`]);
+
+  // Removed in Publishing by someone: the row is held, not posted again.
+  const threeUpload = [...queue.uploads.values()].find((upload) => upload.caption === "Three");
+  queue.uploads.delete(threeUpload.id);
+  view = await editPersonaRow(principal, persona.id, one.id, { time: "10:30" });
+  const three = view.rows.find((row) => row.text === "Three");
+  assert.equal(three.status, "Hold. Removed in Publishing. Clear Hold to schedule it again.".split(".")[0]);
+  assert.match(three.note, /Removed in Publishing/);
+  assert.equal(queue.uploads.size, 1);
+
+  // A published post can't be changed.
+  const oneUpload = [...queue.uploads.values()][0];
+  oneUpload.status = "posted";
+  oneUpload.postUrl = "https://www.linkedin.com/feed/update/9";
+  await assert.rejects(editPersonaRow(principal, persona.id, one.id, { time: "12:00" }), /already publishing or published/);
+  view = (await listPersonaViews("ws_1")).find((item) => item.id === persona.id);
+  assert.equal(view.rows.find((row) => row.id === one.id).link, "https://www.linkedin.com/feed/update/9");
+
+  // Deleting a row whose post went out keeps the post; deleting the persona cancels what's left.
+  view = await deletePersonaRow(principal, persona.id, one.id);
+  assert.equal(queue.uploads.size, 1);
+  await addPersonaRows(principal, persona.id, [{ date: inDays(4), time: "09:00", app: "linkedin", text: "Four" }]);
+  assert.equal(queue.uploads.size, 2);
+  await deletePersona(principal, persona.id);
+  assert.equal(queue.uploads.size, 1, "only the published post is left");
+  assert.equal((await listPersonaViews("ws_1")).some((item) => item.id === persona.id), false);
+});

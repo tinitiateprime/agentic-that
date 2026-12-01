@@ -1,0 +1,488 @@
+// Personas on the website: the persona records and their schedule rows, and
+// the plan that turns rows into the workspace's scheduled posts. Everything
+// here is pure; personas-store.js reads and saves, and runs the plan.
+
+import { randomUUID } from "node:crypto";
+import {
+  APP_LABELS,
+  appLabel,
+  checkRows,
+  FIRST_WEEK_HOLD_MS,
+  MAX_ROWS_PER_PERSONA,
+  MAX_SKILL_CHARS,
+  normalizeCadence,
+  parseApp,
+  PERSONA_APPS,
+  rowStatus,
+  utcToZoned,
+  validTimeZone,
+  zonedToUtcIso,
+  isDate,
+  isTime,
+  addDays,
+} from "../../../services/publishing/queue-runner/shared/personas.js";
+
+export const MAX_PERSONAS = 50;
+const HISTORY_SIZE = 40;
+const KEEP_POSTED_DAYS = 30;
+
+const nowIso = (now) => new Date(now).toISOString();
+const newId = (prefix) => `${prefix}_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+const text = (value, limit) => String(value ?? "").replace(/\r\n?/g, "\n").trim().slice(0, limit);
+
+export class PersonaInputError extends Error {
+  constructor(message) {
+    super(message);
+    this.status = 400;
+  }
+}
+
+export function emptyPersonasDocument() {
+  return { version: 1, personas: [] };
+}
+
+export function coercePersonasDocument(value) {
+  const personas = Array.isArray(value?.personas) ? value.personas.filter((item) => item && typeof item.id === "string") : [];
+  return { version: 1, personas };
+}
+
+// ---------------------------------------------------------------------------
+// Persona settings
+
+function cleanName(value) {
+  const name = text(value, 80).replace(/\s+/g, " ");
+  if (!name) throw new PersonaInputError("Give the persona a name.");
+  return name;
+}
+
+/** The linked accounts as { app: { accountId, linkedinPageId? } }, one per app. */
+function cleanAccounts(value) {
+  const accounts = {};
+  for (const app of PERSONA_APPS) {
+    const entry = value?.[app];
+    const accountId = text(entry?.accountId ?? entry, 120);
+    if (!accountId) continue;
+    accounts[app] = { accountId };
+    const pageId = text(entry?.linkedinPageId, 180);
+    if (app === "linkedin" && pageId) accounts[app].linkedinPageId = pageId;
+  }
+  return accounts;
+}
+
+export function newPersona(input, { userId, now = Date.now() }) {
+  const created = nowIso(now);
+  const persona = {
+    id: newId("persona"),
+    name: cleanName(input.name),
+    skill: text(input.skill, MAX_SKILL_CHARS),
+    skillUpdatedAt: created,
+    timeZone: validTimeZone(input.timeZone),
+    cadence: normalizeCadence(input.cadence),
+    accounts: cleanAccounts(input.accounts),
+    autoFill: input.autoFill !== false,
+    // The first week's posts wait for a check before they go out.
+    holdUntil: input.holdFirstWeek === false ? null : new Date(now + FIRST_WEEK_HOLD_MS).toISOString(),
+    fillRequestedAt: created,
+    lastFilledAt: null,
+    fillError: null,
+    history: /** @type {string[]} */ ([]),
+    skips: /** @type {string[]} */ ([]),
+    rows: /** @type {any[]} */ ([]),
+    createdByUserId: userId || null,
+    createdAt: created,
+    updatedAt: created,
+  };
+  if (!persona.skill) throw new PersonaInputError("The persona needs a skill: who it is and how it writes.");
+  return persona;
+}
+
+/** Changes a persona's settings. Only the fields given change. */
+export function updatePersonaSettings(persona, input, { now = Date.now() } = {}) {
+  const stamp = nowIso(now);
+  if (input.name !== undefined) persona.name = cleanName(input.name);
+  if (input.skill !== undefined) {
+    const skill = text(input.skill, MAX_SKILL_CHARS);
+    if (!skill) throw new PersonaInputError("The skill can't be empty.");
+    if (skill !== persona.skill) {
+      persona.skill = skill;
+      persona.skillUpdatedAt = input.skillUpdatedAt && Date.parse(input.skillUpdatedAt) ? new Date(input.skillUpdatedAt).toISOString() : stamp;
+    }
+  }
+  if (input.timeZone !== undefined) persona.timeZone = validTimeZone(input.timeZone);
+  if (input.cadence !== undefined) persona.cadence = normalizeCadence(input.cadence);
+  if (input.accounts !== undefined) persona.accounts = cleanAccounts(input.accounts);
+  if (input.autoFill !== undefined) persona.autoFill = input.autoFill !== false;
+  persona.updatedAt = stamp;
+  return persona;
+}
+
+// ---------------------------------------------------------------------------
+// Rows
+
+/** A row's fields as stored. Unreadable dates, times and apps are kept as typed, so the sheet can show them with a warning. */
+function cleanRowFields(fields) {
+  const clean = {};
+  if (fields.date !== undefined) clean.date = text(fields.date, 40);
+  if (fields.time !== undefined) clean.time = text(fields.time, 40);
+  if (fields.app !== undefined) clean.app = parseApp(fields.app) || text(fields.app, 40);
+  if (fields.text !== undefined) clean.text = text(fields.text, 5000);
+  if (fields.hold !== undefined) clean.hold = fields.hold === true;
+  return clean;
+}
+
+function newRow(fields, { now, source, ideaId = null, versions = {} }) {
+  const stamp = nowIso(now);
+  return {
+    id: newId("row"),
+    ideaId,
+    source,
+    date: "",
+    time: "",
+    app: "",
+    text: "",
+    versions,
+    hold: false,
+    media: null,
+    uploadId: null,
+    note: null,
+    createdAt: stamp,
+    updatedAt: stamp,
+    ...cleanRowFields(fields),
+  };
+}
+
+function cleanVersions(value) {
+  const versions = {};
+  for (const app of PERSONA_APPS) {
+    const post = text(value?.[app], 5000);
+    if (post) versions[app] = post;
+  }
+  return versions;
+}
+
+/**
+ * Adds rows (from the sheet, the website or the AI). Rows written while the
+ * first week is held are held too.
+ */
+export function addRows(persona, rows, { now = Date.now(), source = "app" } = {}) {
+  const live = persona.rows.filter((row) => !row.deleted).length;
+  if (live + rows.length > MAX_ROWS_PER_PERSONA) throw new PersonaInputError(`A persona can have at most ${MAX_ROWS_PER_PERSONA} posts in its schedule.`);
+  const holding = Boolean(persona.holdUntil && Date.parse(persona.holdUntil) > now);
+  const added = rows.map((fields) => {
+    const versions = cleanVersions(fields.versions);
+    const row = newRow(fields, { now, source: fields.source === "ai" ? "ai" : source, ideaId: text(fields.ideaId, 80) || null, versions });
+    if (!row.text && versions[row.app]) row.text = versions[row.app];
+    if (holding && fields.hold === undefined) row.hold = true;
+    return row;
+  });
+  persona.rows.push(...added);
+  persona.updatedAt = nowIso(now);
+  return added;
+}
+
+/**
+ * Applies edits to rows. Newest edit wins: an edit made in the sheet before
+ * the row last changed on the website (after the sheet was written) is
+ * skipped. Rows whose post is already publishing or published don't change.
+ * Returns what happened to each edit.
+ */
+export function applyRowEdits(persona, edits, { now = Date.now(), editedAt = now, baseWrittenAt = null, lockedRowIds = new Set() } = {}) {
+  const outcomes = [];
+  const editTime = Number.isFinite(Date.parse(editedAt)) ? Date.parse(editedAt) : Number(editedAt) || now;
+  const base = baseWrittenAt ? Date.parse(baseWrittenAt) : null;
+  for (const edit of edits) {
+    const row = persona.rows.find((item) => item.id === edit.id && !item.deleted);
+    if (!row) {
+      outcomes.push({ id: edit.id, result: "missing" });
+      continue;
+    }
+    const fields = cleanRowFields(edit.fields || {});
+    if (edit.versions) row.versions = { ...(row.versions || {}), ...cleanVersions(edit.versions) };
+    const changed = Object.keys(fields).filter((key) => fields[key] !== row[key]);
+    if (!changed.length) {
+      outcomes.push({ id: row.id, result: "same" });
+      continue;
+    }
+    const rowTime = Date.parse(row.updatedAt);
+    if (base !== null && rowTime > base && rowTime > editTime) {
+      outcomes.push({ id: row.id, result: "newer-on-website" });
+      continue;
+    }
+    if (lockedRowIds.has(row.id)) {
+      row.note = "Already posted or posting; changes were not applied.";
+      row.updatedAt = nowIso(now);
+      outcomes.push({ id: row.id, result: "locked" });
+      continue;
+    }
+    const previousApp = row.app;
+    for (const key of changed) row[key] = fields[key];
+    // A new app takes that app's version of the idea; text the AI wrote for
+    // the old app is written again for the new one.
+    if (fields.app !== undefined && fields.app !== previousApp && fields.text === undefined) {
+      if (row.versions?.[row.app]) row.text = row.versions[row.app];
+      else if (row.source === "ai" && row.text === row.versions?.[previousApp]) row.text = "";
+    }
+    if (fields.text !== undefined && row.app && fields.text && row.versions) row.versions[row.app] = fields.text;
+    row.note = null;
+    row.updatedAt = nowIso(now);
+    outcomes.push({ id: row.id, result: "applied" });
+  }
+  if (outcomes.some((item) => item.result === "applied" || item.result === "locked")) persona.updatedAt = nowIso(now);
+  return outcomes;
+}
+
+/**
+ * Marks rows deleted; the plan removes their scheduled posts, then the rows.
+ * The AI doesn't fill a deleted post's day on that app again.
+ */
+export function deleteRows(persona, ids, { now = Date.now(), keepDayFree = true } = {}) {
+  const wanted = new Set(ids);
+  const today = utcToZoned(now, persona.timeZone).date;
+  const skips = new Set((persona.skips || []).filter((key) => key.split("|")[1] >= today));
+  let count = 0;
+  for (const row of persona.rows) {
+    if (!wanted.has(row.id) || row.deleted) continue;
+    row.deleted = true;
+    row.updatedAt = nowIso(now);
+    if (keepDayFree && PERSONA_APPS.includes(row.app) && isDate(row.date) && row.date >= today) skips.add(`${row.app}|${row.date}`);
+    count += 1;
+  }
+  persona.skips = [...skips].slice(-200);
+  if (count) persona.updatedAt = nowIso(now);
+  return count;
+}
+
+/**
+ * What the Companion sends: sheet edits (newest edit wins), new and deleted
+ * rows, an edited skill file (if newer than the website's), and posts the AI
+ * wrote. Returns what happened to each edit.
+ */
+export function applyCompanionChanges(persona, payload = {}, { now = Date.now(), lockedRowIds = new Set() } = {}) {
+  const editedAt = Number.isFinite(Date.parse(payload.editedAt)) ? Date.parse(payload.editedAt) : now;
+  const edits = Array.isArray(payload.edits) ? payload.edits.slice(0, 500) : [];
+  const creates = Array.isArray(payload.creates) ? payload.creates.slice(0, 200) : [];
+  const deletes = Array.isArray(payload.deletes) ? payload.deletes.map(String).slice(0, 500) : [];
+  const outcomes = edits.length
+    ? applyRowEdits(persona, edits, { now, editedAt, baseWrittenAt: payload.baseWrittenAt || null, lockedRowIds })
+    : [];
+  if (creates.length) addRows(persona, creates, { now, source: "sheet" });
+  if (deletes.length) deleteRows(persona, deletes, { now });
+  const skill = payload.skill;
+  if (skill?.text && Date.parse(skill.editedAt) > Date.parse(persona.skillUpdatedAt || 0)) {
+    updatePersonaSettings(persona, { skill: skill.text, skillUpdatedAt: skill.editedAt }, { now });
+  }
+  if (payload.filled) {
+    persona.lastFilledAt = nowIso(now);
+    persona.fillRequestedAt = null;
+    persona.fillError = payload.filled.error ? String(payload.filled.error).slice(0, 300) : null;
+  }
+  return outcomes;
+}
+
+/** Lets every held post go out, and ends the first-week hold. */
+export function releaseHolds(persona, { now = Date.now() } = {}) {
+  const stamp = nowIso(now);
+  let count = 0;
+  for (const row of persona.rows) {
+    if (row.deleted || !row.hold) continue;
+    row.hold = false;
+    row.updatedAt = stamp;
+    count += 1;
+  }
+  persona.holdUntil = null;
+  persona.updatedAt = stamp;
+  return count;
+}
+
+// ---------------------------------------------------------------------------
+// From rows to scheduled posts
+
+const LIVE_UPLOAD = new Set(["queued", "processing", "posted"]);
+
+function linkedApps(persona, accountsById) {
+  return Object.entries(persona.accounts || {})
+    .filter(([app, link]) => {
+      const account = accountsById.get(link.accountId);
+      return account && account.enabled !== false && account.platform === app;
+    })
+    .map(([app]) => app);
+}
+
+/** The rows' problems, given which rows already have a live scheduled post. */
+export function rowIssues(persona, { uploadsById, accountsById, now = Date.now() }) {
+  const scheduledRowIds = new Set(persona.rows
+    .filter((row) => row.uploadId && LIVE_UPLOAD.has(uploadsById.get(row.uploadId)?.status))
+    .map((row) => row.id));
+  return checkRows(persona.rows, { linkedApps: linkedApps(persona, accountsById), timeZone: persona.timeZone, now, scheduledRowIds });
+}
+
+/**
+ * What to do so the workspace's scheduled posts match the rows:
+ *   create  — a row ready to post with no scheduled post yet
+ *   update  — its text or time changed
+ *   delete  — the row was deleted, held, or can't be posted any more
+ *   replace — its app changed, or a failed post's row was changed: remove the
+ *             old post and schedule a new one
+ *   detach  — its post was removed in Publishing: the row is held
+ *   drop    — a deleted row whose post is gone or already published
+ * Posts already publishing or published are never changed; failed ones only
+ * when their row changes after the failure.
+ */
+export function planReconcile(persona, { uploadsById, accountsById, now = Date.now() }) {
+  const issues = rowIssues(persona, { uploadsById, accountsById, now });
+  const actions = [];
+  for (const row of persona.rows) {
+    const upload = row.uploadId ? uploadsById.get(row.uploadId) : null;
+    const editable = upload?.status === "queued";
+    if (row.deleted) {
+      actions.push(editable ? { type: "delete", rowId: row.id, uploadId: upload.id, then: "drop" } : { type: "drop", rowId: row.id });
+      continue;
+    }
+    if (row.uploadId && !upload) {
+      actions.push({ type: "detach", rowId: row.id });
+      continue;
+    }
+    // A failed or missed post gets a fresh try once its row is changed (a new time, say).
+    const retry = upload?.status === "failed" && Date.parse(row.updatedAt) > Date.parse(upload.updatedAt || upload.scheduledAt || 0);
+    if (upload && !editable && !retry) continue;
+    const issue = issues.get(row.id);
+    const blocked = row.hold || !row.text || Boolean(issue);
+    if (blocked) {
+      if (upload && editable) actions.push({ type: "delete", rowId: row.id, uploadId: upload.id });
+      continue;
+    }
+    const link = persona.accounts[row.app];
+    const scheduledAt = zonedToUtcIso(row.date, row.time, persona.timeZone);
+    const input = {
+      accountId: link.accountId,
+      linkedinPageId: row.app === "linkedin" ? link.linkedinPageId || null : null,
+      caption: row.text,
+      scheduledAt,
+    };
+    if (!upload) {
+      actions.push({ type: "create", rowId: row.id, input });
+    } else if (retry) {
+      actions.push({ type: "replace", rowId: row.id, uploadId: upload.id, input, retry: true });
+    } else if (upload.accountId !== link.accountId || (upload.linkedinTarget?.id || null) !== input.linkedinPageId) {
+      actions.push({ type: "replace", rowId: row.id, uploadId: upload.id, input });
+    } else if (upload.caption !== row.text || Date.parse(upload.scheduledAt || "") !== Date.parse(scheduledAt)) {
+      actions.push({ type: "update", rowId: row.id, uploadId: upload.id, input: { caption: row.text, scheduledAt } });
+    }
+  }
+  return actions;
+}
+
+/**
+ * Records what running the plan did: { rowId, uploadId?, error?, drop?, detached? }.
+ * Also forgets posts published more than 30 days ago, keeping their text so the
+ * AI doesn't repeat them.
+ */
+export function applyReconcileResults(persona, results, { uploadsById = new Map(), now = Date.now() } = {}) {
+  const stamp = nowIso(now);
+  for (const result of results) {
+    const index = persona.rows.findIndex((row) => row.id === result.rowId);
+    if (index < 0) continue;
+    const row = persona.rows[index];
+    if (result.drop) {
+      persona.rows.splice(index, 1);
+      continue;
+    }
+    if (result.detached) {
+      row.uploadId = null;
+      row.hold = true;
+      row.note = "Removed in Publishing. Clear Hold to schedule it again.";
+      row.updatedAt = stamp;
+      continue;
+    }
+    if (result.error) {
+      row.note = String(result.error).slice(0, 300);
+      continue;
+    }
+    if (result.attempt !== undefined) row.attempt = result.attempt;
+    if (result.uploadId !== undefined && row.uploadId !== result.uploadId) {
+      row.uploadId = result.uploadId;
+      row.note = null;
+    }
+  }
+  // Published posts join the history the AI reads, and leave the sheet after 30 days.
+  const cutoff = addDays(utcToZoned(now, persona.timeZone).date, -KEEP_POSTED_DAYS);
+  const history = new Set(persona.history || []);
+  persona.rows = persona.rows.filter((row) => {
+    const upload = row.uploadId ? uploadsById.get(row.uploadId) : null;
+    if (upload?.status === "posted" && row.text) history.add(row.text.slice(0, 600));
+    return !(upload?.status === "posted" && isDate(row.date) && row.date < cutoff);
+  });
+  persona.history = [...history].slice(-HISTORY_SIZE);
+}
+
+// ---------------------------------------------------------------------------
+// What the website and the Companion see
+
+function sortRows(rows) {
+  return [...rows].sort((left, right) => {
+    const leftKey = `${isDate(left.date) ? left.date : "9999"} ${isTime(left.time) ? left.time : "99"}`;
+    const rightKey = `${isDate(right.date) ? right.date : "9999"} ${isTime(right.time) ? right.time : "99"}`;
+    return leftKey.localeCompare(rightKey) || left.createdAt.localeCompare(right.createdAt);
+  });
+}
+
+export function personaView(persona, { uploadsById = new Map(), accountsById = new Map(), now = Date.now(), writing = false } = {}) {
+  const issues = rowIssues(persona, { uploadsById, accountsById, now });
+  const apps = linkedApps(persona, accountsById);
+  const rows = sortRows(persona.rows.filter((row) => !row.deleted)).map((row) => {
+    const upload = row.uploadId ? uploadsById.get(row.uploadId) || null : null;
+    const issue = upload ? "" : issues.get(row.id) || "";
+    return {
+      id: row.id,
+      ideaId: row.ideaId,
+      source: row.source,
+      date: row.date,
+      time: row.time,
+      app: row.app,
+      appLabel: APP_LABELS[row.app] || row.app,
+      text: row.text,
+      hold: row.hold,
+      status: rowStatus(row, { upload, issue, writing }),
+      issue,
+      note: row.note,
+      link: upload?.postUrl || "",
+      uploadId: upload ? upload.id : null,
+      // Publishing or published: it can't change. A failed post can get a new time.
+      locked: ["processing", "posted"].includes(upload?.status),
+      updatedAt: row.updatedAt,
+    };
+  });
+  const counts = rows.reduce((totals, row) => {
+    const key = row.status.startsWith("Scheduled") ? "scheduled"
+      : row.status === "Posted" ? "posted"
+        : row.status === "Hold" ? "held"
+          : row.status.startsWith("⚠") || row.status.startsWith("Failed") || row.status.startsWith("Missed") ? "attention"
+            : "waiting";
+    totals[key] += 1;
+    return totals;
+  }, { scheduled: 0, posted: 0, held: 0, attention: 0, waiting: 0 });
+  return {
+    id: persona.id,
+    name: persona.name,
+    skill: persona.skill,
+    skillUpdatedAt: persona.skillUpdatedAt,
+    timeZone: persona.timeZone,
+    cadence: persona.cadence,
+    accounts: persona.accounts,
+    linkedApps: apps,
+    missingApps: Object.keys(persona.cadence || {}).filter((app) => !apps.includes(app)).map(appLabel),
+    autoFill: persona.autoFill,
+    holdUntil: persona.holdUntil,
+    fillRequestedAt: persona.fillRequestedAt,
+    lastFilledAt: persona.lastFilledAt,
+    fillError: persona.fillError,
+    history: persona.history || [],
+    skips: persona.skips || [],
+    createdAt: persona.createdAt,
+    updatedAt: persona.updatedAt,
+    counts,
+    rows,
+  };
+}
+
+export { PERSONA_APPS };

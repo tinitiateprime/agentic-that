@@ -332,6 +332,12 @@ function configureRuntimeEnvironment() {
   process.env.PUBLISH_QUEUE_OPERATIONS_MANAGER_PASSWORD = settings.passwordPlain;
   process.env.PUBLISH_QUEUE_INTERRUPTED_POST_RECOVERY = "retry";
   process.env.AGENTICTHAT_COMPANION_UPDATE_STATUS = updateStatus;
+  // Each persona's schedule sheet and skill file, where people can find them.
+  process.env.AGENTICTHAT_PERSONAS_DIR = personasDirectory();
+}
+
+function personasDirectory() {
+  return path.join(app.getPath("documents"), "AgenticThat Personas");
 }
 
 function legacyCompanionUserDataDirectory() {
@@ -1588,6 +1594,13 @@ function createTray() {
   const rebuildMenu = () => tray.setContextMenu(Menu.buildFromTemplate([
     { label: "Open AgenticThat Companion", click: () => showCompanion("activity") },
     { label: "Open Workspace in Browser", click: () => shell.openExternal(DASHBOARD_URL) },
+    {
+      label: "Open Persona Schedules",
+      click: () => {
+        fs.mkdirSync(personasDirectory(), { recursive: true });
+        void shell.openPath(personasDirectory());
+      },
+    },
     { label: "View Login & Publishing Activity", click: () => showCompanion("activity") },
     {
       label: scrapingWorkCount() > 0
