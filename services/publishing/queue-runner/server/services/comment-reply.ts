@@ -234,7 +234,7 @@ function markEditor(page: Page, platform: Platform) {
         instagram: "textarea[aria-label^='Add a comment']",
         facebook: "div[role=textbox][contenteditable=true][aria-label^='Reply to']",
         x: "[data-testid=tweetTextarea_0]",
-        linkedin: "[contenteditable=true]",
+        linkedin: "[contenteditable=true], [role=textbox], textarea",
       };
       const comment = document.querySelector(`[${mark}=comment]`);
       const control = document.querySelector(`[${mark}=control]`);
@@ -250,6 +250,24 @@ function markEditor(page: Page, platform: Platform) {
     editor.setAttribute(mark, "editor");
     return true;
   }, { mark: MARK, platform });
+}
+
+/** What's around the Reply button when no reply box showed: for the error, so the next fix isn't a guess. */
+function describeReplyArea(page: Page) {
+  return page.evaluate((mark) => {
+    const visible = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const control = document.querySelector(`[${mark}=control]`);
+    const active = document.activeElement;
+    const boxes = [...document.querySelectorAll("[contenteditable], [role=textbox], textarea")].filter(visible);
+    const after = control ? boxes.filter((el) => Boolean(control.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) : [];
+    const describe = (el: Element) => `${el.tagName.toLowerCase()}${el.getAttribute("contenteditable") ? `[ce=${el.getAttribute("contenteditable")}]` : ""}${el.getAttribute("role") ? `[${el.getAttribute("role")}]` : ""}${el.getAttribute("aria-label") ? ` "${el.getAttribute("aria-label")!.slice(0, 40)}"` : ""}`;
+    return [
+      `page ${location.pathname.slice(0, 60)}`,
+      `Reply button ${control ? (control.isConnected ? `"${(control.getAttribute("aria-label") || (control as HTMLElement).innerText || "").trim().slice(0, 50)}" expanded=${control.getAttribute("aria-expanded")}` : "gone after the press") : "not marked"}`,
+      `focus on ${active ? describe(active) : "nothing"}`,
+      `${boxes.length} text boxes on the page, ${after.length} after the button${after[0] ? ` (first: ${describe(after[0])})` : boxes[0] ? ` (first on page: ${describe(boxes[0])})` : ""}`,
+    ].join("; ");
+  }, MARK).catch(() => "page couldn't be read");
 }
 
 /** Marks the button that sends the reply: the nearest Reply / Post / Comment next to the box. */
@@ -333,10 +351,17 @@ export async function replyToComment(page: Page, platform: Platform, request: Re
     });
     await page.waitForTimeout(1500);
   }
-  // A slow app may take a moment to show the box.
+  // A slow app may take a moment to show the box; if it still isn't there, press Reply once more.
   for (let wait = 0; wait < 6 && !await markEditor(page, platform); wait += 1) await page.waitForTimeout(1000);
+  if (!await markEditor(page, platform) && target.control) {
+    console.log(`Reply: no reply box on ${app} yet (${await describeReplyArea(page)}); pressing Reply again.`);
+    const control = page.locator(`[${MARK}=control]`).first();
+    await control.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
+    await control.evaluate((el) => (el as HTMLElement).click()).catch(() => undefined);
+    for (let wait = 0; wait < 6 && !await markEditor(page, platform); wait += 1) await page.waitForTimeout(1000);
+  }
   if (!await markEditor(page, platform)) {
-    throw new ReplyError(`${app}'s reply box didn't open under the comment.`, "write_reply", "reply_box_missing");
+    throw new ReplyError(`${app}'s reply box didn't open under the comment. Nothing was sent. (${await describeReplyArea(page)})`.slice(0, 480), "write_reply", "reply_box_missing");
   }
   const editor = page.locator(`[${MARK}=editor]`).first();
   await editor.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
