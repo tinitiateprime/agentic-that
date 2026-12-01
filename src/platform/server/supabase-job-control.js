@@ -523,7 +523,14 @@ export async function upsertSupabaseAccount(account) {
         } : {}),
       })}, ${account.createdAt || new Date().toISOString()}, now()
     ) ON CONFLICT (id) DO UPDATE SET
-      companion_device_id = coalesce(EXCLUDED.companion_device_id, public.social_accounts.companion_device_id),
+      -- An account stays on the Companion it's tied to (where it's signed in);
+      -- it only moves when that Companion was removed or it has none.
+      companion_device_id = CASE
+        WHEN EXISTS (SELECT 1 FROM public.companion_devices owner
+                      WHERE owner.id = public.social_accounts.companion_device_id AND owner.revoked_at IS NULL)
+          THEN public.social_accounts.companion_device_id
+        ELSE coalesce(EXCLUDED.companion_device_id, public.social_accounts.companion_device_id)
+      END,
       display_name = EXCLUDED.display_name, handle = EXCLUDED.handle,
       login_identifier = EXCLUDED.login_identifier, enabled = EXCLUDED.enabled,
       credential_configured = CASE
@@ -706,7 +713,14 @@ async function synchronizePublishingJobsWithSql(sql, plan) {
       incoming.metadata, incoming.created_at, now()
     FROM incoming LEFT JOIN companion ON true
     ON CONFLICT (id) DO UPDATE SET
-      companion_device_id = coalesce(EXCLUDED.companion_device_id, public.social_accounts.companion_device_id),
+      -- An account stays on the Companion it's tied to (where it's signed in);
+      -- it only moves when that Companion was removed or it has none.
+      companion_device_id = CASE
+        WHEN EXISTS (SELECT 1 FROM public.companion_devices owner
+                      WHERE owner.id = public.social_accounts.companion_device_id AND owner.revoked_at IS NULL)
+          THEN public.social_accounts.companion_device_id
+        ELSE coalesce(EXCLUDED.companion_device_id, public.social_accounts.companion_device_id)
+      END,
       display_name = EXCLUDED.display_name,
       handle = EXCLUDED.handle,
       login_identifier = EXCLUDED.login_identifier,
