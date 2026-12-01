@@ -314,3 +314,30 @@
 
 /* Five or six summary tiles fill the row either way. */
 @media (min-width: 1101px) { .sm-tiles { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); } }
+
+/* Inbox → reply from here: status, box, AI suggestions and Send. */
+.sm-reply { display: grid; gap: 9px; padding-top: 12px; border-top: 1px solid #eef0f4; }
+.sm-reply-label { color: var(--sm-muted); font-size: 12.5px; }
+.sm-reply-label b { color: var(--sm-ink); }
+.sm-reply-text { width: 100%; box-sizing: border-box; min-height: 82px; padding: 10px 12px; border: 1px solid #d2d7e0; border-radius: 10px; color: var(--sm-ink); font: inherit; font-size: 14px; line-height: 1.5; resize: vertical; }
+.sm-reply-text:focus { outline: 2px solid #f3dfa6; border-color: var(--sm-accent); }
+.sm-reply-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sm-reply-count { margin-left: auto; color: var(--sm-faint); font-size: 12px; }
+.sm-reply-count.bad { color: var(--sm-bad); font-weight: 700; }
+.sm-reply-send { min-width: 120px; justify-content: center; }
+.sm-reply-off { margin: 0; color: var(--sm-muted); font-size: 13px; line-height: 1.5; }
+.sm-reply-status { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin: 0; padding: 9px 12px; border-radius: 10px; font-size: 13px; line-height: 1.45; }
+.sm-reply-status span { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
+.sm-reply-status a { display: inline-flex; align-items: center; gap: 3px; color: inherit; font-weight: 700; }
+.sm-reply-status.busy { color: var(--sm-muted); background: var(--sm-soft); }
+.sm-reply-status.good { color: var(--sm-good); background: var(--sm-good-soft); }
+.sm-reply-status.warn { color: #8a5a00; background: #fff6dd; }
+.sm-reply-status.bad { color: var(--sm-bad); background: #fff3f3; }
+.sm-reply-ideas { display: grid; gap: 6px; }
+.sm-reply-ideas small { color: var(--sm-faint); font-size: 12px; }
+.sm-reply-idea { padding: 9px 12px; border: 1px solid #e3e6ee; border-radius: 10px; color: var(--sm-ink); background: var(--sm-soft); font: inherit; font-size: 13.5px; line-height: 1.5; text-align: left; cursor: pointer; }
+.sm-reply-idea:hover { border-color: var(--sm-accent); background: #fff; }
+.sm-reply-idea[aria-pressed="true"] { border-color: var(--sm-accent); background: var(--sm-accent-soft); }
+.sm-reply-ideas-note { display: flex; align-items: center; gap: 6px; margin: 0; color: var(--sm-muted); font-size: 12.5px; }
+.sm-reply-ideas-note.bad { color: var(--sm-bad); }
+@media (max-width: 760px) { .sm-reply-count { margin-left: 0; } .sm-reply-send { width: 100%; } }

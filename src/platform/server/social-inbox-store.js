@@ -3,6 +3,7 @@
 import crypto from "node:crypto";
 import { inboxView, snoozeUntil } from "../social-inbox/from-scrape.js";
 import { getPlatformSql } from "./auth-store.js";
+import { companyReplyAccounts, replyAccountFor, replyReadiness } from "./social-inbox-replies.js";
 
 const LABELS = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube", linkedin: "LinkedIn", x: "X" };
 const iso = (value) => (value ? new Date(value).toISOString() : null);
@@ -39,7 +40,7 @@ export async function addInboxItems(workspaceId, items, source) {
   return { added };
 }
 
-function publicItem(row, userId) {
+function publicItem(row, userId, accounts) {
   const item = {
     id: row.id,
     platform: row.platform,
@@ -58,6 +59,15 @@ function publicItem(row, userId) {
     note: row.note,
     doneByName: row.done_by_name || "",
     doneAt: iso(row.done_at),
+    // Replying from AgenticThat (migration 202612010004; absent before it).
+    reply: row.reply_status === undefined ? null : {
+      status: row.reply_status || "",
+      text: row.reply_text || "",
+      message: row.reply_message || "",
+      url: row.reply_url || "",
+      at: iso(row.replied_at),
+      ...replyReadiness({ platform: row.platform, permalink: row.permalink }, replyAccountFor(row, accounts)),
+    },
   };
   return { ...item, view: inboxView(item, userId) };
 }
@@ -83,7 +93,8 @@ export async function inboxOverview(principal) {
   const replies = await sql`
     SELECT id, title, body FROM public.social_inbox_saved_replies
      WHERE workspace_id = ${workspaceId} ORDER BY lower(title)`;
-  const items = rows.map((row) => publicItem(row, principal.userId));
+  const accounts = await companyReplyAccounts(sql, workspaceId);
+  const items = rows.map((row) => publicItem(row, principal.userId, accounts));
   const counts = { open: 0, mine: 0, snoozed: 0, done: 0 };
   for (const item of items) {
     counts[item.view] += 1;

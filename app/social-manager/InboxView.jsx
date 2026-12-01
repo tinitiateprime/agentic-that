@@ -3,6 +3,7 @@
 import { AlarmClock, Check, ClipboardCopy, ExternalLink, Inbox, Loader2, MessageSquareReply, RefreshCw, RotateCcw, Search, Trash2, UserRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import PlatformLogo from "@platform/PlatformLogo";
+import InboxReplyBox from "./InboxReplyBox";
 
 const VIEWS = [
   ["open", "Needs reply"],
@@ -116,7 +117,7 @@ function Accounts({ sources, busy, onChange }) {
           <li><PlatformLogo platform="facebook" size={14} /> <b>Facebook</b>: comments on the latest 6 reels and 6 photo posts.</li>
           <li><PlatformLogo platform="instagram" size={14} /> <b>Instagram</b>: comments, replies and mentions.</li>
         </ul>
-        <p>The Companion reads these read-only, in each account&apos;s own signed-in browser. It never likes, replies or posts.</p>
+        <p>The Companion reads these read-only, in each account&apos;s own signed-in browser. It only replies when someone presses Send here, and never likes or posts.</p>
       </details>
     </section>
   );
@@ -152,7 +153,7 @@ function SavedReplies({ replies, onCopy, onSave, busy }) {
   );
 }
 
-function Detail({ item, data, busy, act, saveReply, notice, setNotice }) {
+function Detail({ item, data, busy, act, saveReply, sendReply, notice, setNotice }) {
   const [note, setNote] = useState(item.note);
   useEffect(() => setNote(item.note), [item.id, item.note]);
   const copy = async (reply) => {
@@ -174,12 +175,16 @@ function Detail({ item, data, busy, act, saveReply, notice, setNotice }) {
           </div>
         </div>
         {item.permalink && (
-          <a className="sm-primary" href={item.permalink} target="_blank" rel="noreferrer"><MessageSquareReply size={15} />Reply on {item.platformLabel}<ExternalLink size={13} /></a>
+          <a className={item.reply?.ready ? "sm-secondary" : "sm-primary"} href={item.permalink} target="_blank" rel="noreferrer">
+            <MessageSquareReply size={15} />{item.reply?.ready ? "Open" : "Reply"} on {item.platformLabel}<ExternalLink size={13} />
+          </a>
         )}
       </header>
       <p className="sm-inbox-body">{item.body}</p>
       {item.contextText && <p className="sm-inbox-context"><span>On your post:</span> {item.contextText}</p>}
       {notice && <p className="sm-message good" role="status">{notice}</p>}
+
+      {item.reply && <InboxReplyBox key={item.id} item={item} savedReplies={data.savedReplies} busy={busy} onSend={sendReply} />}
 
       <SavedReplies replies={data.savedReplies} onCopy={copy} onSave={saveReply} busy={busy} />
 
@@ -236,12 +241,13 @@ export default function InboxView({ onCounts }) {
       setError(loadError.message);
     }
   }, [onCounts]);
-  // Loads now and every minute while the tab is open.
+  // Loads now and every minute while the tab is open; every few seconds while a reply is being sent.
+  const sendingReply = Boolean(data?.items?.some((item) => item.reply?.status === "sending"));
   useEffect(() => {
     void load();
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 60000);
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, sendingReply ? 5000 : 60000);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [load, sendingReply]);
 
   const items = useMemo(() => {
     if (!data?.items) return [];
@@ -330,7 +336,8 @@ export default function InboxView({ onCounts }) {
               </li>
             ))}
           </ul>
-          {selected && <Detail key={selected.id} item={selected} data={data} busy={busy} act={act} saveReply={(reply) => post({ type: "reply", ...reply })} notice={notice} setNotice={setNotice} />}
+          {selected && <Detail key={selected.id} item={selected} data={data} busy={busy} act={act} saveReply={(reply) => post({ type: "reply", ...reply })}
+            sendReply={(text, confirmAgain) => post({ type: "send", id: selected.id, text, confirmAgain })} notice={notice} setNotice={setNotice} />}
         </div>
       )}
     </section>

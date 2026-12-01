@@ -61,6 +61,15 @@ export function disconnectCompanionAi(provider) {
   return call("/disconnect", { method: "POST", body: { provider }, auth: true, timeoutMs: 20_000 });
 }
 
+/**
+ * Social Manager inbox: a few replies to one comment from one connected AI app
+ * (Companion 2.17.0+). Resolves { provider, suggestions: string[] }; throws
+ * with the Companion's message (no AI connected, no answer, …).
+ */
+export function suggestCompanionReplies(payload) {
+  return call("/reply-ideas", { method: "POST", body: payload, auth: true, timeoutMs: 4 * 60 * 1000 });
+}
+
 /** Brings the AI app's window to the front (when it needs the user). */
 export function showCompanionAiWindow(provider) {
   return call("/show", { method: "POST", body: { provider }, auth: true, timeoutMs: 10_000 }).catch(() => null);

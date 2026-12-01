@@ -13,6 +13,7 @@ import { z } from "zod";
 import { verifyServiceAccessToken } from "../../../../../../lib/service-access-token.js";
 import { aiStatus, askAi, connectAi, disconnectAi, showAiWindow } from "./chat-ai.js";
 import { SEO_PLATFORMS, masterPrompt, parseAnswer } from "./master-prompt.js";
+import { parseReplyIdeas, replyIdeasPrompt } from "./reply-prompt.js";
 import { AI_PROVIDERS, type AiProviderId } from "./providers.js";
 import { transcribeAudioFile } from "./speech.js";
 import { MAX_STAGED_VIDEO_BYTES, removeStagedVideo, stageVideo, stagedVideo, stagedVideoExtension } from "./staged-video.js";
@@ -39,6 +40,18 @@ const generateSchema = z.object({
 }).refine((post) => post.images.length > 0 || Boolean(post.videoId), { message: "Add a photo or video first." });
 
 const providerSchema = z.object({ provider: z.enum(AI_PROVIDERS) });
+
+const replyIdeasSchema = z.object({
+  provider: z.enum(AI_PROVIDERS).optional(),
+  platform: z.enum(["youtube", "instagram", "facebook", "linkedin", "x"]),
+  comment: z.string().min(1).max(4000),
+  authorName: z.string().max(200).optional(),
+  postText: z.string().max(4000).optional(),
+  brandName: z.string().max(80).optional(),
+  businessDetails: z.string().max(400).optional(),
+  examples: z.array(z.string().max(4000)).max(10).optional(),
+  count: z.number().int().min(1).max(4).optional(),
+});
 
 function requireSeoToken(req: express.Request, res: express.Response, next: express.NextFunction) {
   const header = req.headers.authorization;
@@ -216,6 +229,35 @@ export function registerAiRoutes(app: express.Express) {
       res.end();
       await fsp.rm(folder, { recursive: true, force: true }).catch(() => undefined);
       if (videoId) await removeStagedVideo(videoId);
+    }
+  });
+
+  // Social Manager inbox: a few replies to one comment from one connected AI
+  // app (the one asked for, or the first connected). Answers
+  // { provider, suggestions } or { message }.
+  router.post("/reply-ideas", requireSeoToken, async (req, res) => {
+    const parsed = replyIdeasSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ message: parsed.error.issues[0]?.message || "Invalid request." });
+      return;
+    }
+    const connected = aiStatus().providers.filter((entry) => entry.connected).map((entry) => entry.id as AiProviderId);
+    const provider = parsed.data.provider && connected.includes(parsed.data.provider) ? parsed.data.provider : connected[0];
+    if (!provider) {
+      res.status(409).json({ message: "Connect ChatGPT, Claude or Gemini in the Companion to get reply suggestions." });
+      return;
+    }
+    const count = parsed.data.count ?? 3;
+    try {
+      const answer = await askAi(provider, replyIdeasPrompt(parsed.data), [], () => undefined);
+      const suggestions = parseReplyIdeas(answer, count);
+      if (!suggestions.length) {
+        res.status(502).json({ provider, message: "The AI's answer had no replies in it. Try again." });
+        return;
+      }
+      res.json({ provider, suggestions });
+    } catch (error) {
+      res.status(502).json({ provider, limit: (error as { limit?: boolean })?.limit === true, message: error instanceof Error ? error.message : "The AI could not answer." });
     }
   });
 

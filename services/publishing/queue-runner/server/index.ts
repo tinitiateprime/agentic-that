@@ -120,6 +120,7 @@ import {
   withAccountPage,
 } from "./services/publisher.js";
 import { AccountCheckError, checkAccountReady } from "./services/account-check.js";
+import { ReplyError, replyToComment, type ReplyRequest } from "./services/comment-reply.js";
 import { collectYoutubeComments } from "../../../../src/platform/social-inbox/youtube-collector.js";
 import { collectLinkedinActivity } from "../../../../src/platform/social-inbox/linkedin-collector.js";
 import { collectXMentions } from "../../../../src/platform/social-inbox/x-collector.js";
@@ -229,7 +230,16 @@ type CentralAccountCheckJob = {
   payload: Record<string, unknown>;
 };
 
-type CentralCompanionJob = CentralPublishingJob | CentralScrapingJob | CentralInboxJob | CentralAccountCheckJob;
+// Social Manager inbox: send one reply to a comment from the account's browser.
+type CentralReplyJob = {
+  id: string;
+  type: "reply.comment";
+  platform: string;
+  accountId: string;
+  payload: Partial<ReplyRequest> & { itemId?: string };
+};
+
+type CentralCompanionJob = CentralPublishingJob | CentralScrapingJob | CentralInboxJob | CentralAccountCheckJob | CentralReplyJob;
 
 let centralPollingTimer: NodeJS.Timeout | null = null;
 let centralPollInFlight = false;
@@ -747,6 +757,38 @@ async function runCentralAccountCheck(pairing: CentralCompanionPairing, job: Cen
   }
 }
 
+async function runCentralReply(pairing: CentralCompanionPairing, job: CentralReplyJob) {
+  const platform = job.platform as PlatformUpload["platform"];
+  const request: ReplyRequest = {
+    permalink: String(job.payload.permalink || ""),
+    authorName: String(job.payload.authorName || ""),
+    commentText: String(job.payload.commentText || ""),
+    replyText: String(job.payload.replyText || ""),
+  };
+  let sending = false;
+  try {
+    if (!request.permalink.startsWith("https://")) throw new ReplyError("This comment has no link to reply on.", "find_comment", "no_link");
+    await updateCentralJobStatus(pairing, job.id, "running", "Opening the comment to reply.", false, { stage: "opening" });
+    const sent = await withAccountPage(job.accountId, pairing.workspaceId, (page) => replyToComment(page, platform, request, async () => {
+      sending = true;
+      // From here the reply is never sent again: a lost connection makes it "uncertain".
+      await updateCentralJobStatus(pairing, job.id, "running", "Sending the reply.", false, { stage: "sending" }, null, null, true);
+    }), "Inbox: sending a reply to a comment");
+    await updateCentralJobStatus(pairing, job.id, "success", "Reply sent.", false, { stage: "complete" }, {
+      ok: true, replyUrl: sent.replyUrl || undefined, confirmedBy: sent.confirmedBy, sentAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const replyError = error instanceof ReplyError ? error : null;
+    const code = replyError?.code || (/already busy/i.test(message) ? "account_busy" : sending ? "reply_uncertain" : "reply_failed");
+    // Sent but not confirmed: say so, and never send it a second time.
+    const state = (replyError ? replyError.sent && code !== "reply_refused" : sending) ? "uncertain" : "failed";
+    await updateCentralJobStatus(pairing, job.id, state, message.slice(0, 500), false, {}, null, {
+      code, step: replyError?.step || (sending ? "send" : ""), message: message.slice(0, 500),
+    }, state === "uncertain").catch(() => undefined);
+  }
+}
+
 async function runCentralScrapingJob(
   pairing: CentralCompanionPairing,
   job: CentralScrapingJob,
@@ -850,10 +892,13 @@ async function pollCentralWorkspaceCompanion() {
     const scraping = (jobs || []).filter((job): job is CentralScrapingJob => job.type === "scrape.instagram" || job.type === "scrape.facebook");
     const inbox = (jobs || []).filter((job): job is CentralInboxJob => job.type === "collect.inbox");
     const checks = (jobs || []).filter((job): job is CentralAccountCheckJob => job.type === "check.account");
+    const replies = (jobs || []).filter((job): job is CentralReplyJob => job.type === "reply.comment");
     await Promise.all([
       runCentralPublishingJobs(pairing, publishing),
       (async () => { for (const job of scraping) await runCentralScrapingJob(pairing, job); })(),
       (async () => {
+        // Replies first: someone is waiting on them.
+        for (const job of replies) await runCentralReply(pairing, job);
         for (const job of inbox) await runCentralInboxJob(pairing, job);
         for (const job of checks) await runCentralAccountCheck(pairing, job);
       })(),

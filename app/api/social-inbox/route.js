@@ -2,6 +2,7 @@ import { accessErrorResponse, authorizeOpenServiceApi } from "@platform/server/a
 import { autoSyncState } from "@platform/server/social-analytics-sync";
 import { inboxOverview, inboxTableMissing, saveReply, updateInboxItem } from "@platform/server/social-inbox-store";
 import { inboxSources, refreshInboxCollections, updateInboxSource } from "@platform/server/social-inbox-collect";
+import { refreshInboxReplies, sendInboxReply } from "@platform/server/social-inbox-replies";
 
 // YouTube comment checks (newer migration): the inbox works without them.
 async function withSources(principal, overview) {
@@ -18,6 +19,15 @@ async function refreshCollections(workspaceId) {
     await refreshInboxCollections(workspaceId);
   } catch (error) {
     if (!inboxTableMissing(error)) console.error("Social inbox checks could not be read", error);
+  }
+}
+
+// Replies being sent (newer migration): the inbox works without them.
+async function refreshReplies(workspaceId) {
+  try {
+    await refreshInboxReplies(workspaceId);
+  } catch (error) {
+    if (!inboxTableMissing(error) && error?.code !== "42703") console.error("Social inbox replies could not be read", error);
   }
 }
 
@@ -43,6 +53,7 @@ export async function GET() {
     // Finished automatic updates bring new comments; add them first.
     await autoSyncState(principal.workspaceId);
     await refreshCollections(principal.workspaceId);
+    await refreshReplies(principal.workspaceId);
     return Response.json(await withSources(principal, await inboxOverview(principal)));
   } catch (error) {
     return failure(error);
@@ -52,11 +63,16 @@ export async function GET() {
 // { type: "item", id, action, assigneeId, snooze, timezoneOffsetMinutes, note }
 // { type: "reply", id, title, body, remove }
 // { type: "source", accountId, enabled, checkNow }
+// { type: "send", id, text, confirmAgain }: the Companion posts the reply on the app
 export async function POST(request) {
   try {
     const principal = await companyPrincipal();
     const body = await request.json().catch(() => ({}));
     if (body?.type === "reply") return Response.json(await withSources(principal, await saveReply(principal, body)));
+    if (body?.type === "send") {
+      await sendInboxReply(principal, { id: body.id, text: body.text, confirmAgain: body.confirmAgain === true });
+      return Response.json(await withSources(principal, await inboxOverview(principal)));
+    }
     if (body?.type === "source") {
       await updateInboxSource(principal, { accountId: body.accountId, enabled: body.enabled !== false, checkNow: body.checkNow === true });
       return Response.json(await withSources(principal, await inboxOverview(principal)));
