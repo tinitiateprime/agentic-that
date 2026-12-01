@@ -72,7 +72,9 @@ export const PROVIDERS: Record<AiProviderId, ProviderSpec> = {
     // The 2026 layout has no role labels: the conversation is a list and only
     // ChatGPT's replies contain a <section>.
     // Signed in (2026-11), each reply is one "MarkdownRoot-…" block holding the whole answer.
-    answer: ["[data-message-author-role='assistant']", "div[class*='MarkdownRoot']", "ol > li:has(section)"],
+    // 2026-12: each reply is marked data-chatgpt-assistant-response (its text in
+    // data-markdown-text-style="assistant-message"); the older markers are gone.
+    answer: ["[data-chatgpt-assistant-response]", "[data-markdown-text-style='assistant-message']", "[data-message-author-role='assistant']", "div[class*='MarkdownRoot']", "ol > li:has(section)"],
     signedOut: ["button[data-testid='login-button']", "a[href*='/auth/login']", "button:has-text('Log in')"],
   },
   claude: {

@@ -63,7 +63,9 @@ export function isReplyCreateRequest(platform: Platform, url: string, method: st
 /** The reply's own address, where the app's answer gives one (X), or "". */
 export function replyLinkFromResponse(platform: Platform, text: string): string {
   if (platform === "x") {
-    const id = /"tweet_results"\s*:\s*\{\s*"result"\s*:\s*\{(?:\s*"__typename"\s*:\s*"Tweet"\s*,)?\s*"rest_id"\s*:\s*"(\d{5,})"/.exec(text)?.[1];
+    const id = /"tweet_results"\s*:\s*\{\s*"result"\s*:\s*\{(?:\s*"__typename"\s*:\s*"Tweet"\s*,)?\s*"rest_id"\s*:\s*"(\d{5,})"/.exec(text)?.[1]
+      // Wrapped ({"__typename":"TweetWithVisibilityResults","tweet":{"rest_id":…}}): the first rest_id after create_tweet.
+      || /"create_(?:note_)?tweet"[\s\S]*?"rest_id"\s*:\s*"(\d{10,})"/.exec(text)?.[1];
     return id ? `https://x.com/i/status/${id}` : "";
   }
   return "";

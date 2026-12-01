@@ -53,7 +53,9 @@ export function postLinkFromCreateReply(platform: Platform, text: string): strin
   }
   if (platform === "x") {
     // The new post's id sits right inside tweet_results (the author's id comes later).
-    const id = /"tweet_results"\s*:\s*\{\s*"result"\s*:\s*\{(?:\s*"__typename"\s*:\s*"Tweet"\s*,)?\s*"rest_id"\s*:\s*"(\d{5,})"/.exec(text)?.[1];
+    const id = /"tweet_results"\s*:\s*\{\s*"result"\s*:\s*\{(?:\s*"__typename"\s*:\s*"Tweet"\s*,)?\s*"rest_id"\s*:\s*"(\d{5,})"/.exec(text)?.[1]
+      // Wrapped ({"__typename":"TweetWithVisibilityResults","tweet":{"rest_id":…}}): the first rest_id after create_tweet.
+      || /"create_(?:note_)?tweet"[\s\S]*?"rest_id"\s*:\s*"(\d{10,})"/.exec(text)?.[1];
     return id ? `https://x.com/i/status/${id}` : "";
   }
   if (platform === "linkedin") {
