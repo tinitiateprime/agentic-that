@@ -132,3 +132,7 @@
 .message { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; }
 .message.bad { border: 1px solid #f0cccc; background: #fff3f3; color: var(--bad); }
 .message.good { border: 1px solid #b9e3cc; background: var(--good-soft); color: var(--good); }
+.describeRow { display: flex; gap: 8px; }
+.describeRow input { flex: 1; }
+@media (max-width: 640px) { .describeRow { flex-direction: column; } }
+.mediaTag { display: flex; width: fit-content; align-items: center; gap: 5px; margin: 0 0 5px; padding: 2px 8px; border-radius: 7px; background: #eef2ff; color: #3730a3; font-size: 12px; font-weight: 650; }

@@ -206,3 +206,79 @@ test("status words come from the scheduled post or the row", () => {
   assert.equal(statusAsksHold("HOLD please"), true);
   assert.equal(statusAsksHold("Scheduled"), false);
 });
+
+test("dropped files are photos or videos by their type", async () => {
+  const { mediaKindOf, mediaMimeType } = await import("./personas.js");
+  assert.equal(mediaKindOf("Team Photo.JPG"), "photo");
+  assert.equal(mediaKindOf("reel.mov"), "video");
+  assert.equal(mediaKindOf("notes.pdf"), "");
+  assert.equal(mediaKindOf("photo.heic"), "");
+  assert.equal(mediaMimeType("a.webm"), "video/webm");
+});
+
+test("a dropped file goes to each app's next free day, at its planned time", async () => {
+  const { planMediaSlots } = await import("./personas.js");
+  const now = Date.parse("2026-12-01T02:30:00.000Z"); // 08:00 in India
+  const slots = planMediaSlots({
+    apps: ["instagram", "youtube"],
+    cadence: { instagram: { perWeek: 3, times: ["20:00"] } },
+    timeZone: "Asia/Kolkata",
+    rows: [{ app: "instagram", date: "2026-12-01" }],
+    skips: ["instagram|2026-12-02"],
+    now,
+    random: () => 0.5,
+  });
+  assert.deepEqual(slots, [
+    { app: "instagram", date: "2026-12-03", time: "20:00" },
+    { app: "youtube", date: "2026-12-01", time: "17:00" },
+  ]);
+});
+
+test("a YouTube post's first line is its title", async () => {
+  const { youtubeParts } = await import("./personas.js");
+  assert.deepEqual(youtubeParts("Title: 5 resume mistakes\n\nDescription: Watch this before applying. #Resume"), { title: "5 resume mistakes", description: "Watch this before applying. #Resume" });
+  assert.deepEqual(youtubeParts("Only a title"), { title: "Only a title", description: "Only a title" });
+});
+
+test("the media prompt names the file and asks for each app", async () => {
+  const { mediaPostsPrompt, parsePersonaPosts } = await import("./personas.js");
+  const attached = mediaPostsPrompt({ name: "Coach", skill: "# Coach", kind: "video", fileName: "mock-interview.mp4", apps: ["instagram", "youtube"], attached: true });
+  assert.match(attached, /The video is attached \(file name: "mock-interview\.mp4"\)\. Write about what it actually shows and says\./);
+  assert.match(attached, /\[IDEA 1\]\n\[INSTAGRAM\]\n<the Instagram post>\n\[YOUTUBE\]/);
+  assert.match(mediaPostsPrompt({ name: "Coach", skill: "#", kind: "photo", fileName: "a.jpg", apps: ["instagram"], attached: false }), /isn't attached/);
+  const [versions] = parsePersonaPosts("[IDEA 1]\n[INSTAGRAM]\nCaption #Jobs\n[YOUTUBE]\nMock interview tips\n\nWatch it.\n[END]", [{ apps: ["instagram", "youtube"] }]);
+  assert.deepEqual(versions, { instagram: "Caption #Jobs", youtube: "Mock interview tips\n\nWatch it." });
+});
+
+test("a persona is drafted from one line", async () => {
+  const { parsePersonaDraft, personaDraftPrompt, DEFAULT_CADENCE } = await import("./personas.js");
+  assert.match(personaDraftPrompt("Fitness coach for working women"), /"Fitness coach for working women"[\s\S]*\[PLAN\]\nLinkedIn: <0–7> a week at <HH:MM>/);
+  const draft = parsePersonaDraft([
+    "Here you go!",
+    "**[NAME]**",
+    "Fit at Work",
+    "[WHO]",
+    "A certified trainer who helps busy women stay fit.",
+    "[AUDIENCE]",
+    "Working women aged 25–45 in Indian cities.",
+    "[TOPICS]",
+    "1. 15-minute home workouts",
+    "- Desk stretches",
+    "• Healthy tiffin ideas",
+    "[VOICE]",
+    "Warm and motivating.",
+    "[NEVER]",
+    "Never give medical advice.",
+    "[PLAN]",
+    "LinkedIn: 3 a week at 08:00",
+    "X: 0 a week at 12:00",
+    "Facebook: 4 a week at 7:30 pm",
+    "[END]",
+  ].join("\n"));
+  assert.equal(draft.name, "Fit at Work");
+  assert.equal(draft.answers.topics, "15-minute home workouts\nDesk stretches\nHealthy tiffin ideas");
+  assert.equal(draft.answers.avoid, "Never give medical advice.");
+  assert.deepEqual(draft.cadence, { linkedin: { perWeek: 3, times: ["08:00"] }, facebook: { perWeek: 4, times: ["19:30"] } });
+  assert.equal(parsePersonaDraft("Sorry, I can't help."), null);
+  assert.deepEqual(parsePersonaDraft("[NAME]\nX\n[WHO]\nSomeone").cadence, DEFAULT_CADENCE);
+});

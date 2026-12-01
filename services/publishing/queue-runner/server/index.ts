@@ -14,9 +14,9 @@ import { downloadCentralArtifact, type CentralJobArtifact } from "./central-arti
 import { registerAiRoutes } from "./services/chat-ai/chat-ai-routes.js";
 import { groupManagerBusy, registerGroupRoutes, setGroupPairedWorkspace, startGroupManagerIfUsed } from "./services/groups/routes.js";
 import { setGroupReporter } from "./services/groups/reporting.js";
-import { personaPostMissed } from "./services/personas/missed.js";
+import { personaMediaMissing, personaPostMissed } from "./services/personas/missed.js";
 import { activePersonaSync, startPersonaSync, stopPersonaSync } from "./services/personas/persona-sync.js";
-import { registerPersonaRoutes } from "./services/personas/routes.js";
+import { registerPersonaRoutes, type PersonaAi } from "./services/personas/routes.js";
 import { providerOrder } from "./services/personas/writer.js";
 import { aiStatus, askAi } from "./services/chat-ai/chat-ai.js";
 import { RollingTrialUsageLimiter } from "../../../../lib/trial-usage-limit.ts";
@@ -591,7 +591,8 @@ async function prepareCentralPublishingJob(pairing: CentralCompanionPairing, job
 
   try {
     // A persona's post more than 2 hours late (the computer was off) isn't sent at a random hour.
-    const missed = personaPostMissed(upload as Parameters<typeof personaPostMissed>[0]);
+    const missed = personaPostMissed(upload as Parameters<typeof personaPostMissed>[0])
+      || personaMediaMissing(upload as Parameters<typeof personaMediaMissing>[0], (fileName) => fs.existsSync(path.join(uploadDir, path.basename(fileName))));
     if (missed) {
       await stopLeaseHeartbeat();
       await updateCentralJobStatus(pairing, job.id, "failed", missed, false, {}, null, { code: "missed_time", message: missed });
@@ -980,6 +981,12 @@ function personasDirectory() {
   return path.join(home, "Documents", "AgenticThat Personas");
 }
 
+/** The connected AI apps, for writing persona posts and drafting new personas. */
+const personaAi: PersonaAi = {
+  providers: () => providerOrder(aiStatus()),
+  ask: (provider, prompt, attachment) => askAi(provider as Parameters<typeof askAi>[0], prompt, attachment?.images || [], () => undefined, attachment?.video),
+};
+
 /**
  * Personas: keeps each persona's sheet and skill file on this computer in step
  * with the paired workspace, and writes their posts with the connected AI apps.
@@ -991,14 +998,12 @@ function startPersonaFolders() {
     origin,
     root: personasDirectory(),
     stateFile: path.join(uploadDir, ".workspace-companion", "personas-sync.json"),
+    mediaStore: uploadDir,
     pairing: async () => {
       const pairing = await readCentralPairing();
       return pairing ? { token: pairing.pairingToken } : null;
     },
-    ai: {
-      providers: () => providerOrder(aiStatus()),
-      ask: (provider, prompt) => askAi(provider as Parameters<typeof askAi>[0], prompt, [], () => undefined),
-    },
+    ai: personaAi,
   });
 }
 
@@ -1904,7 +1909,7 @@ app.use(
   })
 );
 // Personas: open a persona's sheet or skill file on this computer, and sync now.
-registerPersonaRoutes(app, activePersonaSync);
+registerPersonaRoutes(app, { sync: activePersonaSync, ai: personaAi });
 // Social SEO with the user's own AI logins has its own, larger body limit for image data.
 registerAiRoutes(app);
 // Group Manager: real WhatsApp, Telegram and Discord groups. Results are reported

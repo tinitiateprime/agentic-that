@@ -14,3 +14,16 @@ export function personaPostMissed(upload: MaybePersonaUpload, now = Date.now()) 
   const hours = Math.floor((now - due) / 3_600_000);
   return `Missed: the computer was off at the planned time (${hours} hours ago), so this post wasn't sent late. Give it a new time in the persona's sheet.`;
 }
+
+type MaybePersonaMediaUpload = MaybePersonaUpload & { fileName?: string; originalName?: string; artifact?: unknown };
+
+/**
+ * A persona's photo or video is published from this computer's copy (it's
+ * never uploaded). When the copy isn't here (the post is on another
+ * Companion, or the file was removed), say so plainly instead of failing a download.
+ */
+export function personaMediaMissing(upload: MaybePersonaMediaUpload, exists: (fileName: string) => boolean) {
+  if (!upload?.persona?.id || !upload.fileName || upload.artifact) return null;
+  if (exists(upload.fileName)) return null;
+  return `The photo or video for this post (${upload.originalName || upload.fileName}) isn't on this computer. Put it back in the persona's media folder on the computer that has the persona's folder.`;
+}

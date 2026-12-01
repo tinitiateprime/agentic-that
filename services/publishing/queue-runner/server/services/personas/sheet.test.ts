@@ -16,7 +16,7 @@ test("the sheet is a real workbook with dates, times, a dropdown and a hidden id
   const files = unzipSync(bytes);
   const sheet = strFromU8(files["xl/worksheets/sheet1.xml"]);
   assert.match(sheet, /<dataValidation type="list"[^>]*sqref="C2:C304"><formula1>&quot;LinkedIn,X,Facebook,Instagram,YouTube,Reddit&quot;<\/formula1>/);
-  assert.match(sheet, /<col min="7" max="7" width="4" customWidth="1" hidden="1"\/>/);
+  assert.match(sheet, /<col min="8" max="8" width="4" customWidth="1" hidden="1"\/>/);
   assert.match(sheet, /<pane ySplit="1"/);
   assert.match(sheet, new RegExp(`<c r="A2" s="2"><v>${excelDateSerial("2026-12-02")}</v></c>`));
   assert.match(sheet, /Practise &lt;one&gt; answer &amp; smile/);

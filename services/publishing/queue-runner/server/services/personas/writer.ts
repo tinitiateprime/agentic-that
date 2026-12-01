@@ -6,6 +6,8 @@ import {
   displayDate,
   FILL_DAYS,
   ideasForSlots,
+  MEDIA_VERSION_APPS,
+  mediaPostsPrompt,
   parsePersonaPosts,
   personaPostsPrompt,
   planSlots,
@@ -35,7 +37,9 @@ export type WriterPersona = {
   rows: Array<PersonaRowView & { source?: string }>;
 };
 
-export type AskFunction = (provider: string, prompt: string) => Promise<string>;
+/** A photo (file path) or video given to the AI app with the prompt. */
+export type AskAttachment = { images?: string[]; video?: { file: string; sizeBytes: number } };
+export type AskFunction = (provider: string, prompt: string, attachment?: AskAttachment) => Promise<string>;
 
 export type FillResult = {
   creates: Array<{ date: string; time: string; app: string; source: "ai"; ideaId: string; versions: Record<string, string> }>;
@@ -60,14 +64,26 @@ function takenDays(persona: WriterPersona) {
 
 /** Rows the person added with only a date, time and app: the AI writes their text. */
 export function rowsNeedingText(persona: WriterPersona) {
-  return persona.rows.filter((row) => !row.text && !row.locked && TEXT_APPS.includes(row.app) && !/passed|not readable/i.test(row.status));
+  return persona.rows.filter((row) => !row.text && !row.media && !row.locked && TEXT_APPS.includes(row.app) && !/passed|not readable/i.test(row.status));
+}
+
+/** Rows from a dropped photo or video that have no text yet, grouped by file (one prompt each). */
+export function mediaRowsNeedingText(persona: WriterPersona) {
+  const groups = new Map<string, Array<WriterPersona["rows"][number]>>();
+  for (const row of persona.rows) {
+    if (row.text || !row.media || row.locked) continue;
+    const key = row.media.sha256 || row.media.fileName;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(row);
+  }
+  return [...groups.values()];
 }
 
 /** True when the schedule has a gap soon, a row needs text, or someone asked for a fill. */
 export function needsFill(persona: WriterPersona, now = Date.now()) {
   if (!persona.autoFill && !persona.fillRequestedAt) return false;
   if (persona.fillRequestedAt) return true;
-  if (rowsNeedingText(persona).length) return true;
+  if (rowsNeedingText(persona).length || mediaRowsNeedingText(persona).length) return true;
   return planSlots({ cadence: textCadence(persona), timeZone: persona.timeZone, rows: takenDays(persona), now, days: FILL_WHEN_GAP_WITHIN_DAYS }).length > 0;
 }
 
@@ -97,9 +113,17 @@ export function providerOrder(status: { providers: Array<{ id: string; connected
 }
 
 /** Asks the AI apps in turn until one answers with posts, and returns them as rows and edits. */
-export async function writePersonaPosts(persona: WriterPersona, providers: string[], ask: AskFunction, now = Date.now()): Promise<FillResult> {
+export async function writePersonaPosts(persona: WriterPersona, providers: string[], ask: AskFunction, now = Date.now(), media?: MediaFiles): Promise<FillResult> {
   const ideas = fillPlan(persona, now);
   const result: FillResult = { creates: [], edits: [], provider: null, error: null };
+  // One dropped photo or video per run, with the file given to the AI.
+  const [mediaRows] = mediaRowsNeedingText(persona);
+  if (mediaRows && media) {
+    const written = await writeMediaPost(persona, mediaRows, providers, ask, media);
+    if (written.error && !ideas.length) return { ...result, error: written.error };
+    result.edits.push(...written.edits);
+    result.provider = written.provider;
+  }
   if (!ideas.length) return result;
   if (!providers.length) return { ...result, error: "Connect ChatGPT, Gemini or Claude in the Companion so it can write this persona's posts." };
   const upcoming = persona.rows.filter((row) => row.text).map((row) => row.text);
@@ -138,4 +162,50 @@ export async function writePersonaPosts(persona: WriterPersona, providers: strin
     }
   }
   return { ...result, error: `The AI couldn't write posts this time (${failures.join("; ")}). It tries again in 30 minutes.`.slice(0, 300) };
+}
+
+/** Where the Companion keeps its copies of dropped media, to give them to the AI. */
+export type MediaFiles = { pathOf: (fileName: string) => string | null; sizeOf: (fileName: string) => number };
+
+/**
+ * Writes the posts for one dropped photo or video. The file goes to the AI
+ * with the prompt (videos to Gemini first, which can watch them); if an app
+ * won't take it, the post is written from the file name instead.
+ */
+export async function writeMediaPost(
+  persona: WriterPersona,
+  rows: WriterPersona["rows"],
+  providers: string[],
+  ask: AskFunction,
+  media: MediaFiles,
+): Promise<{ edits: FillResult["edits"]; provider: string | null; error: string | null }> {
+  const file = rows[0].media!;
+  if (!providers.length) return { edits: [], provider: null, error: "Connect ChatGPT, Gemini or Claude in the Companion so it can write this persona's posts." };
+  const kind = file.kind as "photo" | "video";
+  const apps = [...new Set([...rows.map((row) => row.app), ...(MEDIA_VERSION_APPS[kind] || [])])];
+  const local = media.pathOf(file.fileName);
+  const order = kind === "video" ? [...providers].sort((left, right) => Number(right === "gemini") - Number(left === "gemini")) : providers;
+  const recent = [...(persona.history || []).slice(-10), ...persona.rows.filter((row) => row.text).map((row) => row.text).slice(-5)];
+  const failures: string[] = [];
+  for (const provider of order) {
+    const attempts: Array<AskAttachment | undefined> = local
+      ? [kind === "video" ? { video: { file: local, sizeBytes: media.sizeOf(file.fileName) } } : { images: [local] }, undefined]
+      : [undefined];
+    for (const attachment of attempts) {
+      try {
+        const prompt = mediaPostsPrompt({ name: persona.name, skill: persona.skill, kind, fileName: file.name, apps, attached: Boolean(attachment), recent });
+        const answer = await withTimeout(ask(provider, prompt, attachment), ASK_TIMEOUT_MS, `${provider} took too long to answer.`);
+        const [versions] = parsePersonaPosts(answer, [{ apps }]);
+        const edits = rows.filter((row) => versions[row.app]).map((row) => ({ id: row.id, fields: { text: versions[row.app] }, versions }));
+        if (edits.length) return { edits, provider, error: null };
+        failures.push(`${provider}: its answer had no posts in the expected format`);
+        break;
+      } catch (error) {
+        failures.push(`${provider}: ${error instanceof Error ? error.message : "failed"}`);
+        // A used-up plan won't take a second try either.
+        if ((error as { limit?: boolean })?.limit) break;
+      }
+    }
+  }
+  return { edits: [], provider: null, error: `The AI couldn't write the post for ${file.name} (${failures.join("; ")}). It tries again in 30 minutes.`.slice(0, 300) };
 }

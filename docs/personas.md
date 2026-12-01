@@ -13,13 +13,17 @@ Coach". Each one has:
 People only change a post's date, time or app, either on the website or in the
 persona's Excel sheet. Everything else is automatic.
 
+A new persona can be described in one line ("Fitness coach for busy working
+women in India"). The Companion's AI then drafts the five answers and the plan
+for a quick check before it's created.
+
 ## How it works
 
 | What | Where |
 | --- | --- |
 | Personas and their schedule rows (the source of truth) | Website, per workspace (`platform.publishing-personas.v1/<workspace>` in the document store) |
 | Each ready row → a normal scheduled post | Website. The post is in Publishing like any other and carries `persona: { id, rowId }` |
-| Excel sheet and skill file | Companion: `Documents/AgenticThat Personas/<Persona>/` |
+| Excel sheet, skill file and `media` folder | Companion: `Documents/AgenticThat Personas/<Persona>/` |
 | Writing the posts | Companion, with the person's own ChatGPT / Gemini / Claude login |
 | Publishing at the time | Companion, through the existing queue (pacing, safety, status) |
 
@@ -42,6 +46,14 @@ persona's Excel sheet. Everything else is automatic.
      has it open (it waits for the lock file to go).
 3. A persona's post more than 2 hours late is marked **Missed** instead of being
    sent at a random hour.
+4. Photos and videos dropped into the persona's `media` folder become posts: a
+   photo on Instagram, a video on Instagram (Reel) and YouTube, each at the
+   app's next free day. The Companion keeps its own copy (named by the file's
+   contents) and publishes from it, so the file is never uploaded. A file is
+   used once (`mediaSeen`). The AI is given the photo or video (videos go to
+   Gemini first) and writes the post for every app, so the app can be changed
+   later. A YouTube post's first line is its title. YouTube videos go out
+   Public, not made for kids.
 
 ## Rules that keep accounts safe
 
@@ -50,8 +62,8 @@ persona's Excel sheet. Everything else is automatic.
 - New personas hold their first week's posts until someone checks them
   (**Looks good, schedule all**).
 - The queue's account pacing and safety governor still apply to every post.
-- The AI never gets photos or videos: Instagram and YouTube rows need media and
-  are added by hand.
+- Instagram and YouTube posts only come from dropped photos and videos; a text
+  row moved to them shows "needs a photo or video".
 
 ## Code
 
@@ -65,12 +77,11 @@ persona's Excel sheet. Everything else is automatic.
   the Personas page.
 - `services/publishing/queue-runner/server/services/personas/`: the sheet
   (`xlsx.ts`, `sheet.ts`), the AI writer (`writer.ts`), the folder sync
-  (`persona-sync.ts`), the Missed rule (`missed.ts`) and the local open/sync
-  endpoints (`routes.ts`).
+  (`persona-sync.ts`, including the media folder), the Missed and missing-file
+  rules (`missed.ts`), and the local open, sync and one-line draft endpoints
+  (`routes.ts`).
 
 ## Not yet
 
-- Photos and videos: dropping files into a persona's `media` folder to make
-  Instagram/YouTube posts with AI captions.
 - Learning from results: feeding what performed well (Social Manager analytics)
   back into the skill and the posting times.

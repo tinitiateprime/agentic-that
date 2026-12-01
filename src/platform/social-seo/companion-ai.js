@@ -406,3 +406,11 @@ export async function personaFoldersRoot() {
     return null;
   }
 }
+
+/**
+ * Personas (Companion 2.19.0+): drafts a new persona from one line with the
+ * connected AI. Resolves { provider, draft: { name, answers, cadence } }.
+ */
+export function draftPersonaWithAi(description) {
+  return call("/personas/draft", { method: "POST", body: { description }, auth: true, timeoutMs: 10 * 60 * 1000 });
+}

@@ -104,13 +104,29 @@ function uploadInput(persona, row, input, account, attempt = row.attempt || 0) {
     ? account?.linkedinManagedPages?.find((page) => page.id === input.linkedinPageId)
     : undefined;
   if (input.linkedinPageId && !linkedinTarget) throw new Error("The persona's LinkedIn Page is no longer available. Link the account again.");
+  // A photo or video from the persona's media folder: the Companion publishes
+  // its own copy, so nothing is uploaded. The person put the file in their
+  // persona's folder to be posted, which is their confirmation of the rights.
+  const media = input.media
+    ? {
+      postFormat: input.media.kind === "video" ? "video" : "image",
+      fileName: input.media.fileName,
+      mimeType: input.media.mimeType,
+      extension: path.extname(input.media.fileName).toLowerCase(),
+      originalName: input.media.name,
+      size: input.media.size,
+      rightsConfirmed: true,
+      ...(account?.platform === "youtube" && input.media.kind === "video"
+        ? { title: input.title, platformOptions: { youtube: { audience: "not_made_for_kids", visibility: "public" } } }
+        : {}),
+    }
+    : { postFormat: "text", originalName: "Text post" };
   return {
     accountId: input.accountId,
     linkedinTarget,
     caption: input.caption,
     scheduledAt: input.scheduledAt,
-    postFormat: "text",
-    originalName: "Text post",
+    ...media,
     // The same row (and try) always makes the same post, so running the plan twice never posts twice.
     sourceSubmissionId: `persona:${persona.id}:${row.id}${attempt ? `:${attempt}` : ""}`,
     persona: { id: persona.id, rowId: row.id },

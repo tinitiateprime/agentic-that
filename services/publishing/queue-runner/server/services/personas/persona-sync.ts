@@ -14,10 +14,37 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
-import { personaFileNames } from "../../../shared/personas.js";
+import { createHash } from "node:crypto";
+import { MEDIA_APPS, mediaKindOf, personaFileNames, planMediaSlots } from "../../../shared/personas.js";
 import { buildSheet, diffSheet, hasChanges, readSheet, snapshotOf, type PersonaRowView, type SheetSnapshotRow } from "./sheet.js";
 import { SheetReadError } from "./xlsx.js";
-import { needsFill, rowsNeedingText, writePersonaPosts, type AskFunction, type WriterPersona } from "./writer.js";
+import { mediaRowsNeedingText, needsFill, rowsNeedingText, writePersonaPosts, type AskFunction, type MediaFiles, type WriterPersona } from "./writer.js";
+
+/** A file still being copied in is left until it has been still this long. */
+const MEDIA_SETTLE_MS = 10_000;
+/** New files fingerprinted per sync (a big video takes a few seconds). */
+const MEDIA_PER_SYNC = 3;
+
+async function sha256File(file: string) {
+  const hash = createHash("sha256");
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
+/** Copies a file unless a copy of the same size is already there. */
+async function copyIfMissing(source: string, target: string, size: number) {
+  const existing = await fsp.stat(target).catch(() => null);
+  if (existing?.size === size) return;
+  await fsp.mkdir(path.dirname(target), { recursive: true });
+  const temporary = `${target}.${randomUUID().slice(0, 8)}.tmp`;
+  await fsp.copyFile(source, temporary);
+  await fsp.rename(temporary, target);
+}
+
+/** The Companion's own copy of a dropped file: named by its contents, with its type. */
+export function mediaCopyName(sha256: string, fileName: string) {
+  return `persona-${sha256.slice(0, 24)}${path.extname(fileName).toLowerCase()}`;
+}
 
 const SYNC_INTERVAL_MS = 60_000;
 const WATCH_DEBOUNCE_MS = 4_000;
@@ -41,6 +68,8 @@ type PersonaState = {
   lastFillAttemptAt: number;
   /** Whether the last AI try wrote anything. */
   lastFillOk?: boolean;
+  /** Fingerprints of files in the media folder, so big videos aren't read again every minute. */
+  mediaHashes?: Record<string, { size: number; mtimeMs: number; sha256: string }>;
 };
 
 type SyncState = { version: 1; personas: Record<string, PersonaState> };
@@ -55,6 +84,8 @@ export type PersonaSyncOptions = {
   /** Where this computer remembers what it last wrote. */
   stateFile: string;
   ai?: { providers: () => string[]; ask: AskFunction };
+  /** The Companion's media folder: dropped photos and videos are published from copies here. */
+  mediaStore?: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
   log?: (message: string) => void;
@@ -120,6 +151,13 @@ function readmeText(name: string) {
     "",
     `${files.skill}`,
     "  Who this persona is and how it writes. The AI reads it before every post. Edit it any time.",
+    "",
+    "media",
+    "  Drop a photo (jpg, png, webp) or a video (mp4, mov, m4v, webm) here, and it becomes posts:",
+    "  a photo on Instagram, a video on Instagram (as a Reel) and YouTube, at the next free time.",
+    "  The AI looks at it and writes the caption (and the YouTube title). Change the date, time or app",
+    "  in the sheet like any other post. Only add photos and videos you own or may post.",
+    "  Leave the file here until it has been posted.",
     "",
     "Your computer has to be on, with the AgenticThat Companion open, for posts to go out.",
     "A post more than 2 hours late is not sent; its Status says Missed, so you can give it a new time.",
@@ -277,7 +315,8 @@ export class PersonaSync {
     await this.followRename(saved, folder, files);
     await fsp.mkdir(folder, { recursive: true });
     const readme = path.join(folder, files.readme);
-    if (!(await statOrNull(readme))) await writeAtomic(readme, readmeText(persona.name));
+    const readmeNow = await fsp.readFile(readme, "utf8").catch(() => "");
+    if (readmeNow !== readmeText(persona.name)) await writeAtomic(readme, readmeText(persona.name));
 
     const sheetPath = path.join(folder, files.sheet);
     const skillPath = path.join(folder, files.skill);
@@ -328,25 +367,34 @@ export class PersonaSync {
       saved.skillMtimeMs = skillStat.mtimeMs;
     }
 
-    // 3. Posts for the coming week, written by the person's own AI.
-    // A row added without text is written right away, unless the last try failed;
-    // gaps in the week are filled at most every 30 minutes.
+    // 3. Photos and videos dropped into the media folder become posts.
+    const mediaFolder = path.join(folder, "media");
+    await fsp.mkdir(mediaFolder, { recursive: true });
+    if (this.options.mediaStore) {
+      const creates = await this.newMediaRows(persona, mediaFolder, saved);
+      if (creates.length) await push({ creates, editedAt: new Date(this.now() + clockOffset).toISOString() });
+      await this.keepMediaCopies(persona, mediaFolder);
+    }
+
+    // 4. Posts for the coming week, written by the person's own AI.
+    // A row added without text (or a new photo or video) is written right away,
+    // unless the last try failed; gaps in the week are filled at most every 30 minutes.
     const now = this.now();
     const askedAgain = persona.fillRequestedAt && Date.parse(persona.fillRequestedAt) - clockOffset > saved.lastFillAttemptAt;
     const due = askedAgain
       || now - saved.lastFillAttemptAt > FILL_RETRY_MS
-      || (saved.lastFillOk !== false && rowsNeedingText(persona).length > 0);
+      || (saved.lastFillOk !== false && (rowsNeedingText(persona).length > 0 || mediaRowsNeedingText(persona).length > 0));
     if (mayFill && this.options.ai && needsFill(persona, now) && due) {
       saved.lastFillAttemptAt = now;
       const providers = this.options.ai.providers();
-      const fill = await writePersonaPosts(persona, providers, this.options.ai.ask, now);
+      const fill = await writePersonaPosts(persona, providers, this.options.ai.ask, now, this.mediaFiles());
       saved.lastFillOk = !fill.error && fill.creates.length + fill.edits.length > 0;
       await push({ creates: fill.creates, edits: fill.edits, editedAt: new Date(now + clockOffset).toISOString(), filled: { error: fill.error } });
       outcome.filled = true;
       this.log(`${persona.name}: ${fill.error || `${fill.creates.length + fill.edits.length} post(s) written with ${fill.provider}`}`);
     }
 
-    // 4. The sheet, rewritten with the latest posts and status (never while it's open).
+    // 5. The sheet, rewritten with the latest posts and status (never while it's open).
     const snapshot = snapshotOf(persona.rows);
     const currentStat = await statOrNull(sheetPath);
     const changedSinceRead = currentStat && currentStat.mtimeMs > saved.sheetMtimeMs + 1;
@@ -370,7 +418,7 @@ export class PersonaSync {
       }
     }
 
-    // 5. The skill file, when the website has a newer skill.
+    // 6. The skill file, when the website has a newer skill.
     const skillNow = await statOrNull(skillPath);
     const fileSkill = skillNow ? (await fsp.readFile(skillPath, "utf8")).replace(/^﻿/, "").trim() : "";
     if (!skillNow || (fileSkill !== persona.skill.trim() && Date.parse(persona.skillUpdatedAt) > skillNow.mtimeMs + clockOffset)) {
@@ -380,6 +428,90 @@ export class PersonaSync {
     saved.skillText = persona.skill;
     saved.folder = folder;
     return outcome;
+  }
+
+  /** Finds the Companion's copies of dropped files, for the AI to look at. */
+  private mediaFiles(): MediaFiles | undefined {
+    const store = this.options.mediaStore;
+    if (!store) return undefined;
+    return {
+      pathOf: (fileName) => {
+        const file = path.join(store, path.basename(fileName));
+        return fs.existsSync(file) ? file : null;
+      },
+      sizeOf: (fileName) => fs.statSync(path.join(store, path.basename(fileName)), { throwIfNoEntry: false })?.size || 0,
+    };
+  }
+
+  /**
+   * New photos and videos in the media folder, as rows: a photo on Instagram,
+   * a video on Instagram and YouTube, each at its app's next free time. A file
+   * is used once (by its contents), so a deleted post's file doesn't come back.
+   */
+  private async newMediaRows(persona: PersonaView, mediaFolder: string, saved: PersonaState) {
+    const store = this.options.mediaStore!;
+    const entries = await fsp.readdir(mediaFolder, { withFileTypes: true }).catch(() => []);
+    const used = new Set([
+      ...((persona as { mediaSeen?: string[] }).mediaSeen || []),
+      ...persona.rows.map((row) => row.media?.sha256).filter(Boolean) as string[],
+    ]);
+    const hashes = saved.mediaHashes ||= {};
+    const planned: Array<{ app: string; date: string; deleted?: boolean }> = [...persona.rows];
+    const creates: Array<Record<string, unknown>> = [];
+    let fingerprinted = 0;
+    for (const entry of entries) {
+      if (!entry.isFile() || /^[.~]/.test(entry.name)) continue;
+      const kind = mediaKindOf(entry.name) as "photo" | "video" | "";
+      if (!kind) continue;
+      const file = path.join(mediaFolder, entry.name);
+      const stat = await statOrNull(file);
+      if (!stat?.size || Date.now() - stat.mtimeMs < MEDIA_SETTLE_MS) continue;
+      let known = hashes[entry.name];
+      if (!known || known.size !== stat.size || known.mtimeMs !== stat.mtimeMs) {
+        if (fingerprinted >= MEDIA_PER_SYNC) continue;
+        fingerprinted += 1;
+        known = hashes[entry.name] = { size: stat.size, mtimeMs: stat.mtimeMs, sha256: await sha256File(file) };
+      }
+      if (used.has(known.sha256)) continue;
+      used.add(known.sha256);
+      const fileName = mediaCopyName(known.sha256, entry.name);
+      await copyIfMissing(file, path.join(store, fileName), stat.size);
+      const slots = planMediaSlots({
+        apps: MEDIA_APPS[kind],
+        cadence: persona.cadence,
+        timeZone: persona.timeZone,
+        rows: planned,
+        skips: persona.skips || [],
+        now: this.now(),
+      });
+      for (const slot of slots) {
+        planned.push(slot);
+        creates.push({
+          ...slot,
+          source: "media",
+          ideaId: `media:${known.sha256.slice(0, 24)}`,
+          media: { name: entry.name, fileName, size: stat.size, sha256: known.sha256 },
+        });
+      }
+      this.log(`${persona.name}: ${entry.name} becomes ${slots.map((slot) => `${slot.app} on ${slot.date} ${slot.time}`).join(" and ")}`);
+    }
+    // Forget files that were removed.
+    const present = new Set(entries.map((entry) => entry.name));
+    for (const name of Object.keys(hashes)) if (!present.has(name)) delete hashes[name];
+    return creates;
+  }
+
+  /** Puts back the Companion's copy of a dropped file that hasn't been posted yet, if it went missing. */
+  private async keepMediaCopies(persona: PersonaView, mediaFolder: string) {
+    const store = this.options.mediaStore!;
+    for (const row of persona.rows) {
+      if (!row.media || row.status === "Posted") continue;
+      const target = path.join(store, path.basename(row.media.fileName));
+      if (await statOrNull(target)) continue;
+      const source = path.join(mediaFolder, path.basename(row.media.name));
+      const stat = await statOrNull(source);
+      if (stat) await copyIfMissing(source, target, stat.size).catch(() => undefined);
+    }
   }
 
   /** A renamed persona: its folder and files take the new name. */

@@ -189,3 +189,55 @@ test("the Companion's sheet changes, a post removed in Publishing, and deleting 
   assert.equal(queue.uploads.size, 1, "only the published post is left");
   assert.equal((await listPersonaViews("ws_1")).some((item) => item.id === persona.id), false);
 });
+
+test("a dropped video's rows reach Publishing as a Reel and a YouTube video with title and settings", async () => {
+  const queue = fakePublishing();
+  queue.calls.length = 0;
+  personasTestHooks.usePublishing({
+    ...queue,
+    snapshot: async () => ({
+      accounts: [
+        { id: "acc_ig", platform: "instagram", displayName: "Coach IG", enabled: true },
+        { id: "acc_yt", platform: "youtube", displayName: "Coach YT", enabled: true },
+      ],
+      uploads: [...queue.uploads.values()],
+    }),
+    createUploads: async (principal, inputs) => inputs.map((input) => {
+      const upload = { id: `up_${queue.uploads.size + 1}`, status: "queued", ...input };
+      queue.uploads.set(upload.id, upload);
+      return upload;
+    }),
+  });
+  const persona = await createPersona(principal, {
+    name: "Video Coach",
+    skill: "# Video Coach",
+    timeZone: "UTC",
+    accounts: { instagram: { accountId: "acc_ig" }, youtube: { accountId: "acc_yt" } },
+    holdFirstWeek: false,
+  });
+  const media = { name: "mock interview.mp4", fileName: "persona-0123456789abcdef01234567.mp4", size: 2048, sha256: "a".repeat(64) };
+  const result = await applyCompanionPersonaChanges("ws_1", persona.id, {
+    creates: [
+      { date: inDays(2), time: "19:00", app: "instagram", source: "media", media, versions: { instagram: "Reel caption #Jobs", youtube: "Mock interview tips\n\nWatch before your interview." } },
+      { date: inDays(2), time: "17:00", app: "youtube", source: "media", media, versions: { instagram: "Reel caption #Jobs", youtube: "Mock interview tips\n\nWatch before your interview." } },
+    ],
+  });
+  assert.deepEqual(result.persona.rows.map((row) => [row.app, row.status, row.media.name]), [["youtube", "Scheduled", "mock interview.mp4"], ["instagram", "Scheduled", "mock interview.mp4"]]);
+  assert.deepEqual(result.persona.mediaSeen, ["a".repeat(64)]);
+  const uploads = [...queue.uploads.values()];
+  const reel = uploads.find((upload) => upload.accountId === "acc_ig");
+  const youtube = uploads.find((upload) => upload.accountId === "acc_yt");
+  assert.deepEqual(
+    [reel.postFormat, reel.fileName, reel.mimeType, reel.originalName, reel.size, reel.rightsConfirmed, reel.caption, reel.title],
+    ["video", media.fileName, "video/mp4", "mock interview.mp4", 2048, true, "Reel caption #Jobs", undefined],
+  );
+  assert.deepEqual(
+    [youtube.title, youtube.caption, youtube.platformOptions],
+    ["Mock interview tips", "Watch before your interview.", { youtube: { audience: "not_made_for_kids", visibility: "public" } }],
+  );
+  // A media file name that isn't the Companion's own copy is refused.
+  const bad = await applyCompanionPersonaChanges("ws_1", persona.id, {
+    creates: [{ date: inDays(3), time: "19:00", app: "instagram", source: "media", media: { ...media, fileName: "../../secret.mp4" }, versions: { instagram: "x" } }],
+  });
+  assert.equal(bad.persona.rows.find((row) => row.date === inDays(3)).status, "⚠ Instagram needs a photo or video");
+});

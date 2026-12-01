@@ -7,8 +7,11 @@ import fs from "node:fs";
 import path from "node:path";
 import express from "express";
 import { verifyServiceAccessToken } from "../../../../../../lib/service-access-token.js";
-import { personaFileNames } from "../../../shared/personas.js";
+import { parsePersonaDraft, personaDraftPrompt, personaFileNames } from "../../../shared/personas.js";
 import type { PersonaSync } from "./persona-sync.js";
+import type { AskFunction } from "./writer.js";
+
+export type PersonaAi = { providers: () => string[]; ask: AskFunction };
 
 function requireToken(req: express.Request, res: express.Response, next: express.NextFunction) {
   const header = req.headers.authorization;
@@ -32,7 +35,7 @@ export function openOnComputer(target: string) {
   child.unref();
 }
 
-export function registerPersonaRoutes(app: express.Express, sync: () => PersonaSync | null) {
+export function registerPersonaRoutes(app: express.Express, { sync, ai }: { sync: () => PersonaSync | null; ai: PersonaAi }) {
   const router = express.Router();
   router.use(express.json({ limit: "64kb" }));
 
@@ -67,6 +70,35 @@ export function registerPersonaRoutes(app: express.Express, sync: () => PersonaS
     const instance = sync();
     instance?.trigger();
     res.json({ ok: Boolean(instance) });
+  });
+
+  // A new persona from one line: the AI drafts the five answers and the plan.
+  // Answers { provider, draft: { name, answers, cadence } } or { message }.
+  router.post("/draft", requireToken, async (req, res) => {
+    const description = String(req.body?.description || "").replace(/\s+/g, " ").trim().slice(0, 400);
+    if (description.length < 3) {
+      res.status(400).json({ message: "Describe the persona in a few words first." });
+      return;
+    }
+    const providers = ai.providers();
+    if (!providers.length) {
+      res.status(409).json({ message: "Connect ChatGPT, Gemini or Claude in the Companion first (Create with AI → Connect)." });
+      return;
+    }
+    const failures: string[] = [];
+    for (const provider of providers) {
+      try {
+        const draft = parsePersonaDraft(await ai.ask(provider, personaDraftPrompt(description)));
+        if (draft?.name && draft.answers.about) {
+          res.json({ provider, draft });
+          return;
+        }
+        failures.push(`${provider}: its answer wasn't in the expected format`);
+      } catch (error) {
+        failures.push(`${provider}: ${error instanceof Error ? error.message : "failed"}`);
+      }
+    }
+    res.status(502).json({ message: `The AI couldn't draft the persona (${failures.join("; ")}). Try again, or fill the answers in yourself.` });
   });
 
   // Where persona folders are: shown on the Personas page.

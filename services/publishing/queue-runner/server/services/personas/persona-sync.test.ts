@@ -30,17 +30,20 @@ function fakeWebsite(persona: ReturnType<typeof newPersona>, clock: { now: numbe
 /** An AI that writes "<app> post N" for every post it's asked for. */
 function fakeAi() {
   const prompts: string[] = [];
+  const attachments: unknown[] = [];
   return {
     prompts,
+    attachments,
     providers: () => ["chatgpt"],
-    ask: async (_provider: string, prompt: string) => {
+    ask: async (_provider: string, prompt: string, attachment?: unknown) => {
       prompts.push(prompt);
+      attachments.push(attachment);
       const lines: string[] = [];
       let idea = 0;
       for (const line of prompt.split("\n")) {
         const ideaMatch = /^\[IDEA (\d+)\]$/.exec(line);
         if (ideaMatch) { idea = Number(ideaMatch[1]); lines.push(line); continue; }
-        const appMatch = /^\[(LINKEDIN|X|FACEBOOK)\]$/.exec(line);
+        const appMatch = /^\[(LINKEDIN|X|FACEBOOK|INSTAGRAM|YOUTUBE)\]$/.exec(line);
         if (appMatch && idea) lines.push(line, `${appMatch[1].toLowerCase()} post ${idea}`);
       }
       return `${lines.join("\n")}\n[END]`;
@@ -67,6 +70,7 @@ async function setup() {
     root: path.join(root, "AgenticThat Personas"),
     stateFile: path.join(root, "state", "personas-sync.json"),
     ai,
+    mediaStore: path.join(root, "companion-uploads"),
     fetchImpl: website.fetchImpl,
     now: () => clock.now,
     log: () => undefined,
@@ -193,7 +197,7 @@ test("a renamed persona's folder and files follow the new name", async () => {
   persona.name = "Career Coach";
   await sync.syncOnce();
   const folder = path.join(root, "AgenticThat Personas", "Career Coach");
-  assert.deepEqual(fs.readdirSync(folder).sort(), ["Career Coach - Schedule.xlsx", "Career Coach.skill.md", "How this works.txt"]);
+  assert.deepEqual(fs.readdirSync(folder).sort(), ["Career Coach - Schedule.xlsx", "Career Coach.skill.md", "How this works.txt", "media"]);
   assert.equal(fs.existsSync(path.join(root, "AgenticThat Personas", "Placement Coach")), false);
 });
 
@@ -202,4 +206,55 @@ test("without a pairing nothing happens", async () => {
   const sync = new PersonaSync({ pairing: async () => null, origin: "https://site.example", root, stateFile: path.join(root, "s.json"), fetchImpl: website.fetchImpl });
   assert.deepEqual(await sync.syncOnce(), { personas: 0, pushed: 0, written: 0, filled: 0, waitingForExcel: [], errors: [] });
   assert.equal(website.requests.length, 0);
+});
+
+test("a photo dropped in the media folder becomes an Instagram post the AI writes from the photo", async () => {
+  const { sync, folder, persona, ai, root } = await setup();
+  await sync.syncOnce();
+  const photo = path.join(folder, "media", "Campus Drive.jpg");
+  await fsp.writeFile(photo, Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]));
+  // Still being copied in: left alone for now.
+  await sync.syncOnce();
+  assert.equal(persona.rows.some((row) => row.media), false);
+  const settled = (Date.now() - 60_000) / 1000;
+  await fsp.utimes(photo, settled, settled);
+  await sync.syncOnce();
+  const rows = persona.rows.filter((row) => row.media);
+  assert.deepEqual(rows.map((row) => row.app), ["instagram"]);
+  assert.equal(rows[0].media.name, "Campus Drive.jpg");
+  assert.equal(rows[0].media.kind, "photo");
+  assert.match(rows[0].media.fileName, /^persona-[a-f0-9]{24}\.jpg$/);
+  const copy = path.join(root, "companion-uploads", rows[0].media.fileName);
+  assert.ok(fs.existsSync(copy), "the Companion keeps its own copy to publish from");
+  // The AI got the photo and wrote the caption, plus versions for other apps.
+  assert.deepEqual(ai.attachments.at(-1), { images: [copy] });
+  assert.match(ai.prompts.at(-1) || "", /The photo is attached \(file name: "Campus Drive\.jpg"\)/);
+  assert.equal(rows[0].text, "instagram post 1");
+  assert.equal(rows[0].versions.linkedin, "linkedin post 1");
+  // The sheet shows the file's name.
+  assert.match(fs.readFileSync(path.join(folder, "How this works.txt"), "utf8"), /Drop a photo/);
+  // The same file isn't used twice, even after its post is deleted.
+  persona.rows.find((row) => row.media).deleted = true;
+  await sync.syncOnce();
+  assert.equal(persona.rows.filter((row) => row.media && !row.deleted).length, 0);
+  // A lost copy is put back while the post is waiting.
+  persona.rows.find((row) => row.media).deleted = false;
+  await fsp.rm(copy);
+  await sync.syncOnce();
+  assert.ok(fs.existsSync(copy));
+});
+
+test("a dropped video becomes an Instagram Reel and a YouTube video with a title", async () => {
+  const { sync, folder, persona, ai } = await setup();
+  await sync.syncOnce();
+  const video = path.join(folder, "media", "mock interview.mp4");
+  await fsp.writeFile(video, Buffer.alloc(64, 1));
+  const settled = (Date.now() - 60_000) / 1000;
+  await fsp.utimes(video, settled, settled);
+  await sync.syncOnce();
+  const rows = persona.rows.filter((row) => row.media);
+  assert.deepEqual(rows.map((row) => row.app).sort(), ["instagram", "youtube"]);
+  assert.ok(rows.every((row) => row.text), "both posts were written");
+  assert.equal((ai.attachments.at(-1) as { video: { sizeBytes: number } }).video.sizeBytes, 64);
+  assert.match(ai.prompts.at(-1) || "", /\[YOUTUBE\]/);
 });

@@ -17,7 +17,7 @@ import {
 } from "../../../shared/personas.js";
 import { readFirstSheet, SheetReadError, writeWorkbook, type CellValue } from "./xlsx.js";
 
-export const SHEET_HEADERS = ["Date", "Time", "App", "Post", "Status", "Link", "Row ID"] as const;
+export const SHEET_HEADERS = ["Date", "Time", "App", "Post", "Photo / video", "Status", "Link", "Row ID"] as const;
 /** Rows below the last post that still get the App dropdown, for new posts. */
 const EXTRA_DROPDOWN_ROWS = 300;
 
@@ -33,6 +33,8 @@ export type PersonaRowView = {
   note?: string | null;
   link?: string;
   locked?: boolean;
+  /** A photo or video from the persona's media folder. */
+  media?: { name: string; kind: string; fileName: string; sha256?: string } | null;
 };
 
 /** A row as it was written to the sheet, to see later what the person changed. */
@@ -57,6 +59,7 @@ export function buildSheet(personaName: string, rows: PersonaRowView[]) {
     isTime(row.time) ? excelTimeFraction(row.time) : row.time || null,
     PERSONA_APPS.includes(row.app) ? appLabel(row.app) : row.app || null,
     row.text || null,
+    row.media?.name || null,
     statusText(row),
     row.link || null,
     row.id,
@@ -68,6 +71,7 @@ export function buildSheet(personaName: string, rows: PersonaRowView[]) {
       { header: "Time", width: 11, style: "time" },
       { header: "App", width: 12, style: "plain" },
       { header: "Post", width: 72, style: "wrap" },
+      { header: "Photo / video", width: 20, style: "muted" },
       { header: "Status", width: 30, style: "muted" },
       { header: "Link", width: 28, style: "muted" },
       { header: "Row ID", width: 4, style: "muted", hidden: true },

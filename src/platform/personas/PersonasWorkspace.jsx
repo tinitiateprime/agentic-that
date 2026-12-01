@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   FileSpreadsheet,
   FolderOpen,
+  Image as ImageIcon,
   Loader2,
   Pause,
   Play,
@@ -22,6 +23,7 @@ import {
   Sparkles,
   Trash2,
   UserRound,
+  Video,
   X,
 } from "lucide-react";
 import {
@@ -38,7 +40,7 @@ import {
   skillFromAnswers,
   TEXT_APPS,
 } from "../../../services/publishing/queue-runner/shared/personas.js";
-import { companionAiStatus, openPersonaOnComputer, personaFoldersRoot, syncPersonasNow } from "@platform/social-seo/companion-ai";
+import { companionAiStatus, draftPersonaWithAi, openPersonaOnComputer, personaFoldersRoot, syncPersonasNow } from "@platform/social-seo/companion-ai";
 import styles from "./personas.module.css";
 
 const cx = (...names) => names.filter(Boolean).join(" ");
@@ -461,12 +463,16 @@ function ScheduleRow({ row, canEdit, saving, onSave, onDelete }) {
               <button type="button" className={styles.secondary} onClick={() => { setEditing(false); setText(row.text); }}>Cancel</button>
             </div>
           </div>
-        ) : row.text ? (
+        ) : null}
+        {!editing && row.media && (
+          <span className={styles.mediaTag}>{row.media.kind === "video" ? <Video size={13} /> : <ImageIcon size={13} />}{row.media.name}</span>
+        )}
+        {editing ? null : row.text ? (
           <button type="button" className={styles.postButton} onClick={() => (canEdit ? setEditing(true) : setExpanded(!expanded))} title={canEdit ? "Edit the post" : "Show all"}>
             <span className={cx(styles.post, !expanded && styles.clamped)}>{row.text}</span>
           </button>
         ) : (
-          <span className={styles.postEmpty}>{TEXT_APPS.includes(row.app) ? "The AI writes this post." : "Needs a photo or video."}</span>
+          <span className={styles.postEmpty}>{row.media || TEXT_APPS.includes(row.app) ? "The AI writes this post." : "Needs a photo or video."}</span>
         )}
       </td>
       <td>
@@ -587,7 +593,7 @@ function CadenceEditor({ value, onChange, disabled }) {
           </div>
         );
       })}
-      <small className={styles.note}>Instagram and YouTube need a photo or video, so the AI doesn&apos;t plan them; add those posts yourself.</small>
+      <small className={styles.note}>Instagram and YouTube posts come from photos and videos: drop them into the persona&apos;s <b>media</b> folder and they&apos;re planned and written for you.</small>
     </div>
   );
 }
@@ -621,7 +627,7 @@ function PersonaSettings({ persona, accounts, canEdit, busy, run, onDeleted }) {
   const zones = useMemo(() => timeZones(persona.timeZone), [persona.timeZone]);
   const apps = useMemo(() => {
     const used = new Set([...Object.keys(cadence), ...Object.keys(links), ...accounts.map((account) => account.platform)]);
-    return PERSONA_APPS.filter((app) => TEXT_APPS.includes(app) || used.has(app));
+    return PERSONA_APPS.filter((app) => app !== "reddit" || used.has(app));
   }, [cadence, links, accounts]);
 
   const save = () => run("settings", () => api(`/${persona.id}`, { method: "PATCH", body: { name, timeZone, cadence, accounts: links, autoFill } }), "Saved.");
@@ -691,11 +697,13 @@ function PersonaSettings({ persona, accounts, canEdit, busy, run, onDeleted }) {
 // A new persona
 
 function NewPersona({ accounts, onCancel, onCreated }) {
-  const preset = PERSONA_PRESETS[0];
-  const [presetId, setPresetId] = useState(preset.id);
-  const [name, setName] = useState(preset.name);
-  const [answers, setAnswers] = useState(preset.answers);
-  const [cadence, setCadence] = useState(preset.cadence);
+  const [presetId, setPresetId] = useState("describe");
+  const [description, setDescription] = useState("");
+  const [drafted, setDrafted] = useState(false);
+  const [drafting, setDrafting] = useState(false);
+  const [name, setName] = useState("");
+  const [answers, setAnswers] = useState({});
+  const [cadence, setCadence] = useState(DEFAULT_CADENCE);
   const [links, setLinks] = useState({});
   const [holdFirstWeek, setHoldFirstWeek] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -703,6 +711,7 @@ function NewPersona({ accounts, onCancel, onCreated }) {
 
   const choose = (id) => {
     setPresetId(id);
+    setError("");
     const chosen = PERSONA_PRESETS.find((item) => item.id === id);
     if (chosen) {
       setName(chosen.name);
@@ -712,8 +721,30 @@ function NewPersona({ accounts, onCancel, onCreated }) {
       setName("");
       setAnswers({});
       setCadence(DEFAULT_CADENCE);
+      setDrafted(false);
     }
   };
+
+  /** One line in, a whole persona out: the Companion's AI drafts the answers and the plan. */
+  const draft = async () => {
+    setDrafting(true);
+    setError("");
+    try {
+      const result = await draftPersonaWithAi(description);
+      setName(result.draft.name);
+      setAnswers(result.draft.answers);
+      setCadence(result.draft.cadence);
+      setDrafted(true);
+    } catch (failure) {
+      setError(/fetch|network|abort/i.test(failure.message)
+        ? "Open the AgenticThat Companion on this computer (version 2.19 or newer) so your AI can write the persona."
+        : failure.message);
+    } finally {
+      setDrafting(false);
+    }
+  };
+
+  const showAnswers = presetId !== "describe" || drafted;
 
   const create = async () => {
     setBusy(true);
@@ -743,6 +774,10 @@ function NewPersona({ accounts, onCancel, onCreated }) {
       <div className={cx(styles.panelBody, styles.form)}>
         {error && <p className={cx(styles.message, styles.bad)} role="alert">{error}</p>}
         <div className={styles.presetGrid}>
+          <button type="button" className={styles.preset} aria-pressed={presetId === "describe"} onClick={() => choose("describe")}>
+            <strong>Describe it in one line</strong>
+            <small>Type what the persona is about; your AI writes the rest for you to check.</small>
+          </button>
           {PERSONA_PRESETS.map((item) => (
             <button key={item.id} type="button" className={styles.preset} aria-pressed={presetId === item.id} onClick={() => choose(item.id)}>
               <strong>{item.label}</strong>
@@ -755,6 +790,22 @@ function NewPersona({ accounts, onCancel, onCreated }) {
           </button>
         </div>
 
+        {presetId === "describe" && (
+          <div className={styles.field}>
+            <span>What is this persona about?</span>
+            <div className={styles.describeRow}>
+              <input value={description} maxLength={400} autoFocus placeholder="e.g. Fitness coach for busy working women in India"
+                onChange={(event) => setDescription(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter" && description.trim().length > 2 && !drafting) void draft(); }} />
+              <button type="button" className={styles.primary} disabled={drafting || description.trim().length < 3} onClick={() => void draft()}>
+                {drafting ? <Loader2 className={styles.spin} size={15} /> : <Sparkles size={15} />}{drafted ? "Write it again" : "Write it with AI"}
+              </button>
+            </div>
+            <small>{drafting ? "Your AI is writing the persona. This takes about a minute…" : drafted ? "Check the answers below and change anything you like, then create it." : "Uses your own ChatGPT, Gemini or Claude login in the Companion."}</small>
+          </div>
+        )}
+
+        {showAnswers && <>
         <label className={styles.field}>
           <span>Name</span>
           <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="Placement Coach" />
@@ -778,7 +829,7 @@ function NewPersona({ accounts, onCancel, onCreated }) {
           <div className={styles.field}>
             <span>Accounts it posts from (you can do this later)</span>
             <div className={styles.twoCol}>
-              {TEXT_APPS.map((app) => (
+              {PERSONA_APPS.filter((app) => app !== "reddit").map((app) => (
                 <AccountPicker key={app} app={app} accounts={accounts} value={links[app]}
                   onChange={(link) => setLinks((current) => {
                     const next = { ...current };
@@ -796,8 +847,10 @@ function NewPersona({ accounts, onCancel, onCreated }) {
           <span>Hold the first week&apos;s posts until I&apos;ve checked them (recommended)</span>
         </label>
 
+        </>}
+
         <div className={styles.actions}>
-          <button type="button" className={styles.primary} disabled={busy || !name.trim()} onClick={() => void create()}>
+          <button type="button" className={styles.primary} disabled={busy || !name.trim() || !showAnswers} onClick={() => void create()}>
             {busy ? <Loader2 className={styles.spin} size={15} /> : <CheckCircle2 size={15} />}Create persona
           </button>
           <button type="button" className={styles.secondary} onClick={onCancel}>Cancel</button>

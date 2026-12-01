@@ -496,7 +496,7 @@ const APP_WRITING = {
   x: "X: under 260 characters including hashtags, punchy, at most 2 hashtags.",
   facebook: "Facebook: 60–150 words, conversational, ask a question at the end, at most 3 hashtags.",
   instagram: "Instagram: a caption of 80–150 words with 8–12 hashtags at the end.",
-  youtube: "YouTube: a title line, then a description of 80–150 words.",
+  youtube: "YouTube: the video's title on the first line (under 90 characters), then a blank line, then a description of 80–150 words with 3–5 hashtags at the end.",
   reddit: "Reddit: a title line, then a helpful post with no hashtags.",
 };
 
@@ -504,8 +504,7 @@ const APP_WRITING = {
  * The prompt for a batch of posts. `ideas` is a list of { key, apps } — one
  * idea each, written once per app it goes to. `recent` are the persona's
  * latest posts, so nothing is repeated.
- */
-/**
+ *
  * @param {{ name: string, skill: string, ideas: Array<{ apps: string[] }>, recent?: string[], today?: string }} input
  * @returns {string}
  */
@@ -638,4 +637,177 @@ export function rowStatus(row, { upload = null, issue = "", writing = false } = 
 /** True when the Status cell asks to hold the post. */
 export function statusAsksHold(value) {
   return /\bhold\b/i.test(String(value ?? ""));
+}
+
+// ---------------------------------------------------------------------------
+// Photos and videos dropped into a persona's media folder
+
+export const PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
+export const VIDEO_EXTENSIONS = [".mp4", ".mov", ".m4v", ".webm"];
+const MIME_TYPES = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".mp4": "video/mp4", ".mov": "video/quicktime", ".m4v": "video/x-m4v", ".webm": "video/webm" };
+/** Where a dropped file is posted: a photo on Instagram, a video on Instagram (as a Reel) and YouTube. */
+export const MEDIA_APPS = { photo: ["instagram"], video: ["instagram", "youtube"] };
+/** Apps a media post's text is also written for, so its app can be changed later. */
+export const MEDIA_VERSION_APPS = { photo: ["instagram", "facebook", "linkedin", "x"], video: ["instagram", "youtube", "facebook", "linkedin", "x"] };
+const MEDIA_TIMES = { instagram: "19:00", youtube: "17:00", facebook: "13:00", linkedin: "09:30", x: "18:30" };
+/** A dropped file is planned within this many days. */
+const MEDIA_PLAN_DAYS = 30;
+
+function extensionOf(fileName) {
+  const match = /\.[^./\\]+$/.exec(String(fileName ?? "").toLowerCase());
+  return match ? match[0] : "";
+}
+
+/** "photo", "video", or "" for a file that isn't one the apps take. */
+export function mediaKindOf(fileName) {
+  const extension = extensionOf(fileName);
+  if (PHOTO_EXTENSIONS.includes(extension)) return "photo";
+  if (VIDEO_EXTENSIONS.includes(extension)) return "video";
+  return "";
+}
+
+export function mediaMimeType(fileName) {
+  return MIME_TYPES[extensionOf(fileName)] || "";
+}
+
+/**
+ * The next free time on each app for a dropped photo or video: the app's
+ * planned time (or a good default), on the first day from today that has no
+ * post on that app and wasn't cleared, at least an hour away.
+ *
+ * @param {{ apps: string[], cadence?: Record<string, { perWeek: number, times: string[] }>, timeZone: string,
+ *   rows?: Array<{ app: string, date: string, deleted?: boolean }>, skips?: string[], now?: number, random?: () => number }} options
+ * @returns {Array<{ app: string, date: string, time: string }>}
+ */
+export function planMediaSlots({ apps, cadence = {}, timeZone, rows = [], skips = [], now = Date.now(), random = Math.random }) {
+  const zone = validTimeZone(timeZone);
+  const today = utcToZoned(now, zone).date;
+  const taken = new Set([...rows.filter((row) => !row.deleted).map((row) => `${row.app}|${row.date}`), ...skips]);
+  const slots = [];
+  for (const app of apps) {
+    const planned = normalizeCadence(cadence)[app]?.times?.[0] || MEDIA_TIMES[app] || "12:00";
+    for (let offset = 0; offset < MEDIA_PLAN_DAYS; offset += 1) {
+      const date = addDays(today, offset);
+      if (taken.has(`${app}|${date}`)) continue;
+      const time = timeOf(minutesOf(planned) + Math.round((random() * 2 - 1) * JITTER_MINUTES));
+      if (Date.parse(zonedToUtcIso(date, time, zone)) < now + 60 * 60_000) continue;
+      slots.push({ app, date, time });
+      taken.add(`${app}|${date}`);
+      break;
+    }
+  }
+  return slots;
+}
+
+/** A YouTube post's text is its title on the first line, then the description. */
+export function youtubeParts(text) {
+  const lines = String(text ?? "").replace(/\r/g, "").trim().split("\n");
+  const title = (lines.shift() || "").replace(/^title\s*:\s*/i, "").trim().slice(0, 100);
+  const description = lines.join("\n").trim().replace(/^description\s*:\s*/i, "").trim();
+  return { title, description: description || title };
+}
+
+/**
+ * The prompt for one dropped photo or video: its post written for each app.
+ *
+ * @param {{ name: string, skill: string, kind: "photo" | "video", fileName: string, apps: string[], attached: boolean, recent?: string[] }} input
+ */
+export function mediaPostsPrompt({ name, skill, kind, fileName, apps, attached, recent = [] }) {
+  const what = kind === "video" ? "video" : "photo";
+  const lines = [
+    `You write social media posts as "${clean(name, 80)}". Follow this persona exactly:`,
+    "",
+    "<persona>",
+    clean(skill, MAX_SKILL_CHARS),
+    "</persona>",
+    "",
+    attached
+      ? `The ${what} is attached (file name: "${clean(fileName, 120)}"). Write about what it actually shows${kind === "video" ? " and says" : ""}.`
+      : `The ${what} itself isn't attached; its file name is "${clean(fileName, 120)}". Write a post that fits that name without describing details you can't know.`,
+    `Write one post for this ${what}, adapted to each app:`,
+    ...apps.map((app) => `- ${APP_WRITING[app] || appLabel(app)}`),
+    "",
+    "Rules:",
+    "- Plain text only: no markdown, no bold, no headings, no links, no placeholders.",
+    "- Never invent facts, numbers, company names, dates or job openings.",
+  ];
+  const recentPosts = recent.map((post) => clean(post, 200).replace(/\s+/g, " ")).filter(Boolean).slice(0, 15);
+  if (recentPosts.length) lines.push("", "Recent posts (don't repeat them):", ...recentPosts.map((post) => `• ${post}`));
+  lines.push("", "Answer in exactly this format and nothing else:", "", "[IDEA 1]");
+  for (const app of apps) lines.push(`[${app.toUpperCase()}]`, `<the ${appLabel(app)} post>`);
+  lines.push("", "[END]");
+  return lines.join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// A new persona from one line: the AI drafts the answers and the plan
+
+/** @param {string} description */
+export function personaDraftPrompt(description) {
+  return [
+    "Create a social media persona from this description:",
+    `"${clean(description, 400)}"`,
+    "",
+    "It will post on LinkedIn, X, Facebook, and Instagram and YouTube when it has a photo or video.",
+    "Be specific and practical. Plain text only, no markdown.",
+    "",
+    "Answer in exactly this format and nothing else:",
+    "",
+    "[NAME]",
+    "<a short name for the persona, 2–4 words>",
+    "[WHO]",
+    "<who this persona is, 2–3 sentences, written about the persona>",
+    "[AUDIENCE]",
+    "<who the posts are for, 1–2 sentences>",
+    "[TOPICS]",
+    "<6–8 topics, one per line>",
+    "[VOICE]",
+    "<how the persona sounds, 1–2 sentences>",
+    "[NEVER]",
+    "<what it must never say or do, 2–4 short sentences, including never inventing facts or making promises it can't keep>",
+    "[PLAN]",
+    "LinkedIn: <0–7> a week at <HH:MM>",
+    "X: <0–7> a week at <HH:MM>",
+    "Facebook: <0–7> a week at <HH:MM>",
+    "[END]",
+  ].join("\n");
+}
+
+/**
+ * The draft in the AI's answer, or null when it has no name and no answers.
+ *
+ * @param {string} answer
+ * @returns {{ name: string, answers: Record<string, string>, cadence: Record<string, { perWeek: number, times: string[] }> } | null}
+ */
+export function parsePersonaDraft(answer) {
+  const text = String(answer ?? "").replace(/\r/g, "");
+  const markers = [...text.matchAll(/^[ \t>*_`]*\[\s*(NAME|WHO|AUDIENCE|TOPICS|VOICE|NEVER|PLAN|END)\s*\][ \t*_`]*$/gim)];
+  const sections = {};
+  markers.forEach((marker, index) => {
+    const key = marker[1].toUpperCase();
+    if (key === "END") return;
+    const start = marker.index + marker[0].length;
+    const end = markers[index + 1]?.index ?? text.length;
+    sections[key] = text.slice(start, end).replace(/\*\*(.+?)\*\*/g, "$1").trim();
+  });
+  const name = clean((sections.NAME || "").split("\n")[0].replace(/^["“]|["”]$/g, ""), 80);
+  const topics = (sections.TOPICS || "").split("\n").map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+  const answers = {
+    about: clean(sections.WHO, 2000),
+    audience: clean(sections.AUDIENCE, 2000),
+    topics: topics.join("\n").slice(0, 2000),
+    voice: clean(sections.VOICE, 2000),
+    avoid: clean(sections.NEVER, 2000),
+  };
+  if (!name && !Object.values(answers).some(Boolean)) return null;
+  const cadence = {};
+  for (const line of (sections.PLAN || "").split("\n")) {
+    const match = /^\s*[-•*]?\s*(linkedin|x|twitter|facebook)\b[^:\d]*:?\s*(\d{1,2})\b[^\n]*?(?:\bat\s+([0-9:.]+\s*(?:am|pm)?))?\s*$/i.exec(line);
+    if (!match) continue;
+    const app = parseApp(match[1]);
+    const perWeek = Math.min(14, Number(match[2]));
+    const time = parseSheetTime(match[3] || "") || DEFAULT_CADENCE[app]?.times[0] || "10:00";
+    if (app && perWeek > 0) cadence[app] = { perWeek, times: [time] };
+  }
+  return { name, answers, cadence: Object.keys(cadence).length ? normalizeCadence(cadence) : DEFAULT_CADENCE };
 }

@@ -20,6 +20,9 @@ import {
   isDate,
   isTime,
   addDays,
+  mediaKindOf,
+  mediaMimeType,
+  youtubeParts,
 } from "../../../services/publishing/queue-runner/shared/personas.js";
 
 export const MAX_PERSONAS = 50;
@@ -87,6 +90,7 @@ export function newPersona(input, { userId, now = Date.now() }) {
     fillError: null,
     history: /** @type {string[]} */ ([]),
     skips: /** @type {string[]} */ ([]),
+    mediaSeen: /** @type {string[]} */ ([]),
     rows: /** @type {any[]} */ ([]),
     createdByUserId: userId || null,
     createdAt: created,
@@ -151,6 +155,26 @@ function newRow(fields, { now, source, ideaId = null, versions = {} }) {
   };
 }
 
+/**
+ * A dropped photo or video: its name in the persona's media folder, the copy
+ * the Companion publishes from, and a fingerprint so it's only used once.
+ */
+function cleanMedia(value) {
+  if (!value || typeof value !== "object") return null;
+  const name = text(value.name, 200).replace(/[\\/]/g, "");
+  const fileName = text(value.fileName, 200);
+  const kind = mediaKindOf(name);
+  if (!name || !kind || !/^[A-Za-z0-9._-]+$/.test(fileName) || mediaKindOf(fileName) !== kind) return null;
+  return {
+    name,
+    kind,
+    fileName,
+    mimeType: mediaMimeType(fileName),
+    size: Math.max(0, Math.round(Number(value.size) || 0)),
+    sha256: /^[a-f0-9]{64}$/.test(String(value.sha256 || "")) ? String(value.sha256) : "",
+  };
+}
+
 function cleanVersions(value) {
   const versions = {};
   for (const app of PERSONA_APPS) {
@@ -168,13 +192,19 @@ export function addRows(persona, rows, { now = Date.now(), source = "app" } = {}
   const live = persona.rows.filter((row) => !row.deleted).length;
   if (live + rows.length > MAX_ROWS_PER_PERSONA) throw new PersonaInputError(`A persona can have at most ${MAX_ROWS_PER_PERSONA} posts in its schedule.`);
   const holding = Boolean(persona.holdUntil && Date.parse(persona.holdUntil) > now);
+  // Photos and videos already turned into posts: a deleted post's file isn't used again.
+  const seen = new Set(persona.mediaSeen || []);
   const added = rows.map((fields) => {
     const versions = cleanVersions(fields.versions);
-    const row = newRow(fields, { now, source: fields.source === "ai" ? "ai" : source, ideaId: text(fields.ideaId, 80) || null, versions });
+    const fromAi = fields.source === "ai" || fields.source === "media";
+    const row = newRow(fields, { now, source: fromAi ? fields.source : source, ideaId: text(fields.ideaId, 80) || null, versions });
     if (!row.text && versions[row.app]) row.text = versions[row.app];
+    row.media = cleanMedia(fields.media);
+    if (row.media?.sha256) seen.add(row.media.sha256);
     if (holding && fields.hold === undefined) row.hold = true;
     return row;
   });
+  persona.mediaSeen = [...seen].slice(-500);
   persona.rows.push(...added);
   persona.updatedAt = nowIso(now);
   return added;
@@ -220,7 +250,7 @@ export function applyRowEdits(persona, edits, { now = Date.now(), editedAt = now
     // the old app is written again for the new one.
     if (fields.app !== undefined && fields.app !== previousApp && fields.text === undefined) {
       if (row.versions?.[row.app]) row.text = row.versions[row.app];
-      else if (row.source === "ai" && row.text === row.versions?.[previousApp]) row.text = "";
+      else if ((row.source === "ai" || row.source === "media") && row.text === row.versions?.[previousApp]) row.text = "";
     }
     if (fields.text !== undefined && row.app && fields.text && row.versions) row.versions[row.app] = fields.text;
     row.note = null;
@@ -308,6 +338,15 @@ function linkedApps(persona, accountsById) {
     .map(([app]) => app);
 }
 
+/** A row's post text: a YouTube video's first line is its title, the rest its description. */
+export function postText(row) {
+  if (row.app === "youtube" && row.media?.kind === "video") {
+    const { title, description } = youtubeParts(row.text);
+    return { caption: description, title };
+  }
+  return { caption: row.text, title: "" };
+}
+
 /** The rows' problems, given which rows already have a live scheduled post. */
 export function rowIssues(persona, { uploadsById, accountsById, now = Date.now() }) {
   const scheduledRowIds = new Set(persona.rows
@@ -353,11 +392,14 @@ export function planReconcile(persona, { uploadsById, accountsById, now = Date.n
     }
     const link = persona.accounts[row.app];
     const scheduledAt = zonedToUtcIso(row.date, row.time, persona.timeZone);
+    const { caption, title } = postText(row);
     const input = {
       accountId: link.accountId,
       linkedinPageId: row.app === "linkedin" ? link.linkedinPageId || null : null,
-      caption: row.text,
+      caption,
       scheduledAt,
+      ...(title ? { title } : {}),
+      ...(row.media ? { media: row.media } : {}),
     };
     if (!upload) {
       actions.push({ type: "create", rowId: row.id, input });
@@ -365,8 +407,10 @@ export function planReconcile(persona, { uploadsById, accountsById, now = Date.n
       actions.push({ type: "replace", rowId: row.id, uploadId: upload.id, input, retry: true });
     } else if (upload.accountId !== link.accountId || (upload.linkedinTarget?.id || null) !== input.linkedinPageId) {
       actions.push({ type: "replace", rowId: row.id, uploadId: upload.id, input });
-    } else if (upload.caption !== row.text || Date.parse(upload.scheduledAt || "") !== Date.parse(scheduledAt)) {
-      actions.push({ type: "update", rowId: row.id, uploadId: upload.id, input: { caption: row.text, scheduledAt } });
+    } else if ((upload.fileName || "") !== (row.media?.fileName || "")) {
+      actions.push({ type: "replace", rowId: row.id, uploadId: upload.id, input });
+    } else if (upload.caption !== caption || (title && upload.title !== title) || Date.parse(upload.scheduledAt || "") !== Date.parse(scheduledAt)) {
+      actions.push({ type: "update", rowId: row.id, uploadId: upload.id, input: { caption, scheduledAt, ...(title ? { title } : {}) } });
     }
   }
   return actions;
@@ -441,6 +485,7 @@ export function personaView(persona, { uploadsById = new Map(), accountsById = n
       app: row.app,
       appLabel: APP_LABELS[row.app] || row.app,
       text: row.text,
+      media: row.media ? { name: row.media.name, kind: row.media.kind, fileName: row.media.fileName, sha256: row.media.sha256 } : null,
       hold: row.hold,
       status: rowStatus(row, { upload, issue, writing }),
       issue,
@@ -478,6 +523,7 @@ export function personaView(persona, { uploadsById = new Map(), accountsById = n
     fillError: persona.fillError,
     history: persona.history || [],
     skips: persona.skips || [],
+    mediaSeen: persona.mediaSeen || [],
     createdAt: persona.createdAt,
     updatedAt: persona.updatedAt,
     counts,
