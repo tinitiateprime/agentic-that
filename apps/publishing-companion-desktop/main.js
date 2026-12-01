@@ -472,7 +472,10 @@ function isNewerThanThisApp(value) {
   return false;
 }
 
+let lastReleaseCheck = 0;
+
 async function checkLatestRelease() {
+  lastReleaseCheck = Date.now();
   try {
     const response = await fetch(`${DASHBOARD_ORIGIN}/api/companion-updates/latest`, { signal: AbortSignal.timeout(15_000) });
     if (!response.ok) return;
@@ -1536,6 +1539,10 @@ function createWindow() {
     // Login-start launches remain unobtrusive on every supported desktop OS.
     if (!process.argv.includes("--hidden") && !openedAtMacLogin) mainWindow.show();
   });
+  // Opening the window checks again (at most every 5 minutes).
+  mainWindow.on("focus", () => {
+    if (Date.now() - lastReleaseCheck > 5 * 60 * 1000) void checkLatestRelease();
+  });
   mainWindow.on("close", event => {
     if (quitting) return;
     if (tray) {
@@ -1789,7 +1796,8 @@ if (started || !ownsSingleInstanceLock) {
     installFileLogging();
     configureAutoUpdates();
     void checkLatestRelease();
-    setInterval(() => void checkLatestRelease(), 3 * 60 * 60 * 1000).unref?.();
+    // Often enough that a new release shows within the half hour.
+    setInterval(() => void checkLatestRelease(), 30 * 60 * 1000).unref?.();
     registerIpc();
     createWindow();
     installPublishingDesktopHost();

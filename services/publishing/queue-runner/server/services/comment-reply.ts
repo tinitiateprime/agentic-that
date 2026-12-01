@@ -23,6 +23,8 @@ export type ReplyRequest = {
   commentText: string;
   /** What to send. */
   replyText: string;
+  /** Practice run: do everything except press Send. */
+  dryRun?: boolean;
 };
 
 export type ReplyStep = "signed_in" | "find_comment" | "write_reply" | "send";
@@ -154,8 +156,8 @@ function markComment(page: Page, snippet: string, replyText: string, platform: P
         // X: the reply box sits under the post itself; there is no Reply link to press.
         const xBox = platform === "x" && box.querySelector("[data-testid=tweetTextarea_0]");
         if (controls.length || xBox) {
-          // The innermost clickable Reply (a button rather than its text).
-          const control = controls.find((el) => el.matches("button, [role=button]")) || controls[0];
+          // The innermost clickable Reply (a button rather than its text). X has none.
+          const control = platform === "x" ? undefined : controls.find((el) => el.matches("button, [role=button]")) || controls[0];
           control?.setAttribute(mark, "control");
           box.setAttribute(mark, "comment");
           const already = squash(replyText).slice(0, 80);
@@ -210,21 +212,26 @@ function markEditor(page: Page, platform: Platform) {
 }
 
 /** Marks the button that sends the reply: the nearest Reply / Post / Comment next to the box. */
-function markSubmit(page: Page) {
-  return page.evaluate((mark) => {
+function markSubmit(page: Page, platform: Platform) {
+  return page.evaluate(({ mark, platform }) => {
     const editor = document.querySelector(`[${mark}=editor]`);
     if (!editor) return false;
     const visible = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    // X's inline reply box has its own Send button.
+    if (platform === "x") {
+      const inline = [...document.querySelectorAll("[data-testid=tweetButtonInline]")].find(visible);
+      if (inline) { inline.setAttribute(mark, "submit"); return true; }
+    }
     const label = (el: Element) => ((el as HTMLElement).innerText || el.getAttribute("aria-label") || "").trim();
     let box: Element | null = editor.parentElement;
-    for (let level = 0; level < 10 && box; level += 1) {
+    for (let level = 0; level < 16 && box; level += 1) {
       const button = [...box.querySelectorAll("button, [role=button]")].find((el) =>
         visible(el) && el.getAttribute(mark) !== "control" && /^(reply|post|comment|send|respond)$/i.test(label(el)));
       if (button) { button.setAttribute(mark, "submit"); return true; }
       box = box.parentElement;
     }
     return false;
-  }, MARK);
+  }, { mark: MARK, platform });
 }
 
 async function submitEnabled(page: Page) {
@@ -249,11 +256,18 @@ export async function replyToComment(page: Page, platform: Platform, request: Re
   }
 
   const snippet = commentSnippet(request.commentText);
+  console.log(`Reply: opening the ${app} comment "${snippet}".`);
   await page.goto(request.permalink, { waitUntil: "domcontentloaded", timeout: 60_000 });
   await page.waitForTimeout(6000);
+  if (platform === "youtube") {
+    // The watch page loads comments only once they're scrolled to; the linked one comes first.
+    await page.evaluate(() => document.querySelector("ytd-comments#comments, #comments")?.scrollIntoView({ block: "start" })).catch(() => undefined);
+    await page.locator("ytd-comment-thread-renderer, ytd-comment-view-model").first().waitFor({ state: "attached", timeout: 15_000 }).catch(() => undefined);
+    await page.waitForTimeout(1500);
+  }
   let target = await markComment(page, snippet, replyText, platform);
-  for (let attempt = 0; attempt < 5 && !target.found; attempt += 1) {
-    await page.mouse.wheel(0, 700);
+  for (let attempt = 0; attempt < 8 && !target.found; attempt += 1) {
+    await page.evaluate(() => window.scrollBy(0, Math.round(window.innerHeight * 0.8))).catch(() => undefined);
     await page.waitForTimeout(2500);
     target = await markComment(page, snippet, replyText, platform);
   }
@@ -264,14 +278,20 @@ export async function replyToComment(page: Page, platform: Platform, request: Re
 
   // Open the reply box (X already shows it under the post).
   if (target.control) {
-    await page.locator(`[${MARK}=control]`).first().click({ timeout: 10_000 });
+    const control = page.locator(`[${MARK}=control]`).first();
+    await control.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
+    await control.click({ timeout: 5000 }).catch(async () => {
+      console.log(`Reply: ${app}'s Reply button didn't take a normal click; pressing it directly.`);
+      await control.evaluate((el) => (el as HTMLElement).click());
+    });
     await page.waitForTimeout(1500);
   }
   if (!await markEditor(page, platform)) {
     throw new ReplyError(`${app}'s reply box didn't open under the comment.`, "write_reply", "reply_box_missing");
   }
   const editor = page.locator(`[${MARK}=editor]`).first();
-  await editor.click({ timeout: 10_000 });
+  await editor.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
+  await editor.click({ timeout: 5000 }).catch(() => editor.focus());
   // Keep what the app filled in (Instagram and Facebook tag the person) and add after it.
   await page.keyboard.press("End").catch(() => undefined);
   await page.keyboard.press("Control+End").catch(() => undefined);
@@ -285,11 +305,16 @@ export async function replyToComment(page: Page, platform: Platform, request: Re
 
   const useEnter = platform === "facebook";
   if (!useEnter) {
-    if (!await markSubmit(page)) throw new ReplyError(`${app}'s Send button wasn't found next to the reply box.`, "write_reply", "send_missing");
+    if (!await markSubmit(page, platform)) throw new ReplyError(`${app}'s Send button wasn't found next to the reply box.`, "write_reply", "send_missing");
     for (let wait = 0; wait < 10 && !await submitEnabled(page); wait += 1) await page.waitForTimeout(500);
     if (!await submitEnabled(page)) throw new ReplyError(`${app}'s Send button stayed off.`, "write_reply", "send_disabled");
   }
 
+  if (request.dryRun) {
+    console.log(`Reply: practice run on ${app} stopped before Send.`);
+    return { replyUrl: "", confirmedBy: "practice" };
+  }
+  console.log(`Reply: sending on ${app}.`);
   const watcher = watchReply(page, platform);
   try {
     await onSending();
