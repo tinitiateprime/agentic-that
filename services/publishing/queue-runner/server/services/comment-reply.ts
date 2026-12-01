@@ -237,9 +237,14 @@ function markEditor(page: Page, platform: Platform) {
         linkedin: "[contenteditable=true]",
       };
       const comment = document.querySelector(`[${mark}=comment]`);
+      const control = document.querySelector(`[${mark}=control]`);
       const inside = comment ? [...comment.querySelectorAll(selectors[platform] || "[contenteditable=true]")].filter(visible) : [];
       const anywhere = [...document.querySelectorAll(selectors[platform] || "[contenteditable=true]")].filter(visible);
-      editor = inside[inside.length - 1] || (platform === "linkedin" ? null : anywhere[anywhere.length - 1]) || null;
+      // LinkedIn opens the reply box just below the comment, outside its block:
+      // the first box after that comment's Reply button (the page's own
+      // "Add a comment" box comes before the comments).
+      const after = control ? anywhere.filter((el) => Boolean(control.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) : [];
+      editor = inside[inside.length - 1] || (platform === "linkedin" ? after[0] || null : anywhere[anywhere.length - 1]) || null;
     }
     if (!editor) return false;
     editor.setAttribute(mark, "editor");
@@ -261,8 +266,10 @@ function markSubmit(page: Page, platform: Platform) {
     const label = (el: Element) => ((el as HTMLElement).innerText || el.getAttribute("aria-label") || "").trim();
     let box: Element | null = editor.parentElement;
     for (let level = 0; level < 16 && box; level += 1) {
+      // The box's own Send comes after it; earlier buttons belong to other comments.
       const button = [...box.querySelectorAll("button, [role=button]")].find((el) =>
-        visible(el) && el.getAttribute(mark) !== "control" && /^(reply|post|comment|send|respond)$/i.test(label(el)));
+        visible(el) && el.getAttribute(mark) !== "control" && Boolean(editor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)
+        && /^(reply|post|comment|send|respond)$/i.test(label(el)));
       if (button) { button.setAttribute(mark, "submit"); return true; }
       box = box.parentElement;
     }
@@ -326,6 +333,8 @@ export async function replyToComment(page: Page, platform: Platform, request: Re
     });
     await page.waitForTimeout(1500);
   }
+  // A slow app may take a moment to show the box.
+  for (let wait = 0; wait < 6 && !await markEditor(page, platform); wait += 1) await page.waitForTimeout(1000);
   if (!await markEditor(page, platform)) {
     throw new ReplyError(`${app}'s reply box didn't open under the comment.`, "write_reply", "reply_box_missing");
   }
