@@ -3,11 +3,11 @@ import { getCompanionRelease } from "@platform/server/companion-releases";
 export const runtime = "nodejs";
 
 // Public: the newest Companion version, so a Companion can say an update is out.
-export async function GET(request) {
+export async function GET() {
   const release = await getCompanionRelease().catch(() => null);
-  const origin = new URL(request.url).origin;
   return Response.json(
-    { version: release?.version || "", downloadUrl: `${origin}/companion/download` },
+    // A path: behind the host's proxy the request's own origin is internal (localhost).
+    { version: release?.version || "", downloadUrl: "/companion/download" },
     { headers: { "Cache-Control": "public, max-age=300" } },
   );
 }
