@@ -135,43 +135,77 @@ async function signIn(page: Page, platform: Platform) {
 const MARK = "data-agenticthat-reply";
 
 /**
+ * Lowercase pieces of the commenter's name to recognise their comment:
+ * "Kaushik (@seernu293)" gives "kaushik" and "seernu293", "@Name" gives "name".
+ */
+export function authorTokens(name: string | undefined) {
+  const text = String(name || "").trim();
+  if (!text) return [];
+  const handles = [...text.matchAll(/@([\w.]{2,})/g)].map((match) => match[1]);
+  const display = text.replace(/\(?@[\w.]+\)?/g, " ").replace(/@/g, "").replace(/\s+/g, " ").trim();
+  return [...new Set([...handles, display].map((part) => part.toLowerCase()).filter((part) => part.length >= 3))];
+}
+
+/**
  * Finds the comment by its words and marks its Reply control, the comment's
  * box and how many times the reply text already shows. Runs in the page.
  */
-function markComment(page: Page, snippet: string, replyText: string, platform: Platform) {
-  return page.evaluate(({ snippet, replyText, mark, platform }) => {
+function markComment(page: Page, snippet: string, replyText: string, platform: Platform, author: string[]) {
+  return page.evaluate(({ snippet, replyText, mark, platform, author }) => {
     document.querySelectorAll(`[${mark}]`).forEach((el) => el.removeAttribute(mark));
     const visible = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
     const label = (el: Element) => ((el as HTMLElement).innerText || el.getAttribute("aria-label") || "").trim();
     const squash = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
     const wanted = squash(snippet);
+    // A short comment ("Database") must be the whole text, not part of a caption or a longer comment.
+    const short = wanted.length < 20;
+    const byAuthor = (box: Element) => !author.length || author.some((part) => squash(box.textContent || "").includes(part));
+    let wordsOnly = false;
+    // Every place the words appear gives at most one candidate: the smallest
+    // box around them with exactly one Reply button of its own. A box with
+    // several Reply buttons holds several comments, so climbing stops there.
+    const candidates: { box: Element; control: Element | undefined; size: number }[] = [];
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     let node: Node | null;
     while ((node = walker.nextNode())) {
       const holder = node.parentElement;
       if (!holder || !visible(holder) || holder.closest("[contenteditable=true], textarea")) continue;
-      if (!squash(holder.textContent || "").includes(wanted)) continue;
+      const own = squash(holder.textContent || "");
+      if (short ? own !== wanted && squash(node.textContent || "") !== wanted : !own.includes(wanted)) continue;
       let box: Element | null = holder;
-      for (let level = 0; level < 14 && box; level += 1) {
+      for (let level = 0; level < 14 && box && box !== document.body; level += 1) {
         const controls = [...box.querySelectorAll("button, [role=button], a, span, div[tabindex]")]
           .filter((el) => visible(el) && /^reply$/i.test(label(el)) && !el.closest("form, [contenteditable=true]"));
+        // The clickable ones, without a button's own inner text counted again.
+        const buttons = controls.filter((el) => el.matches("button, [role=button]") && !controls.some((other) => other !== el && other.matches("button, [role=button]") && other.contains(el)));
         // X: the reply box sits under the post itself; there is no Reply link to press.
         const xBox = platform === "x" && box.querySelector("[data-testid=tweetTextarea_0]");
-        if (controls.length || xBox) {
-          // The innermost clickable Reply (a button rather than its text). X has none.
-          const control = platform === "x" ? undefined : controls.find((el) => el.matches("button, [role=button]")) || controls[0];
-          control?.setAttribute(mark, "control");
-          box.setAttribute(mark, "comment");
-          const already = squash(replyText).slice(0, 80);
-          const shown = already ? [...document.querySelectorAll("span, div, p")]
-            .filter((el) => visible(el) && !el.closest("[contenteditable=true], textarea") && el.children.length === 0 && squash(el.textContent || "").includes(already)).length : 0;
-          return { found: true, control: Boolean(control), shown };
+        if (xBox) {
+          if (byAuthor(box)) candidates.push({ box, control: undefined, size: (box.textContent || "").length });
+          else wordsOnly = true;
+          break;
+        }
+        if (buttons.length > 1) break;
+        if (buttons.length === 1 || controls.length) {
+          // Only the commenter's own comment: their name must be in it.
+          if (!byAuthor(box)) { wordsOnly = true; break; }
+          candidates.push({ box, control: buttons[0] || controls[0], size: (box.textContent || "").length });
+          break;
         }
         box = box.parentElement;
       }
     }
-    return { found: false, control: false, shown: 0 };
-  }, { snippet, replyText, mark: MARK, platform });
+    const best = candidates.sort((left, right) => left.size - right.size)[0];
+    if (best) {
+      best.control?.setAttribute(mark, "control");
+      best.box.setAttribute(mark, "comment");
+      const already = squash(replyText).slice(0, 80);
+      const shown = already ? [...document.querySelectorAll("span, div, p")]
+        .filter((el) => visible(el) && !el.closest("[contenteditable=true], textarea") && el.children.length === 0 && squash(el.textContent || "").includes(already)).length : 0;
+      return { found: true, control: Boolean(best.control), shown, wordsOnly: false };
+    }
+    return { found: false, control: false, shown: 0, wordsOnly };
+  }, { snippet, replyText, mark: MARK, platform, author });
 }
 
 async function countShown(page: Page, replyText: string) {
@@ -258,6 +292,7 @@ export async function replyToComment(page: Page, platform: Platform, request: Re
   }
 
   const snippet = commentSnippet(request.commentText);
+  const author = authorTokens(request.authorName);
   console.log(`Reply: opening the ${app} comment "${snippet}".`);
   await page.goto(request.permalink, { waitUntil: "domcontentloaded", timeout: 60_000 });
   await page.waitForTimeout(6000);
@@ -267,13 +302,16 @@ export async function replyToComment(page: Page, platform: Platform, request: Re
     await page.locator("ytd-comment-thread-renderer, ytd-comment-view-model").first().waitFor({ state: "attached", timeout: 15_000 }).catch(() => undefined);
     await page.waitForTimeout(1500);
   }
-  let target = await markComment(page, snippet, replyText, platform);
+  let target = await markComment(page, snippet, replyText, platform, author);
   for (let attempt = 0; attempt < 8 && !target.found; attempt += 1) {
     await page.evaluate(() => window.scrollBy(0, Math.round(window.innerHeight * 0.8))).catch(() => undefined);
     await page.waitForTimeout(2500);
-    target = await markComment(page, snippet, replyText, platform);
+    target = await markComment(page, snippet, replyText, platform, author);
   }
   if (!target.found) {
+    if (target.wordsOnly) {
+      throw new ReplyError(`Found "${snippet}" on ${app}, but not as a comment from ${request.authorName || "that person"}, so nothing was sent. Reply on ${app} instead.`, "find_comment", "comment_author_mismatch");
+    }
     throw new ReplyError(`Couldn't find the comment "${snippet}" on ${app}. It may have been deleted or hidden.`, "find_comment", "comment_not_found");
   }
   const shownBefore = target.shown;

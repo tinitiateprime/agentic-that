@@ -30,3 +30,12 @@ test("the comment is found by a plain piece of its first line", () => {
   assert.equal(commentSnippet("\n  Great breakdown! Step 3 is so underrated and nobody talks about it enough honestly\nsecond line"), "Great breakdown! Step 3 is so underrated and nobody talks ab");
   assert.equal(commentSnippet("🔥🔥"), "🔥🔥");
 });
+
+test("the commenter is recognised by their handle and their name", async () => {
+  const { authorTokens } = await import("./services/comment-reply.js");
+  assert.deepEqual(authorTokens("Kaushik (@seernu293)"), ["seernu293", "kaushik"]);
+  assert.deepEqual(authorTokens("@AhhahaJahahsha"), ["ahhahajahahsha"]);
+  assert.deepEqual(authorTokens("Hello Uhfh"), ["hello uhfh"]);
+  assert.deepEqual(authorTokens("rajanirudh351"), ["rajanirudh351"]);
+  assert.deepEqual(authorTokens(""), []);
+});
