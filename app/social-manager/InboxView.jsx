@@ -337,7 +337,7 @@ export default function InboxView({ onCounts }) {
             ))}
           </ul>
           {selected && <Detail key={selected.id} item={selected} data={data} busy={busy} act={act} saveReply={(reply) => post({ type: "reply", ...reply })}
-            sendReply={(text, confirmAgain) => post({ type: "send", id: selected.id, text, confirmAgain })} notice={notice} setNotice={setNotice} />}
+            sendReply={(text, confirmAgain, accountId) => post({ type: "send", id: selected.id, text, confirmAgain, accountId })} notice={notice} setNotice={setNotice} />}
         </div>
       )}
     </section>

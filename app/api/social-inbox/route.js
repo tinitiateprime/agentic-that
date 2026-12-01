@@ -70,7 +70,7 @@ export async function POST(request) {
     const body = await request.json().catch(() => ({}));
     if (body?.type === "reply") return Response.json(await withSources(principal, await saveReply(principal, body)));
     if (body?.type === "send") {
-      await sendInboxReply(principal, { id: body.id, text: body.text, confirmAgain: body.confirmAgain === true });
+      await sendInboxReply(principal, { id: body.id, text: body.text, confirmAgain: body.confirmAgain === true, accountId: body.accountId });
       return Response.json(await withSources(principal, await inboxOverview(principal)));
     }
     if (body?.type === "source") {

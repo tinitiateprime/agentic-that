@@ -28,3 +28,17 @@ test("a reply can be sent only from a signed-in account on Companion 2.17.0 or l
   assert.match(replyReadiness(item, null, now).reason, /which Instagram account/);
   assert.match(replyReadiness({ ...item, permalink: "" }, account("account_a", "instagram"), now).reason, /no link/);
 });
+
+test("when the account isn't known and there are several, the person chooses, and only from that app", async () => {
+  const { replyChoices, chosenReplyAccount } = await import("./social-inbox-replies.js");
+  const accounts = [account("account_n", "instagram"), account("account_v", "instagram", { device_version: "2.16.5" }), account("account_x", "x")];
+  const nightly = { platform: "instagram", source: "automatic-update", permalink: "https://www.instagram.com/p/x/" };
+  const choices = replyChoices(nightly, accounts, now);
+  assert.deepEqual(choices.map((choice) => [choice.accountId, choice.ready]), [["account_n", true], ["account_v", false]]);
+  assert.equal(chosenReplyAccount(nightly, accounts, "account_n")?.id, "account_n");
+  assert.equal(chosenReplyAccount(nightly, accounts, "account_x"), null);
+  // A comment collected by an account replies from that account; a choice can't change it.
+  const collected = { ...nightly, source: "instagram:account_n" };
+  assert.equal(replyChoices(collected, accounts, now), null);
+  assert.equal(chosenReplyAccount(collected, accounts, "account_v")?.id, "account_n");
+});

@@ -3,7 +3,7 @@
 import crypto from "node:crypto";
 import { inboxView, snoozeUntil } from "../social-inbox/from-scrape.js";
 import { getPlatformSql } from "./auth-store.js";
-import { companyReplyAccounts, replyAccountFor, replyReadiness } from "./social-inbox-replies.js";
+import { companyReplyAccounts, replyAccountFor, replyChoices, replyReadiness } from "./social-inbox-replies.js";
 
 const LABELS = { instagram: "Instagram", facebook: "Facebook", youtube: "YouTube", linkedin: "LinkedIn", x: "X" };
 const iso = (value) => (value ? new Date(value).toISOString() : null);
@@ -67,6 +67,8 @@ function publicItem(row, userId, accounts) {
       url: row.reply_url || "",
       at: iso(row.replied_at),
       ...replyReadiness({ platform: row.platform, permalink: row.permalink }, replyAccountFor(row, accounts)),
+      // Account not known and several on this app: the person picks one.
+      choices: replyChoices(row, accounts),
     },
   };
   return { ...item, view: inboxView(item, userId) };

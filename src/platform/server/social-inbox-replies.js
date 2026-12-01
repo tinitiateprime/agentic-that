@@ -23,6 +23,25 @@ export function replyAccountFor(item, accounts) {
   return onApp.length === 1 ? onApp[0] : null;
 }
 
+/**
+ * When the comment's account isn't known (the nightly update only knows the
+ * profile link) and the company has several accounts on that app, the person
+ * chooses which one replies: each with whether it can send now. Else null.
+ */
+export function replyChoices(item, accounts, now = Date.now()) {
+  if (/^[a-z]+:account_/.test(String(item.source || ""))) return null;
+  const onApp = accounts.filter((account) => account.platform === item.platform && account.enabled);
+  if (onApp.length < 2) return null;
+  return onApp.map((account) => ({ accountId: account.id, ...replyReadiness(item, account, now), name: account.display_name || account.handle || account.id }));
+}
+
+/** The account to reply from: the comment's own, or the one the person chose when it isn't known. */
+export function chosenReplyAccount(item, accounts, accountId) {
+  const own = replyAccountFor(item, accounts);
+  if (own || !accountId) return own;
+  return replyChoices(item, accounts) ? accounts.find((account) => account.id === accountId && account.platform === item.platform && account.enabled) || null : null;
+}
+
 /** Whether a reply can be sent for this item now, and if not, why (in plain words). */
 export function replyReadiness(item, account, now = Date.now()) {
   const app = LABELS[item.platform] || item.platform;
@@ -49,7 +68,7 @@ export async function companyReplyAccounts(sql, workspaceId) {
 }
 
 /** Queues the reply for the Companion. Returns nothing; the inbox shows "Sending…". */
-export async function sendInboxReply(principal, { id, text, confirmAgain = false }) {
+export async function sendInboxReply(principal, { id, text, confirmAgain = false, accountId = "" }) {
   const sql = await platformSql();
   const workspaceId = principal.workspaceId;
   const [item] = await sql`SELECT * FROM public.social_inbox_items WHERE id = ${String(id || "")} AND workspace_id = ${workspaceId}`;
@@ -62,7 +81,9 @@ export async function sendInboxReply(principal, { id, text, confirmAgain = false
   // A reply that may already be on the platform is only sent again on purpose.
   if (item.reply_status === "uncertain" && !confirmAgain) throw fail("The last reply may already be posted. Check the comment on the app first.", 409);
 
-  const account = replyAccountFor(item, await companyReplyAccounts(sql, workspaceId));
+  const accounts = await companyReplyAccounts(sql, workspaceId);
+  const account = chosenReplyAccount(item, accounts, String(accountId || ""));
+  if (!account && replyChoices(item, accounts)) throw fail(`Choose which ${LABELS[item.platform]} account to reply as.`);
   const readiness = replyReadiness(item, account);
   if (!readiness.ready) throw fail(readiness.reason, 409);
 
