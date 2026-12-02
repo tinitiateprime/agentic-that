@@ -1072,10 +1072,14 @@ async function makeImage(provider: AiProviderId, prompt: string) {
     const box = await settledPromptBox(page, spec);
     if (!box) throw new Error(`Couldn't find the message box in ${spec.label}.`);
     const before = new Set((await largeImages(page)).map((image) => image.src));
-    await typePrompt(page, await freshBox(page, spec, box), prompt);
-    const send = await sendButtonReady(page, spec);
-    if (send) await press(send);
-    else await (await freshBox(page, spec, box)).press("Enter", { timeout: 3000 }).catch(() => undefined);
+    const sendText = async (text: string) => {
+      await typePrompt(page, await freshBox(page, spec, box), text);
+      const send = await sendButtonReady(page, spec);
+      if (send) await press(send);
+      else await (await freshBox(page, spec, box)).press("Enter", { timeout: 3000 }).catch(() => undefined);
+    };
+    const answersBefore = (await lastAnswer(page, spec)).count;
+    await sendText(prompt);
     log(provider, "picture asked for");
     setActivity(provider, { state: "working", step: "writing", detail: `${spec.label} is making a picture…` });
 
@@ -1084,6 +1088,11 @@ async function makeImage(provider: AiProviderId, prompt: string) {
     let last = "";
     let steady = 0;
     let limitCheckedAt = Date.now();
+    // A text reply with no picture (a question, or "upload the image to edit"):
+    // asked once more plainly, then given up with what the app said.
+    let replyText = "";
+    let replySteady = 0;
+    let nudged = false;
     while (Date.now() < deadline) {
       await sleep(2000);
       if (window.closed) throw new Error(`The ${spec.label} window was closed.`);
@@ -1094,7 +1103,22 @@ async function makeImage(provider: AiProviderId, prompt: string) {
       }
       const fresh = (await largeImages(page)).filter((image) => !before.has(image.src) && image.complete);
       const newest = fresh.sort((left, right) => right.width * right.height - left.width * left.height)[0];
-      if (!newest) continue;
+      if (!newest) {
+        const reply = await lastAnswer(page, spec);
+        const busy = Boolean(await firstVisible(page, spec.stop));
+        if (reply.count <= answersBefore || busy || !reply.text) continue;
+        replySteady = reply.text === replyText ? replySteady + 1 : 0;
+        replyText = reply.text;
+        if (replySteady < 5) continue;
+        if (!nudged) {
+          nudged = true;
+          replySteady = 0;
+          log(provider, `answered with text instead of a picture, asking again: ${replyText.slice(0, 100)}`);
+          await sendText("Please generate the image now: a brand-new picture from the description above. There is nothing to upload or edit.");
+          continue;
+        }
+        throw new Error(`${spec.label} answered instead of making a picture: "${replyText.replace(/\s+/g, " ").slice(0, 160)}"`);
+      }
       steady = newest.src === last ? steady + 1 : 0;
       last = newest.src;
       const working = Boolean(await firstVisible(page, spec.stop));

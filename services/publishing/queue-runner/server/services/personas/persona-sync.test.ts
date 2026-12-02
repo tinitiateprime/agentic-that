@@ -355,7 +355,9 @@ test("an AI picture someone asked for is made, stored and put on the post; a fai
     },
   });
   await sync.syncOnce();
-  assert.match(asked[0], /Create one photo for this LinkedIn post by "Placement Coach"[\s\S]*No text, words, logos/);
+  assert.match(asked[0], /^Generate a new image: one realistic photo to go with this LinkedIn post by "Placement Coach"\. Make the picture now; there is nothing to upload or edit\./);
+  assert.doesNotMatch(asked[0], /persona's brain/);
+  assert.match(asked[0], /No text, words, logos/);
   assert.deepEqual([first.pictureMode, first.pictureRequest, first.media?.name.endsWith(".jpg")], ["ai", null, true]);
   second.pictureRequest = { kind: "ai", at: new Date(START).toISOString() };
   Object.assign(ai, { image: async () => { throw new Error("You've reached today's image limit"); } });

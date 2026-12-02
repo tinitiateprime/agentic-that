@@ -694,12 +694,21 @@ export function stopPersonaSync() {
 
 /** What to ask ChatGPT or Gemini for: a real-looking photo that fits the post and the persona. */
 export function aiPicturePrompt(persona: { name: string; skill: string }, row: { app: string; text: string }) {
-  const about = persona.skill.split("\n").filter((line) => line.trim() && !line.startsWith("#")).slice(0, 6).join(" ").slice(0, 700);
+  // Who the persona is and who it's for: the skill's first two sections, not its instructions.
+  const section = (title: string) => {
+    const lines = persona.skill.replace(/\r/g, "").split("\n");
+    const start = lines.findIndex((line) => line.replace(/^#+\s*/, "").trim().toLowerCase() === title.toLowerCase() && line.startsWith("#"));
+    if (start < 0) return "";
+    const end = lines.findIndex((line, index) => index > start && line.startsWith("#"));
+    return lines.slice(start + 1, end < 0 ? undefined : end).join(" ").replace(/\s+/g, " ").trim();
+  };
+  const about = [section("Who I am"), section("Who I write for")].filter(Boolean).join(" ").slice(0, 600);
+  const app = row.app === "linkedin" ? "LinkedIn" : row.app === "x" ? "X" : row.app[0].toUpperCase() + row.app.slice(1);
   return [
-    `Create one photo for this ${row.app === "linkedin" ? "LinkedIn" : row.app === "x" ? "X" : row.app[0].toUpperCase() + row.app.slice(1)} post by "${persona.name}".`,
-    `About the persona: ${about}`,
-    `The post: "${row.text.replace(/\s+/g, " ").slice(0, 700)}"`,
+    `Generate a new image: one realistic photo to go with this ${app} post by "${persona.name}". Make the picture now; there is nothing to upload or edit.`,
+    about ? `Who the post is from and for: ${about}` : "",
+    `The post: "${row.text.replace(/#[\w-]+/g, "").replace(/\s+/g, " ").trim().slice(0, 600)}"`,
     "The photo must look like a real, candid photo taken on a good phone camera: natural light, real people and real places that fit the persona's audience, nothing staged or glossy.",
     "No text, words, logos or watermarks in the picture. No collage. Portrait 4:5 or square.",
-  ].join("\n");
+  ].filter(Boolean).join("\n");
 }
