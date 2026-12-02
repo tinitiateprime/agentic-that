@@ -8,7 +8,11 @@ process.env.DATA_STORE = "json";
 process.env.PERSONAS_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), "personas-store-"));
 
 const {
+  addPersonaMedia,
   addPersonaRows,
+  changeRowPicture,
+  companionPictureFailed,
+  personaMediaRecord,
   applyCompanionPersonaChanges,
   createPersona,
   deletePersona,
@@ -68,7 +72,7 @@ test("a persona's rows become scheduled posts and follow every change", async ()
   personasTestHooks.usePublishing(queue);
 
   const persona = await createPersona(principal, {
-    name: "Placement Coach",
+    name: "Placement Coach", pictureApps: [],
     skill: "# Placement Coach",
     timeZone: "UTC",
     cadence: { linkedin: { perWeek: 5, times: ["09:30"] } },
@@ -136,7 +140,7 @@ test("the Companion's sheet changes, a post removed in Publishing, and deleting 
   const queue = fakePublishing();
   personasTestHooks.usePublishing(queue);
   const persona = await createPersona(principal, {
-    name: "Career Switch Guide",
+    name: "Career Switch Guide", pictureApps: [],
     skill: "# Guide",
     timeZone: "UTC",
     accounts: { linkedin: { accountId: "acc_li" } },
@@ -209,7 +213,7 @@ test("a dropped video's rows reach Publishing as a Reel and a YouTube video with
     }),
   });
   const persona = await createPersona(principal, {
-    name: "Video Coach",
+    name: "Video Coach", pictureApps: [],
     skill: "# Video Coach",
     timeZone: "UTC",
     accounts: { instagram: { accountId: "acc_ig" }, youtube: { accountId: "acc_yt" } },
@@ -239,5 +243,68 @@ test("a dropped video's rows reach Publishing as a Reel and a YouTube video with
   const bad = await applyCompanionPersonaChanges("ws_1", persona.id, {
     creates: [{ date: inDays(3), time: "19:00", app: "instagram", source: "media", media: { ...media, fileName: "../../secret.mp4" }, versions: { instagram: "x" } }],
   });
-  assert.equal(bad.persona.rows.find((row) => row.date === inDays(3)).status, "⚠ Instagram needs a photo or video");
+  // Its file is refused, so it waits for a picture card instead.
+  assert.equal(bad.persona.rows.find((row) => row.date === inDays(3)).status, "Making its picture…");
+});
+
+test("a photo uploaded on the website becomes posts, and pictures can be replaced, removed or asked for", async () => {
+  const queue = fakePublishing();
+  const staged = new Map([
+    ["stage_photo", { originalName: "Gym Day.jpg", fileName: "media_gym.jpg", mimeType: "image/jpeg", size: 1200, artifact: { bucket: "b", path: "ws_1/media_gym.jpg" } }],
+    ["stage_heic", { originalName: "IMG_0001.HEIC", fileName: "media_img.heic", mimeType: "image/heic", size: 1200, artifact: { bucket: "b", path: "x" } }],
+    ["stage_own", { originalName: "me.png", fileName: "media_me.png", mimeType: "image/png", size: 900, artifact: { bucket: "b", path: "ws_1/media_me.png" } }],
+  ]);
+  personasTestHooks.usePublishing({
+    ...queue,
+    snapshot: async () => ({
+      accounts: [{ id: "acc_ig", platform: "instagram", enabled: true }, { id: "acc_fb", platform: "facebook", enabled: true }, { id: "acc_li", platform: "linkedin", enabled: true }],
+      uploads: [...queue.uploads.values()],
+    }),
+    createUploads: async (_principal, inputs) => inputs.map((input) => {
+      const upload = { id: `up_${queue.uploads.size + 1}`, status: "queued", ...input };
+      queue.uploads.set(upload.id, upload);
+      return upload;
+    }),
+    finishStaged: async (_principal, id) => {
+      if (!staged.has(id)) throw new Error("The media upload has not finished yet.");
+      return staged.get(id);
+    },
+  });
+  const persona = await createPersona(principal, {
+    name: "Gym Coach",
+    skill: "# Gym Coach",
+    timeZone: "UTC",
+    accounts: { instagram: { accountId: "acc_ig" }, facebook: { accountId: "acc_fb" }, linkedin: { accountId: "acc_li" } },
+    holdFirstWeek: false,
+  });
+  await assert.rejects(addPersonaMedia(principal, persona.id, { stagedUploadId: "stage_heic" }), /iPhone HEIC/);
+  let view = await addPersonaMedia(principal, persona.id, { stagedUploadId: "stage_photo" });
+  assert.deepEqual(view.rows.map((row) => row.app).sort(), ["facebook", "instagram"]);
+  assert.ok(view.rows.every((row) => row.media.url === `/api/personas/${persona.id}/media/media_gym.jpg` && row.status === "Waiting for AI"));
+  const record = await personaMediaRecord("ws_1", persona.id, "media_gym.jpg");
+  assert.deepEqual([record.kind, record.artifact.path, record.workspaceId], ["photo", "ws_1/media_gym.jpg", "ws_1"]);
+
+  // A text post gets the person's own picture: the AI is asked to rewrite its caption.
+  view = await addPersonaRows(principal, persona.id, [{ date: inDays(3), time: "09:00", app: "linkedin", text: "Leg day tips" }]);
+  const linkedin = view.rows.find((row) => row.app === "linkedin");
+  assert.equal(linkedin.status, "Making its picture…");
+  view = await changeRowPicture(principal, persona.id, linkedin.id, { stagedUploadId: "stage_own" });
+  let row = view.rows.find((item) => item.id === linkedin.id);
+  assert.deepEqual([row.media.name, row.pictureMode, row.captionFromPicture, row.status], ["me.png", "own", true, "Scheduled"]);
+  const upload = [...queue.uploads.values()].find((item) => item.accountId === "acc_li");
+  assert.deepEqual([upload.postFormat, upload.fileName, upload.artifact.path], ["image", "media_me.png", "ws_1/media_me.png"]);
+
+  // Removed: LinkedIn goes as text; asking for an AI picture holds it until the picture comes.
+  view = await changeRowPicture(principal, persona.id, linkedin.id, { action: "remove" });
+  row = view.rows.find((item) => item.id === linkedin.id);
+  assert.deepEqual([row.media, row.pictureMode, row.status], [null, "none", "Scheduled"]);
+  assert.equal([...queue.uploads.values()].find((item) => item.accountId === "acc_li").postFormat, "text");
+  view = await changeRowPicture(principal, persona.id, linkedin.id, { action: "ai" });
+  row = view.rows.find((item) => item.id === linkedin.id);
+  assert.deepEqual([row.pictureRequest, row.status], ["ai", "Making its picture…"]);
+  assert.equal([...queue.uploads.values()].some((item) => item.accountId === "acc_li"), false, "it waits for its picture");
+  view = await companionPictureFailed("ws_1", persona.id, linkedin.id, "Gemini couldn't make a picture.");
+  row = view.rows.find((item) => item.id === linkedin.id);
+  assert.deepEqual([row.pictureRequest, row.note], [null, "Gemini couldn't make a picture."]);
+  await assert.rejects(changeRowPicture(principal, persona.id, linkedin.id, {}), /Choose a picture/);
 });

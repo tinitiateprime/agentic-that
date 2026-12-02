@@ -133,7 +133,7 @@ test("rows that can't be scheduled say why", () => {
   assert.equal(issues.has("e"), false);
   assert.equal(issues.get("f"), "More than 2 LinkedIn posts this day");
   assert.equal(issues.get("g"), "Too long for X (300/280)");
-  assert.equal(issues.get("h"), "Instagram needs a photo or video");
+  assert.equal(issues.get("h"), "Instagram needs a picture or video");
   assert.equal(issues.get("i"), "Date not readable");
   assert.equal(issues.get("j"), "Pick an app");
   assert.equal(issues.has("k"), false);
@@ -281,4 +281,39 @@ test("a persona is drafted from one line", async () => {
   assert.deepEqual(draft.cadence, { linkedin: { perWeek: 3, times: ["08:00"] }, facebook: { perWeek: 4, times: ["19:30"] } });
   assert.equal(parsePersonaDraft("Sorry, I can't help."), null);
   assert.deepEqual(parsePersonaDraft("[NAME]\nX\n[WHO]\nSomeone").cadence, DEFAULT_CADENCE);
+});
+
+test("a post waits while its picture is made, and a video too long for the app is flagged", async () => {
+  const { checkRows, rowStatus, PICTURE_WAITING } = await import("./personas.js");
+  const now = Date.parse("2026-12-01T00:00:00.000Z");
+  const rows = [
+    { id: "card", date: "2026-12-02", time: "09:00", app: "facebook", text: "x", pictureMode: "card" },
+    { id: "done", date: "2026-12-02", time: "12:00", app: "instagram", text: "x", pictureMode: "card", media: { kind: "photo" } },
+    { id: "long", date: "2026-12-03", time: "09:00", app: "linkedin", text: "x", media: { kind: "video", durationSeconds: 20 * 60, size: 1000 } },
+    { id: "fits", date: "2026-12-03", time: "09:00", app: "youtube", text: "Title\n\nx", media: { kind: "video", durationSeconds: 60, size: 1000 } },
+  ];
+  const issues = checkRows(rows, { linkedApps: ["facebook", "instagram", "linkedin", "youtube"], timeZone: "UTC", now });
+  assert.equal(issues.get("card"), PICTURE_WAITING);
+  assert.equal(rowStatus(rows[0], { issue: issues.get("card") }), "Making its picture…");
+  assert.equal(issues.has("done"), false);
+  assert.match(issues.get("long"), /^Too long: LinkedIn allows up to 15:00/);
+  assert.equal(issues.has("fits"), false);
+});
+
+test("ideas with a picture app ask for the picture's words, and they're read back", async () => {
+  const { ideasForSlots, personaPostsPrompt, parsePersonaPosts, cardWords } = await import("./personas.js");
+  const ideas = ideasForSlots([
+    { app: "x", date: "2026-12-02", time: "18:00" },
+    { app: "instagram", date: "2026-12-03", time: "19:00" },
+  ]);
+  assert.deepEqual(ideas.map((idea) => idea.card), [false, true]);
+  const prompt = personaPostsPrompt({ name: "Coach", skill: "#", ideas });
+  assert.match(prompt, /- CARD: the words printed on the post's picture/);
+  assert.match(prompt, /\[IDEA 2\]\n\[INSTAGRAM\]\n<the Instagram post>\n\[CARD\]\n<the words for the picture>/);
+  assert.doesNotMatch(prompt.split("[IDEA 2]")[0], /\[CARD\]/);
+  assert.match(prompt, /YouTube|Never use AI-sounding phrases/);
+  const posts = parsePersonaPosts("[IDEA 1]\n[X]\nShort one\n[CARD]\nIgnored\n[IDEA 2]\n[INSTAGRAM]\nCaption\n[CARD]\n20-minute workouts that stick\n- Pick one slot\n- Repeat it daily\n[END]", ideas);
+  assert.deepEqual(posts, [{ x: "Short one" }, { instagram: "Caption", card: "20-minute workouts that stick\nPick one slot\nRepeat it daily" }]);
+  assert.deepEqual(cardWords({ versions: posts[1] }), { headline: "20-minute workouts that stick", points: ["Pick one slot", "Repeat it daily"] });
+  assert.deepEqual(cardWords({ text: "Skip the perfect plan. Start with 20 minutes today. #Fitness" }), { headline: "Skip the perfect plan.", points: [] });
 });

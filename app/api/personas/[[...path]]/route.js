@@ -1,9 +1,18 @@
 import { accessErrorResponse, assertPrincipalCapability, authorizeApiCapability, principalHasAccess } from "@platform/server/access-control";
+import { publishingMediaResponse } from "@platform/server/publishing-media-response";
 import {
+  addPersonaMedia,
   addPersonaRows,
   applyCompanionPersonaChanges,
   authenticatePersonaCompanion,
+  changeRowPicture,
+  companionAuthorizeMediaParts,
+  companionCompleteMediaParts,
+  companionFinishMedia,
   companionPersonaState,
+  companionPictureFailed,
+  companionStartMedia,
+  personaMediaRecord,
   createPersona,
   deletePersona,
   deletePersonaRow,
@@ -69,12 +78,15 @@ async function companion(request) {
 
 export async function GET(request, context) {
   try {
-    const [first, second] = await parts(context);
+    const [first, second, third, fourth] = await parts(context);
     if (first === "companion") {
       const device = await companion(request);
+      // A stored photo or video, for the AI to look at when it rewrites a caption.
+      if (second && third === "media" && fourth) return publishingMediaResponse(request, await personaMediaRecord(device.workspaceId, second, fourth));
       return Response.json(await companionPersonaState(device.workspaceId));
     }
     const principal = await viewer();
+    if (first && second === "media" && third) return publishingMediaResponse(request, await personaMediaRecord(principal.workspaceId, first, third));
     if (!first) {
       const [personas, accounts] = await Promise.all([listPersonaViews(principal.workspaceId), personaAccountChoices(principal.workspaceId)]);
       return Response.json({ personas, accounts });
@@ -88,14 +100,23 @@ export async function GET(request, context) {
 
 export async function POST(request, context) {
   try {
-    const [first, second] = await parts(context);
+    const [first, second, third, fourth, fifth, sixth] = await parts(context);
     if (first === "companion") {
       const device = await companion(request);
       if (!second) return Response.json({ message: "Choose a persona." }, { status: 400 });
-      return Response.json(await applyCompanionPersonaChanges(device.workspaceId, second, await body(request)));
+      const input = await body(request);
+      // Storing a picture card, an AI picture or a dropped file: start, parts, finish.
+      if (third === "media" && fourth === "start") return Response.json(await companionStartMedia(device.workspaceId, second, input), { status: 201 });
+      if (third === "media" && fourth && fifth === "parts" && sixth === "authorize") return Response.json(await companionAuthorizeMediaParts(device.workspaceId, second, fourth, input));
+      if (third === "media" && fourth && fifth === "parts" && sixth === "complete") return Response.json(await companionCompleteMediaParts(device.workspaceId, second, fourth, input));
+      if (third === "media" && fourth && fifth === "finish") return Response.json(await companionFinishMedia(device.workspaceId, second, fourth, input));
+      if (third === "rows" && fourth && fifth === "picture-failed") return Response.json({ persona: await companionPictureFailed(device.workspaceId, second, fourth, input.reason) });
+      return Response.json(await applyCompanionPersonaChanges(device.workspaceId, second, input));
     }
     const principal = await editor();
     const input = await body(request);
+    if (first && second === "media") return Response.json({ persona: await addPersonaMedia(principal, first, input) });
+    if (first && second === "rows" && third && fourth === "picture") return Response.json({ persona: await changeRowPicture(principal, first, third, input) });
     if (!first) {
       assertAccountAccess(principal, input.accounts);
       return Response.json({ persona: await createPersona(principal, input) }, { status: 201 });

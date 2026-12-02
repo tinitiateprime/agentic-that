@@ -23,6 +23,8 @@ import {
   mediaKindOf,
   mediaMimeType,
   youtubeParts,
+  DEFAULT_PICTURE_APPS,
+  NEEDS_PICTURE_APPS,
 } from "../../../services/publishing/queue-runner/shared/personas.js";
 
 export const MAX_PERSONAS = 50;
@@ -72,6 +74,16 @@ function cleanAccounts(value) {
   return accounts;
 }
 
+/** Apps whose planned posts get a picture. Instagram and YouTube always do: they can't post text alone. */
+export function normalizePictureApps(value) {
+  const chosen = Array.isArray(value) ? value.filter((app) => PERSONA_APPS.includes(app)) : DEFAULT_PICTURE_APPS;
+  return [...new Set([...NEEDS_PICTURE_APPS, ...chosen])];
+}
+
+function pictureAppsOf(persona) {
+  return normalizePictureApps(persona.pictureApps);
+}
+
 export function newPersona(input, { userId, now = Date.now() }) {
   const created = nowIso(now);
   const persona = {
@@ -83,6 +95,9 @@ export function newPersona(input, { userId, now = Date.now() }) {
     cadence: normalizeCadence(input.cadence),
     accounts: cleanAccounts(input.accounts),
     autoFill: input.autoFill !== false,
+    pictureApps: normalizePictureApps(input.pictureApps),
+    /** Photos and videos stored for this persona, by file name (written only by the server). */
+    library: /** @type {Record<string, any>} */ ({}),
     // The first week's posts wait for a check before they go out.
     holdUntil: input.holdFirstWeek === false ? null : new Date(now + FIRST_WEEK_HOLD_MS).toISOString(),
     fillRequestedAt: created,
@@ -116,6 +131,14 @@ export function updatePersonaSettings(persona, input, { now = Date.now() } = {})
   if (input.cadence !== undefined) persona.cadence = normalizeCadence(input.cadence);
   if (input.accounts !== undefined) persona.accounts = cleanAccounts(input.accounts);
   if (input.autoFill !== undefined) persona.autoFill = input.autoFill !== false;
+  if (input.pictureApps !== undefined) {
+    persona.pictureApps = normalizePictureApps(input.pictureApps);
+    // Planned posts that haven't got a picture yet follow the new choice.
+    for (const row of persona.rows) {
+      if (row.deleted || row.media || row.pictureMode === "ai") continue;
+      row.pictureMode = persona.pictureApps.includes(row.app) ? "card" : "none";
+    }
+  }
   persona.updatedAt = stamp;
   return persona;
 }
@@ -177,11 +200,22 @@ function cleanMedia(value) {
 
 function cleanVersions(value) {
   const versions = {};
-  for (const app of PERSONA_APPS) {
+  for (const app of [...PERSONA_APPS, "card"]) {
     const post = text(value?.[app], 5000);
     if (post) versions[app] = post;
   }
   return versions;
+}
+
+function libraryMedia(persona, fileName) {
+  const record = fileName ? persona.library?.[String(fileName)] : null;
+  return record ? { ...record } : null;
+}
+
+/** "card" when the app gets pictures (unless the sender said "none"), else "none". */
+function defaultPictureMode(persona, app, requested) {
+  if (requested === "none" && !NEEDS_PICTURE_APPS.includes(app)) return "none";
+  return pictureAppsOf(persona).includes(app) ? "card" : "none";
 }
 
 /**
@@ -199,8 +233,12 @@ export function addRows(persona, rows, { now = Date.now(), source = "app" } = {}
     const fromAi = fields.source === "ai" || fields.source === "media";
     const row = newRow(fields, { now, source: fromAi ? fields.source : source, ideaId: text(fields.ideaId, 80) || null, versions });
     if (!row.text && versions[row.app]) row.text = versions[row.app];
-    row.media = cleanMedia(fields.media);
+    // A stored photo or video is named by its file name; the server's record is used, never the sender's.
+    row.media = libraryMedia(persona, fields.mediaRef) || cleanMedia(fields.media);
     if (row.media?.sha256) seen.add(row.media.sha256);
+    row.pictureMode = row.media ? "own" : defaultPictureMode(persona, row.app, fields.pictureMode);
+    row.pictureRequest = null;
+    row.captionFromPicture = false;
     if (holding && fields.hold === undefined) row.hold = true;
     return row;
   });
@@ -228,6 +266,8 @@ export function applyRowEdits(persona, edits, { now = Date.now(), editedAt = now
     }
     const fields = cleanRowFields(edit.fields || {});
     if (edit.versions) row.versions = { ...(row.versions || {}), ...cleanVersions(edit.versions) };
+    // The AI rewrote the caption to match the person's own picture.
+    if (edit.captioned === true) row.captionFromPicture = false;
     const changed = Object.keys(fields).filter((key) => fields[key] !== row[key]);
     if (!changed.length) {
       outcomes.push({ id: row.id, result: "same" });
@@ -253,6 +293,10 @@ export function applyRowEdits(persona, edits, { now = Date.now(), editedAt = now
       else if ((row.source === "ai" || row.source === "media") && row.text === row.versions?.[previousApp]) row.text = "";
     }
     if (fields.text !== undefined && row.app && fields.text && row.versions) row.versions[row.app] = fields.text;
+    // A post moved to another app gets that app's kind of picture (its own picture stays).
+    if (fields.app !== undefined && fields.app !== previousApp && !row.media && row.pictureMode !== "ai") {
+      row.pictureMode = defaultPictureMode(persona, row.app);
+    }
     row.note = null;
     row.updatedAt = nowIso(now);
     outcomes.push({ id: row.id, result: "applied" });
@@ -307,6 +351,89 @@ export function applyCompanionChanges(persona, payload = {}, { now = Date.now(),
     persona.fillError = payload.filled.error ? String(payload.filled.error).slice(0, 300) : null;
   }
   return outcomes;
+}
+
+// ---------------------------------------------------------------------------
+// Pictures (only the server calls these: it checks what it stores)
+
+const LIBRARY_SIZE = 300;
+
+/** Remembers a stored photo or video for this persona and returns its record. */
+export function addLibraryMedia(persona, record) {
+  const library = persona.library ||= {};
+  library[record.fileName] = { ...record, addedAt: record.addedAt || new Date().toISOString() };
+  const names = Object.keys(library);
+  if (names.length > LIBRARY_SIZE) {
+    const used = new Set(persona.rows.map((row) => row.media?.fileName).filter(Boolean));
+    for (const name of names.sort((a, b) => String(library[a].addedAt).localeCompare(String(library[b].addedAt)))) {
+      if (Object.keys(library).length <= LIBRARY_SIZE) break;
+      if (!used.has(name)) delete library[name];
+    }
+  }
+  return library[record.fileName];
+}
+
+function findRow(persona, rowId) {
+  const row = persona.rows.find((item) => item.id === rowId && !item.deleted);
+  if (!row) throw Object.assign(new Error("This post no longer exists."), { status: 404 });
+  return row;
+}
+
+/**
+ * Sets a post's picture: a stored photo or video (by file name), or none.
+ * `mode` is how it was made ("own", "card", "ai"); `recaption` asks the AI to
+ * rewrite the caption to match the person's own picture.
+ *
+ * @param {any} persona
+ * @param {string} rowId
+ * @param {{ fileName?: string | null, mode?: string, recaption?: boolean }} [picture]
+ * @param {{ now?: number }} [options]
+ */
+export function setRowPicture(persona, rowId, { fileName = null, mode = "own", recaption = false } = {}, { now = Date.now() } = {}) {
+  const row = findRow(persona, rowId);
+  if (fileName) {
+    const media = libraryMedia(persona, fileName);
+    if (!media) throw new PersonaInputError("That picture isn't stored for this persona.");
+    row.media = media;
+    row.pictureMode = mode;
+    row.captionFromPicture = recaption;
+  } else {
+    if (NEEDS_PICTURE_APPS.includes(row.app) && row.pictureMode !== "card") {
+      // Instagram and YouTube can't go without one: a picture card is made instead.
+      row.pictureMode = "card";
+    } else {
+      row.pictureMode = "none";
+    }
+    row.media = null;
+    row.captionFromPicture = false;
+  }
+  row.pictureRequest = null;
+  row.note = null;
+  row.updatedAt = nowIso(now);
+  persona.updatedAt = row.updatedAt;
+  return row;
+}
+
+/** Asks the Companion for a new picture: a picture card, or an AI-made picture. */
+export function requestRowPicture(persona, rowId, kind, { now = Date.now() } = {}) {
+  if (kind !== "card" && kind !== "ai") throw new PersonaInputError("Choose a picture card or an AI picture.");
+  const row = findRow(persona, rowId);
+  row.pictureRequest = { kind, at: nowIso(now) };
+  if (!row.media) row.pictureMode = kind;
+  row.note = null;
+  row.updatedAt = nowIso(now);
+  persona.updatedAt = row.updatedAt;
+  return row;
+}
+
+/** The Companion couldn't make the picture: say why, and stop asking. */
+export function failRowPicture(persona, rowId, reason, { now = Date.now() } = {}) {
+  const row = findRow(persona, rowId);
+  row.pictureRequest = null;
+  if (!row.media && row.pictureMode === "ai") row.pictureMode = "card";
+  row.note = String(reason || "The picture couldn't be made.").slice(0, 300);
+  row.updatedAt = nowIso(now);
+  return row;
 }
 
 /** Lets every held post go out, and ends the first-week hold. */
@@ -485,7 +612,22 @@ export function personaView(persona, { uploadsById = new Map(), accountsById = n
       app: row.app,
       appLabel: APP_LABELS[row.app] || row.app,
       text: row.text,
-      media: row.media ? { name: row.media.name, kind: row.media.kind, fileName: row.media.fileName, sha256: row.media.sha256 } : null,
+      media: row.media
+        ? {
+          name: row.media.name,
+          kind: row.media.kind,
+          fileName: row.media.fileName,
+          sha256: row.media.sha256 || "",
+          size: row.media.size || 0,
+          durationSeconds: row.media.durationSeconds || 0,
+          // Stored photos and videos can be shown anywhere; older folder files only exist on the Companion's computer.
+          url: row.media.artifact ? `/api/personas/${encodeURIComponent(persona.id)}/media/${encodeURIComponent(row.media.fileName)}` : "",
+        }
+        : null,
+      pictureMode: row.pictureMode || (row.media ? "own" : "none"),
+      pictureRequest: row.pictureRequest?.kind || null,
+      captionFromPicture: Boolean(row.captionFromPicture),
+      card: row.versions?.card || "",
       hold: row.hold,
       status: rowStatus(row, { upload, issue, writing }),
       issue,
@@ -517,6 +659,7 @@ export function personaView(persona, { uploadsById = new Map(), accountsById = n
     linkedApps: apps,
     missingApps: Object.keys(persona.cadence || {}).filter((app) => !apps.includes(app)).map(appLabel),
     autoFill: persona.autoFill,
+    pictureApps: pictureAppsOf(persona),
     holdUntil: persona.holdUntil,
     fillRequestedAt: persona.fillRequestedAt,
     lastFilledAt: persona.lastFilledAt,

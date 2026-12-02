@@ -27,6 +27,7 @@ function persona(overrides = {}) {
     cadence: { linkedin: { perWeek: 5, times: ["09:30"] } },
     accounts: { linkedin: { accountId: "acc_li" }, x: "acc_x" },
     holdFirstWeek: false,
+    pictureApps: [],
     ...overrides,
   }, { userId: "user_1", now: NOW });
 }
@@ -200,4 +201,66 @@ test("published rows leave the schedule after 30 days but stay in the history", 
   applyReconcileResults(item, [], { uploadsById: uploads, now: Date.parse("2027-01-10T00:00:00.000Z") });
   assert.equal(item.rows.length, 0);
   assert.deepEqual(item.history, ["Old one"]);
+});
+
+test("planned posts on picture apps wait for a picture card; X goes as text", async () => {
+  const { addLibraryMedia, setRowPicture, requestRowPicture, failRowPicture } = await import("./personas-model.js");
+  const item = persona({ pictureApps: ["linkedin", "facebook"], accounts: { linkedin: { accountId: "acc_li" }, x: { accountId: "acc_x" }, instagram: { accountId: "acc_ig" } } });
+  const allAccounts = new Map([...accounts, ["acc_ig", { id: "acc_ig", platform: "instagram", enabled: true }]]);
+  const [li, x, ig] = addRows(item, [
+    { date: "2026-12-02", time: "09:30", app: "linkedin", text: "Post", source: "ai" },
+    { date: "2026-12-02", time: "18:30", app: "x", text: "Post", source: "ai" },
+    { date: "2026-12-02", time: "19:00", app: "instagram", text: "Caption", source: "ai" },
+  ], { now: NOW });
+  assert.deepEqual([li.pictureMode, x.pictureMode, ig.pictureMode], ["card", "none", "card"]);
+  let view = personaView(item, { accountsById: allAccounts, now: NOW });
+  assert.deepEqual(view.rows.map((row) => row.status), ["Making its picture…", "Scheduling…", "Making its picture…"]);
+  assert.deepEqual(planReconcile(item, { uploadsById: new Map(), accountsById: allAccounts, now: NOW }).map((action) => action.rowId), [x.id]);
+
+  // The card arrives: the post can go, with its picture.
+  const artifact = { bucket: "b", path: "ws/card.png", fileName: "card.png" };
+  addLibraryMedia(item, { name: "Card.png", kind: "photo", fileName: "media_card.png", mimeType: "image/png", size: 10, artifact });
+  setRowPicture(item, li.id, { fileName: "media_card.png", mode: "card" }, { now: NOW });
+  const create = planReconcile(item, { uploadsById: new Map(), accountsById: allAccounts, now: NOW }).find((action) => action.rowId === li.id);
+  assert.deepEqual(create.input.media.artifact, artifact);
+  view = personaView(item, { accountsById: allAccounts, now: NOW });
+  assert.equal(view.rows[0].media.url, `/api/personas/${item.id}/media/media_card.png`);
+  assert.equal(JSON.stringify(view).includes("ws/card.png"), false, "storage paths never leave the server");
+
+  // Your own picture asks the AI to rewrite the caption; removing it on LinkedIn means text only.
+  addLibraryMedia(item, { name: "me.jpg", kind: "photo", fileName: "media_me.jpg", mimeType: "image/jpeg", size: 10, artifact });
+  setRowPicture(item, li.id, { fileName: "media_me.jpg", mode: "own", recaption: true }, { now: NOW });
+  assert.equal(li.captionFromPicture, true);
+  applyRowEdits(item, [{ id: li.id, fields: { text: "New caption" }, captioned: true }], { now: NOW + 1 });
+  assert.equal(li.captionFromPicture, false);
+  setRowPicture(item, li.id, { fileName: null }, { now: NOW });
+  assert.deepEqual([li.media, li.pictureMode], [null, "none"]);
+  // Instagram can't go without: removing its picture makes a card instead.
+  setRowPicture(item, ig.id, { fileName: "media_me.jpg" }, { now: NOW });
+  setRowPicture(item, ig.id, { fileName: null }, { now: NOW });
+  assert.equal(ig.pictureMode, "card");
+  assert.throws(() => setRowPicture(item, ig.id, { fileName: "not-stored.jpg" }), /isn't stored/);
+
+  // An AI picture is asked for; if it fails, the post says why and falls back to a card.
+  requestRowPicture(item, x.id, "ai", { now: NOW });
+  assert.deepEqual([x.pictureRequest.kind, x.pictureMode], ["ai", "ai"]);
+  failRowPicture(item, x.id, "ChatGPT's image limit is used up for today.", { now: NOW });
+  assert.deepEqual([x.pictureRequest, x.pictureMode, x.note], [null, "card", "ChatGPT's image limit is used up for today."]);
+});
+
+test("a stored photo is used by reference, and turning pictures off for an app frees its posts", () => {
+  const item = persona({ pictureApps: ["facebook"] });
+  item.library = { "media_a.jpg": { name: "a.jpg", kind: "photo", fileName: "media_a.jpg", mimeType: "image/jpeg", size: 5, artifact: { path: "x" }, sha256: "f".repeat(64) } };
+  const [withRef, forged] = addRows(item, [
+    { date: "2026-12-02", time: "19:00", app: "instagram", source: "media", mediaRef: "media_a.jpg" },
+    { date: "2026-12-03", time: "19:00", app: "instagram", source: "media", mediaRef: "missing.jpg", media: { name: "b.jpg", fileName: "persona-b.jpg", artifact: { path: "other-workspace" } } },
+  ], { now: NOW });
+  assert.deepEqual([withRef.media.fileName, withRef.pictureMode], ["media_a.jpg", "own"]);
+  assert.equal(forged.media.artifact, undefined, "a sender can't point at stored files");
+  assert.deepEqual(item.mediaSeen, ["f".repeat(64)]);
+  const [facebook] = addRows(item, [{ date: "2026-12-04", time: "13:00", app: "facebook", text: "x" }], { now: NOW });
+  assert.equal(facebook.pictureMode, "card");
+  updatePersonaSettings(item, { pictureApps: ["linkedin"] }, { now: NOW });
+  assert.deepEqual(item.pictureApps, ["instagram", "youtube", "linkedin"]);
+  assert.equal(facebook.pictureMode, "none");
 });

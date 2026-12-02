@@ -11,7 +11,8 @@ import {
   parsePersonaPosts,
   personaPostsPrompt,
   planSlots,
-  TEXT_APPS,
+  PLANNABLE_APPS,
+  DEFAULT_PICTURE_APPS,
   utcToZoned,
 } from "../../../shared/personas.js";
 import type { PersonaRowView } from "./sheet.js";
@@ -34,7 +35,15 @@ export type WriterPersona = {
   history: string[];
   /** "app|date" days the person cleared by deleting a post: not filled again. */
   skips?: string[];
-  rows: Array<PersonaRowView & { source?: string }>;
+  /** Apps whose posts get a picture (their ideas also get the picture's words). */
+  pictureApps?: string[];
+  rows: Array<PersonaRowView & {
+    source?: string;
+    pictureMode?: string;
+    pictureRequest?: string | null;
+    captionFromPicture?: boolean;
+    card?: string;
+  }>;
 };
 
 /** A photo (file path) or video given to the AI app with the prompt. */
@@ -48,9 +57,13 @@ export type FillResult = {
   error: string | null;
 };
 
-/** Text-only apps from the persona's cadence: the AI can't make photos or videos. */
+/** The apps the AI plans posts for (Instagram and YouTube posts get a picture card). */
 function textCadence(persona: WriterPersona) {
-  return Object.fromEntries(Object.entries(persona.cadence || {}).filter(([app]) => TEXT_APPS.includes(app)));
+  return Object.fromEntries(Object.entries(persona.cadence || {}).filter(([app]) => PLANNABLE_APPS.includes(app)));
+}
+
+function pictureAppsOf(persona: WriterPersona) {
+  return persona.pictureApps || DEFAULT_PICTURE_APPS;
 }
 
 /** The rows, plus the days the person cleared, as taken days for planning. */
@@ -64,14 +77,18 @@ function takenDays(persona: WriterPersona) {
 
 /** Rows the person added with only a date, time and app: the AI writes their text. */
 export function rowsNeedingText(persona: WriterPersona) {
-  return persona.rows.filter((row) => !row.text && !row.media && !row.locked && TEXT_APPS.includes(row.app) && !/passed|not readable/i.test(row.status));
+  return persona.rows.filter((row) => !row.text && !row.media && !row.locked && PLANNABLE_APPS.includes(row.app) && !/passed|not readable/i.test(row.status));
 }
 
-/** Rows from a dropped photo or video that have no text yet, grouped by file (one prompt each). */
+/**
+ * Rows with a photo or video that need text: new ones, and posts the person
+ * gave their own picture (the caption is rewritten to match). Grouped by file,
+ * one prompt each.
+ */
 export function mediaRowsNeedingText(persona: WriterPersona) {
   const groups = new Map<string, Array<WriterPersona["rows"][number]>>();
   for (const row of persona.rows) {
-    if (row.text || !row.media || row.locked) continue;
+    if (!row.media || row.locked || (row.text && !row.captionFromPicture)) continue;
     const key = row.media.sha256 || row.media.fileName;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(row);
@@ -92,9 +109,10 @@ export function fillPlan(persona: WriterPersona, now = Date.now(), random = Math
   const slots = persona.autoFill || persona.fillRequestedAt
     ? planSlots({ cadence: textCadence(persona), timeZone: persona.timeZone, rows: takenDays(persona), now, days: FILL_DAYS, random })
     : [];
-  const ideas: Array<{ key: string; apps: string[]; slots?: Array<{ app: string; date: string; time: string }>; rowId?: string }> = [
-    ...rowsNeedingText(persona).map((row) => ({ key: row.id, apps: [row.app], rowId: row.id })),
-    ...ideasForSlots(slots),
+  const pictureApps = pictureAppsOf(persona);
+  const ideas: Array<{ key: string; apps: string[]; card?: boolean; slots?: Array<{ app: string; date: string; time: string }>; rowId?: string }> = [
+    ...rowsNeedingText(persona).map((row) => ({ key: row.id, apps: [row.app], rowId: row.id, card: pictureApps.includes(row.app) })),
+    ...ideasForSlots(slots, pictureApps),
   ];
   return ideas.slice(0, MAX_IDEAS_PER_PROMPT);
 }
@@ -178,7 +196,7 @@ export async function writeMediaPost(
   providers: string[],
   ask: AskFunction,
   media: MediaFiles,
-): Promise<{ edits: FillResult["edits"]; provider: string | null; error: string | null }> {
+): Promise<{ edits: Array<FillResult["edits"][number] & { captioned?: boolean }>; provider: string | null; error: string | null }> {
   const file = rows[0].media!;
   if (!providers.length) return { edits: [], provider: null, error: "Connect ChatGPT, Gemini or Claude in the Companion so it can write this persona's posts." };
   const kind = file.kind as "photo" | "video";
@@ -196,7 +214,7 @@ export async function writeMediaPost(
         const prompt = mediaPostsPrompt({ name: persona.name, skill: persona.skill, kind, fileName: file.name, apps, attached: Boolean(attachment), recent });
         const answer = await withTimeout(ask(provider, prompt, attachment), ASK_TIMEOUT_MS, `${provider} took too long to answer.`);
         const [versions] = parsePersonaPosts(answer, [{ apps }]);
-        const edits = rows.filter((row) => versions[row.app]).map((row) => ({ id: row.id, fields: { text: versions[row.app] }, versions }));
+        const edits = rows.filter((row) => versions[row.app]).map((row) => ({ id: row.id, fields: { text: versions[row.app] }, versions, captioned: true }));
         if (edits.length) return { edits, provider, error: null };
         failures.push(`${provider}: its answer had no posts in the expected format`);
         break;

@@ -7,9 +7,19 @@
 // into scheduled posts) and the Companion (which keeps each persona's Excel
 // sheet and writes posts with the person's own ChatGPT, Claude or Gemini).
 
+import { videoFit } from "./video-limits.js";
+
 export const PERSONA_APPS = ["linkedin", "x", "facebook", "instagram", "youtube", "reddit"];
 /** Apps a post made of text alone can go to. The others need a photo or video. */
 export const TEXT_APPS = ["linkedin", "x", "facebook"];
+/** Apps the AI plans and writes posts for. Instagram and YouTube posts get a picture made for them. */
+export const PLANNABLE_APPS = ["linkedin", "x", "facebook", "instagram", "youtube"];
+/** Apps that can't post text alone (a YouTube picture becomes a Community post). */
+export const NEEDS_PICTURE_APPS = ["instagram", "youtube"];
+/** Apps whose planned posts get a picture unless the person turns it off (X reads well as text). */
+export const DEFAULT_PICTURE_APPS = ["instagram", "youtube", "facebook", "linkedin"];
+/** The issue a row has while its picture is being made. */
+export const PICTURE_WAITING = "Making its picture";
 export const APP_LABELS = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", reddit: "Reddit" };
 export const APP_TEXT_LIMITS = { instagram: 2200, x: 280, linkedin: 3000, facebook: 63206, youtube: 5000, reddit: 40000 };
 
@@ -350,7 +360,8 @@ export function planSlots({ cadence, timeZone, rows = [], now = Date.now(), days
  * `rows` are the persona's rows; `linkedApps` the apps it has accounts on.
  */
 /**
- * @param {Array<{ id: string, date: string, time: string, app: string, text?: string, hold?: boolean, media?: unknown, deleted?: boolean }>} rows
+ * @param {Array<{ id: string, date: string, time: string, app: string, text?: string, hold?: boolean, deleted?: boolean,
+ *   media?: { kind?: string, durationSeconds?: number, size?: number } | null, pictureMode?: string | null }>} rows
  * @param {{ linkedApps?: string[], timeZone?: string, now?: number, scheduledRowIds?: Set<string> }} [options]
  * @returns {Map<string, string>}
  */
@@ -381,9 +392,21 @@ export function checkRows(rows, { linkedApps = [], timeZone, now = Date.now(), s
       issues.set(row.id, `No ${appLabel(row.app)} account yet`);
       continue;
     }
-    if (!TEXT_APPS.includes(row.app) && !row.media) {
-      issues.set(row.id, `${appLabel(row.app)} needs a photo or video`);
+    // A picture is on its way (a card or an AI picture): the post waits for it.
+    if ((row.pictureMode === "card" || row.pictureMode === "ai") && !row.media) {
+      issues.set(row.id, PICTURE_WAITING);
       continue;
+    }
+    if (NEEDS_PICTURE_APPS.includes(row.app) && !row.media) {
+      issues.set(row.id, `${appLabel(row.app)} needs a picture or video`);
+      continue;
+    }
+    if (row.media?.kind === "video") {
+      const fit = videoFit(row.app, { durationSeconds: row.media.durationSeconds || 0, sizeBytes: row.media.size || 0 });
+      if (fit.status === "blocked") {
+        issues.set(row.id, fit.message.replace(/\.$/, ""));
+        continue;
+      }
     }
     if (row.text && row.text.length > APP_TEXT_LIMITS[row.app]) {
       issues.set(row.id, `Too long for ${appLabel(row.app)} (${row.text.length}/${APP_TEXT_LIMITS[row.app]})`);
@@ -499,6 +522,16 @@ const APP_WRITING = {
   youtube: "YouTube: the video's title on the first line (under 90 characters), then a blank line, then a description of 80–150 words with 3–5 hashtags at the end.",
   reddit: "Reddit: a title line, then a helpful post with no hashtags.",
 };
+/** A planned YouTube post has a picture, not a video: it's a Community post. */
+const COMMUNITY_WRITING = "YouTube: a Community post (it goes with a picture) of 40–100 words for the channel's followers, ending with a question, 2–3 hashtags.";
+const CARD_WRITING = "CARD: the words printed on the post's picture: a short, punchy headline (at most 8 words) on the first line, then 2 or 3 very short points (at most 7 words each), one per line. No hashtags, no emojis, no full sentences.";
+/** What makes posts read like a real person wrote them. */
+const HUMAN_RULES = [
+  "- Sound like a real person who does this every day, not a brand or an AI: specific everyday details, plain words, short and long sentences mixed, a little personality.",
+  "- Vary how posts start: a small story, a blunt opinion, a mistake people make, a quick tip. Don't open every post with a question or with \"Are you…\".",
+  "- Never use AI-sounding phrases such as \"in today's fast-paced world\", \"game-changer\", \"unlock\", \"elevate\", \"delve\", \"journey\", \"let's dive in\", \"here's the thing\", \"it's not about X, it's about Y\".",
+  "- No em dashes. Emojis only where a person would use one (at most 2, none on LinkedIn unless it fits).",
+];
 
 /**
  * The prompt for a batch of posts. `ideas` is a list of { key, apps } — one
@@ -510,6 +543,7 @@ const APP_WRITING = {
  */
 export function personaPostsPrompt({ name, skill, ideas, recent = [], today }) {
   const apps = [...new Set(ideas.flatMap((idea) => idea.apps))];
+  const writing = { ...APP_WRITING, youtube: COMMUNITY_WRITING };
   const lines = [
     `You write social media posts as "${clean(name, 80)}". Follow this persona exactly:`,
     "",
@@ -519,10 +553,12 @@ export function personaPostsPrompt({ name, skill, ideas, recent = [], today }) {
     "",
     today ? `Today is ${today}.` : "",
     `Write ${ideas.length} different post ideas. Each idea is written once for each app listed with it, adapted to that app:`,
-    ...apps.map((app) => `- ${APP_WRITING[app] || appLabel(app)}`),
+    ...apps.map((app) => `- ${writing[app] || appLabel(app)}`),
+    ...(ideas.some((idea) => idea.card) ? [`- ${CARD_WRITING}`] : []),
     "",
     "Rules:",
     "- Each idea must be clearly different from the others and from the recent posts below.",
+    ...HUMAN_RULES,
     "- Plain text only: no markdown, no bold, no headings, no links, no placeholders like [Company].",
     "- Never invent facts, numbers, company names, dates or job openings.",
   ];
@@ -532,6 +568,7 @@ export function personaPostsPrompt({ name, skill, ideas, recent = [], today }) {
   ideas.forEach((idea, index) => {
     lines.push(`[IDEA ${index + 1}]`);
     for (const app of idea.apps) lines.push(`[${app.toUpperCase()}]`, `<the ${appLabel(app)} post>`);
+    if (idea.card) lines.push("[CARD]", "<the words for the picture>");
     lines.push("");
   });
   lines.push("[END]");
@@ -554,12 +591,12 @@ function tidyPost(text) {
  */
 /**
  * @param {string} answer
- * @param {Array<{ apps: string[] }>} ideas
+ * @param {Array<{ apps: string[], card?: boolean }>} ideas
  * @returns {Array<Record<string, string>>}
  */
 export function parsePersonaPosts(answer, ideas) {
   const text = String(answer ?? "").replace(/\r/g, "");
-  const markers = [...text.matchAll(/^[ \t>*_`]*\[\s*(IDEA\s*(\d+)|LINKEDIN|X|TWITTER|FACEBOOK|INSTAGRAM|YOUTUBE|REDDIT|END)\s*\][ \t*_`]*$/gim)];
+  const markers = [...text.matchAll(/^[ \t>*_`]*\[\s*(IDEA\s*(\d+)|LINKEDIN|X|TWITTER|FACEBOOK|INSTAGRAM|YOUTUBE|REDDIT|CARD|END)\s*\][ \t*_`]*$/gim)];
   const results = ideas.map(() => ({}));
   let ideaIndex = -1;
   markers.forEach((marker, position) => {
@@ -570,11 +607,14 @@ export function parsePersonaPosts(answer, ideas) {
     }
     if (label === "END" || ideaIndex < 0 || ideaIndex >= ideas.length) return;
     const app = label === "TWITTER" ? "x" : label.toLowerCase();
-    if (!ideas[ideaIndex].apps.includes(app)) return;
+    if (app === "card" ? !ideas[ideaIndex].card : !ideas[ideaIndex].apps.includes(app)) return;
     const start = marker.index + marker[0].length;
     const end = markers[position + 1]?.index ?? text.length;
     const post = tidyPost(text.slice(start, end));
-    if (post && !/^<the .* post>$/i.test(post)) results[ideaIndex][app] = post.slice(0, APP_TEXT_LIMITS[app]);
+    if (!post || /^<the .*>$/i.test(post)) return;
+    results[ideaIndex][app] = app === "card"
+      ? post.split("\n").map((line) => line.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "").trim()).filter(Boolean).slice(0, 4).join("\n").slice(0, 240)
+      : post.slice(0, APP_TEXT_LIMITS[app]);
   });
   return results;
 }
@@ -582,9 +622,10 @@ export function parsePersonaPosts(answer, ideas) {
 /** Slots grouped into ideas: posts on the same day share one idea across apps. */
 /**
  * @param {Array<{ app: string, date: string, time: string }>} slots
- * @returns {Array<{ key: string, date: string, apps: string[], slots: Array<{ app: string, date: string, time: string }> }>}
+ * @param {string[]} [pictureApps] apps whose posts get a picture card: those ideas also get the card's words
+ * @returns {Array<{ key: string, date: string, apps: string[], card: boolean, slots: Array<{ app: string, date: string, time: string }> }>}
  */
-export function ideasForSlots(slots) {
+export function ideasForSlots(slots, pictureApps = DEFAULT_PICTURE_APPS) {
   const byDate = new Map();
   for (const slot of slots) {
     if (!byDate.has(slot.date)) byDate.set(slot.date, []);
@@ -596,8 +637,9 @@ export function ideasForSlots(slots) {
     const rounds = [];
     for (const slot of daySlots) {
       let round = rounds.find((item) => !item.apps.includes(slot.app));
-      if (!round) rounds.push(round = { key: `${date}#${rounds.length + 1}`, date, apps: [], slots: [] });
+      if (!round) rounds.push(round = { key: `${date}#${rounds.length + 1}`, date, apps: [], card: false, slots: [] });
       round.apps.push(slot.app);
+      if (pictureApps.includes(slot.app)) round.card = true;
       round.slots.push(slot);
     }
     ideas.push(...rounds);
@@ -629,6 +671,7 @@ export function rowStatus(row, { upload = null, issue = "", writing = false } = 
     return upload.statusDetail === "waiting_for_companion" ? "Scheduled (Companion offline)" : "Scheduled";
   }
   if (row.hold) return "Hold";
+  if (issue === PICTURE_WAITING) return `${PICTURE_WAITING}…`;
   if (issue) return `⚠ ${issue}`;
   if (!row.text) return writing ? "Writing…" : "Waiting for AI";
   return "Scheduling…";
@@ -645,8 +688,8 @@ export function statusAsksHold(value) {
 export const PHOTO_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
 export const VIDEO_EXTENSIONS = [".mp4", ".mov", ".m4v", ".webm"];
 const MIME_TYPES = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".mp4": "video/mp4", ".mov": "video/quicktime", ".m4v": "video/x-m4v", ".webm": "video/webm" };
-/** Where a dropped file is posted: a photo on Instagram, a video on Instagram (as a Reel) and YouTube. */
-export const MEDIA_APPS = { photo: ["instagram"], video: ["instagram", "youtube"] };
+/** Where a dropped or uploaded file is posted: a photo on Instagram and Facebook, a video also on YouTube (a Reel on Instagram). */
+export const MEDIA_APPS = { photo: ["instagram", "facebook"], video: ["instagram", "youtube", "facebook"] };
 /** Apps a media post's text is also written for, so its app can be changed later. */
 export const MEDIA_VERSION_APPS = { photo: ["instagram", "facebook", "linkedin", "x"], video: ["instagram", "youtube", "facebook", "linkedin", "x"] };
 const MEDIA_TIMES = { instagram: "19:00", youtube: "17:00", facebook: "13:00", linkedin: "09:30", x: "18:30" };
@@ -728,6 +771,7 @@ export function mediaPostsPrompt({ name, skill, kind, fileName, apps, attached, 
     ...apps.map((app) => `- ${APP_WRITING[app] || appLabel(app)}`),
     "",
     "Rules:",
+    ...HUMAN_RULES,
     "- Plain text only: no markdown, no bold, no headings, no links, no placeholders.",
     "- Never invent facts, numbers, company names, dates or job openings.",
   ];
@@ -810,4 +854,19 @@ export function parsePersonaDraft(answer) {
     if (app && perWeek > 0) cadence[app] = { perWeek, times: [time] };
   }
   return { name, answers, cadence: Object.keys(cadence).length ? normalizeCadence(cadence) : DEFAULT_CADENCE };
+}
+
+/**
+ * The words printed on a post's picture card: the AI's card words, or the
+ * post's opening line when there are none.
+ *
+ * @param {{ text?: string, versions?: Record<string, string> }} row
+ * @returns {{ headline: string, points: string[] }}
+ */
+export function cardWords(row) {
+  const lines = String(row.versions?.card || "").split("\n").map((line) => line.trim()).filter(Boolean);
+  if (lines.length) return { headline: lines[0].slice(0, 90), points: lines.slice(1, 4).map((line) => line.slice(0, 70)) };
+  const plain = String(row.text || "").replace(/#[\w-]+/g, "").replace(/\s+/g, " ").trim();
+  const first = (/^(.{12,90}?[.!?])(\s|$)/.exec(plain)?.[1] || plain.slice(0, 80)).trim();
+  return { headline: first, points: [] };
 }

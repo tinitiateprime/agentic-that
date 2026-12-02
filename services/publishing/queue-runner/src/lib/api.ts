@@ -530,6 +530,28 @@ async function publishingHealth(): Promise<PublishingWorkspaceSnapshot["health"]
   };
 }
 
+/**
+ * Uploads a photo or video to the workspace's private media storage and
+ * returns its staged upload id (Personas attach it to a persona's posts).
+ */
+export async function uploadStagedMedia(file: File, onProgress?: (progress: MediaPreparationProgress) => void) {
+  const session = await request<StagedUploadSession>("/api/staged-uploads", {
+    method: "POST",
+    body: JSON.stringify({ originalName: file.name, mimeType: file.type, size: file.size }),
+  });
+  try {
+    await uploadStagedFile(file, session, onProgress);
+    await retryUploadStep(() => request<{ id: string; finalized: boolean }>(`/api/staged-uploads/${session.id}/finalize`, {
+      method: "POST",
+      body: "{}",
+    }), 3);
+    return session.id;
+  } catch (error) {
+    await request<void>(`/api/staged-uploads/${session.id}`, { method: "DELETE" }).catch(() => undefined);
+    throw error;
+  }
+}
+
 export const api = {
   media: mediaBlob,
   health: publishingHealth,

@@ -1021,3 +1021,109 @@ publishActivity();
 process.once("exit", () => {
   for (const window of windows.values()) window.process.kill();
 });
+
+// ---- Making a picture -------------------------------------------------------------------
+
+const IMAGE_TIMEOUT_MS = 5 * 60_000;
+const MIN_IMAGE_SIDE = 512;
+const MIN_IMAGE_BYTES = 10_000;
+
+type PageImage = { src: string; width: number; height: number; complete: boolean };
+
+/** Large pictures on the page (not icons or avatars), newest last. */
+async function largeImages(page: Page): Promise<PageImage[]> {
+  return page.evaluate((minSide) => [...document.querySelectorAll("img")]
+    .filter((image) => image.naturalWidth >= minSide && image.naturalHeight >= minSide && image.src)
+    .map((image) => ({ src: image.currentSrc || image.src, width: image.naturalWidth, height: image.naturalHeight, complete: image.complete })), MIN_IMAGE_SIDE).catch(() => []);
+}
+
+/** The picture's bytes: read inside the page (its own login works there), or fetched with the page's cookies. */
+async function imageBytes(page: Page, src: string) {
+  const inPage = await page.evaluate(async (source) => {
+    try {
+      const response = await fetch(source, { credentials: "include" });
+      if (!response.ok) return null;
+      const blob = await response.blob();
+      const buffer = new Uint8Array(await blob.arrayBuffer());
+      let binary = "";
+      for (let index = 0; index < buffer.length; index += 0x8000) binary += String.fromCharCode(...buffer.subarray(index, index + 0x8000));
+      return { base64: btoa(binary), type: blob.type };
+    } catch {
+      return null;
+    }
+  }, src).catch(() => null);
+  if (inPage?.base64) return { bytes: Buffer.from(inPage.base64, "base64"), mimeType: inPage.type || "image/png" };
+  if (src.startsWith("blob:") || src.startsWith("data:")) throw new Error("The picture couldn't be read from the page.");
+  const response = await page.context().request.get(src, { timeout: 60_000 });
+  if (!response.ok()) throw new Error(`The picture couldn't be downloaded (${response.status()}).`);
+  return { bytes: Buffer.from(await response.body()), mimeType: response.headers()["content-type"]?.split(";")[0] || "image/png" };
+}
+
+async function makeImage(provider: AiProviderId, prompt: string) {
+  const spec = PROVIDERS[provider];
+  const startedAt = Date.now();
+  let window: AiWindow | null = null;
+  setActivity(provider, { state: "working", step: "sending", detail: `Asking ${spec.label} for a picture…` });
+  try {
+    window = await aiWindow(provider, spec.newChatUrl, false);
+    window.busy += 1;
+    const { page } = window;
+    await readyToChat(window, spec, () => undefined);
+    const box = await settledPromptBox(page, spec);
+    if (!box) throw new Error(`Couldn't find the message box in ${spec.label}.`);
+    const before = new Set((await largeImages(page)).map((image) => image.src));
+    await typePrompt(page, await freshBox(page, spec, box), prompt);
+    const send = await sendButtonReady(page, spec);
+    if (send) await press(send);
+    else await (await freshBox(page, spec, box)).press("Enter", { timeout: 3000 }).catch(() => undefined);
+    log(provider, "picture asked for");
+    setActivity(provider, { state: "working", step: "writing", detail: `${spec.label} is making a picture…` });
+
+    // Wait for a new large picture that has finished: the same, complete, and the app no longer working.
+    const deadline = Date.now() + IMAGE_TIMEOUT_MS;
+    let last = "";
+    let steady = 0;
+    let limitCheckedAt = Date.now();
+    while (Date.now() < deadline) {
+      await sleep(2000);
+      if (window.closed) throw new Error(`The ${spec.label} window was closed.`);
+      if (await humanCheck(page)) await readyToChat(window, spec, () => undefined);
+      if (Date.now() - limitCheckedAt > 15_000) {
+        limitCheckedAt = Date.now();
+        await throwIfUsageLimit(page, spec);
+      }
+      const fresh = (await largeImages(page)).filter((image) => !before.has(image.src) && image.complete);
+      const newest = fresh.sort((left, right) => right.width * right.height - left.width * left.height)[0];
+      if (!newest) continue;
+      steady = newest.src === last ? steady + 1 : 0;
+      last = newest.src;
+      const working = Boolean(await firstVisible(page, spec.stop));
+      if (steady >= 2 && !working) {
+        const picture = await imageBytes(page, newest.src);
+        if (picture.bytes.length < MIN_IMAGE_BYTES) throw new Error(`${spec.label}'s picture was empty.`);
+        log(provider, `picture read (${Math.round(picture.bytes.length / 1024)} KB, ${newest.width}×${newest.height})`);
+        rememberRun({ provider, label: spec.label, ok: true, seconds: Math.round((Date.now() - startedAt) / 1000), at: new Date().toISOString() });
+        return picture;
+      }
+    }
+    await throwIfUsageLimit(page, spec);
+    throw new Error(`${spec.label} didn't make a picture in time. Its free plan may only allow a few pictures a day.`);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log(provider, `PICTURE FAILED: ${message}`);
+    rememberRun({ provider, label: spec.label, ok: false, seconds: Math.round((Date.now() - startedAt) / 1000), at: new Date().toISOString(), message, limit: error instanceof AiLimitError });
+    throw error;
+  } finally {
+    if (window) window.busy -= 1;
+    if (activity.get(provider)?.state !== "connecting") setActivity(provider, null);
+    if (window && window.busy === 0 && (pendingAsks.get(provider) || 0) <= 1) await closeWindow(provider);
+  }
+}
+
+/** Asks the app (ChatGPT or Gemini) to make a picture, and returns it. One request per app at a time. */
+export function askAiForImage(provider: AiProviderId, prompt: string): Promise<{ bytes: Buffer; mimeType: string }> {
+  pendingAsks.set(provider, (pendingAsks.get(provider) || 0) + 1);
+  const job = (queues.get(provider) || Promise.resolve()).then(() => makeImage(provider, prompt));
+  queues.set(provider, job.catch(() => undefined));
+  return job.finally(() => pendingAsks.set(provider, Math.max(0, (pendingAsks.get(provider) || 1) - 1)));
+}

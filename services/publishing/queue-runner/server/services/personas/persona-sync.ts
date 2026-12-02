@@ -15,7 +15,10 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { MEDIA_APPS, mediaKindOf, personaFileNames, planMediaSlots } from "../../../shared/personas.js";
+import { cardWords, MEDIA_APPS, mediaKindOf, personaFileNames, planMediaSlots, safeFileName } from "../../../shared/personas.js";
+import { mp4DurationSeconds } from "../video-duration.js";
+import { themeFor, type CardSpec } from "./cards.js";
+import { storePersonaBytes, storePersonaFile, type PersonaRequest, type StoredMedia } from "./media-upload.js";
 import { buildSheet, diffSheet, hasChanges, readSheet, snapshotOf, type PersonaRowView, type SheetSnapshotRow } from "./sheet.js";
 import { SheetReadError } from "./xlsx.js";
 import { mediaRowsNeedingText, needsFill, rowsNeedingText, writePersonaPosts, type AskFunction, type MediaFiles, type WriterPersona } from "./writer.js";
@@ -70,6 +73,8 @@ type PersonaState = {
   lastFillOk?: boolean;
   /** Fingerprints of files in the media folder, so big videos aren't read again every minute. */
   mediaHashes?: Record<string, { size: number; mtimeMs: number; sha256: string }>;
+  /** When making picture cards last failed (they're tried again 30 minutes later). */
+  cardsFailedAt?: number;
 };
 
 type SyncState = { version: 1; personas: Record<string, PersonaState> };
@@ -83,7 +88,15 @@ export type PersonaSyncOptions = {
   root: string;
   /** Where this computer remembers what it last wrote. */
   stateFile: string;
-  ai?: { providers: () => string[]; ask: AskFunction };
+  ai?: {
+    providers: () => string[];
+    ask: AskFunction;
+    /** Apps that can make pictures (ChatGPT, Gemini), and asking one for a picture. */
+    imageProviders?: () => string[];
+    image?: (provider: string, prompt: string) => Promise<{ bytes: Buffer; mimeType: string }>;
+  };
+  /** Draws picture cards (the Companion's browser). */
+  renderCards?: (specs: CardSpec[]) => Promise<Buffer[]>;
   /** The Companion's media folder: dropped photos and videos are published from copies here. */
   mediaStore?: string;
   fetchImpl?: typeof fetch;
@@ -216,6 +229,22 @@ export class PersonaSync {
     const payload = await response.json().catch(() => ({})) as { message?: string };
     if (!response.ok) throw Object.assign(new Error(payload.message || `AgenticThat answered ${response.status}.`), { status: response.status });
     return payload as T;
+  }
+
+  /** The website calls the media uploader makes, signed with this Companion's pairing. */
+  private requester(token: string): PersonaRequest {
+    return <T>(method: "GET" | "POST", pathName: string, body?: unknown) => this.request<T>(token, method, pathName, body);
+  }
+
+  /** Saves a stored photo or video of the persona on this computer (for the AI to look at, and to post). */
+  private async download(token: string, personaId: string, fileName: string, target: string) {
+    const fetchImpl = this.options.fetchImpl || fetch;
+    const response = await fetchImpl(`${this.options.origin.replace(/\/$/, "")}/api/personas/companion/${encodeURIComponent(personaId)}/media/${encodeURIComponent(fileName)}`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) throw new Error(`The picture couldn't be downloaded (${response.status}).`);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    await writeAtomic(target, bytes);
   }
 
   start() {
@@ -371,9 +400,14 @@ export class PersonaSync {
     const mediaFolder = path.join(folder, "media");
     await fsp.mkdir(mediaFolder, { recursive: true });
     if (this.options.mediaStore) {
-      const creates = await this.newMediaRows(persona, mediaFolder, saved);
-      if (creates.length) await push({ creates, editedAt: new Date(this.now() + clockOffset).toISOString() });
+      const stored = await this.storeDroppedMedia(token, persona, mediaFolder, saved);
+      if (stored.persona) {
+        persona = stored.persona;
+        outcome.pushed = true;
+      }
+      if (stored.creates.length) await push({ creates: stored.creates, editedAt: new Date(this.now() + clockOffset).toISOString() });
       await this.keepMediaCopies(persona, mediaFolder);
+      await this.fetchMediaForAi(token, persona);
     }
 
     // 4. Posts for the coming week, written by the person's own AI.
@@ -394,7 +428,16 @@ export class PersonaSync {
       this.log(`${persona.name}: ${fill.error || `${fill.creates.length + fill.edits.length} post(s) written with ${fill.provider}`}`);
     }
 
-    // 5. The sheet, rewritten with the latest posts and status (never while it's open).
+    // 5. Pictures: picture cards for posts that get one, and AI pictures people asked for.
+    if (mayFill && this.options.mediaStore) {
+      const updated = await this.makePictures(token, persona, saved);
+      if (updated) {
+        persona = updated;
+        outcome.pushed = true;
+      }
+    }
+
+    // 6. The sheet, rewritten with the latest posts and status (never while it's open).
     const snapshot = snapshotOf(persona.rows);
     const currentStat = await statOrNull(sheetPath);
     const changedSinceRead = currentStat && currentStat.mtimeMs > saved.sheetMtimeMs + 1;
@@ -418,7 +461,7 @@ export class PersonaSync {
       }
     }
 
-    // 6. The skill file, when the website has a newer skill.
+    // 7. The skill file, when the website has a newer skill.
     const skillNow = await statOrNull(skillPath);
     const fileSkill = skillNow ? (await fsp.readFile(skillPath, "utf8")).replace(/^﻿/, "").trim() : "";
     if (!skillNow || (fileSkill !== persona.skill.trim() && Date.parse(persona.skillUpdatedAt) > skillNow.mtimeMs + clockOffset)) {
@@ -444,11 +487,13 @@ export class PersonaSync {
   }
 
   /**
-   * New photos and videos in the media folder, as rows: a photo on Instagram,
-   * a video on Instagram and YouTube, each at its app's next free time. A file
-   * is used once (by its contents), so a deleted post's file doesn't come back.
+   * New photos and videos in the media folder. Each is stored with AgenticThat
+   * and becomes posts there (a photo on Instagram and Facebook, a video also on
+   * YouTube), at each app's next free time. A file is used once (by its
+   * contents), so a deleted post's file doesn't come back. With a website that
+   * can't store files yet, the posts use this computer's copy instead.
    */
-  private async newMediaRows(persona: PersonaView, mediaFolder: string, saved: PersonaState) {
+  private async storeDroppedMedia(token: string, persona: PersonaView, mediaFolder: string, saved: PersonaState) {
     const store = this.options.mediaStore!;
     const entries = await fsp.readdir(mediaFolder, { withFileTypes: true }).catch(() => []);
     const used = new Set([
@@ -458,6 +503,7 @@ export class PersonaSync {
     const hashes = saved.mediaHashes ||= {};
     const planned: Array<{ app: string; date: string; deleted?: boolean }> = [...persona.rows];
     const creates: Array<Record<string, unknown>> = [];
+    let latest: PersonaView | null = null;
     let fingerprinted = 0;
     for (const entry of entries) {
       if (!entry.isFile() || /^[.~]/.test(entry.name)) continue;
@@ -474,6 +520,26 @@ export class PersonaSync {
       }
       if (used.has(known.sha256)) continue;
       used.add(known.sha256);
+      const durationSeconds = kind === "video" ? mp4DurationSeconds(file) : 0;
+      try {
+        const result = await storePersonaFile(this.requester(token), {
+          personaId: persona.id,
+          name: entry.name,
+          file,
+          finish: { rows: "new", source: "folder", sha256: known.sha256, durationSeconds },
+        }, this.options.fetchImpl || fetch) as StoredMedia & { persona: PersonaView };
+        // Posting uses this copy; no need to download it again.
+        await copyIfMissing(file, path.join(store, path.basename(result.fileName)), stat.size);
+        latest = result.persona;
+        this.log(`${persona.name}: ${entry.name} stored and planned as posts`);
+        continue;
+      } catch (error) {
+        if ((error as { status?: number }).status !== 404) {
+          used.delete(known.sha256);
+          this.log(`${persona.name}: ${entry.name} couldn't be stored (${error instanceof Error ? error.message : error}); trying again next time.`);
+          continue;
+        }
+      }
       const fileName = mediaCopyName(known.sha256, entry.name);
       await copyIfMissing(file, path.join(store, fileName), stat.size);
       const slots = planMediaSlots({
@@ -498,7 +564,81 @@ export class PersonaSync {
     // Forget files that were removed.
     const present = new Set(entries.map((entry) => entry.name));
     for (const name of Object.keys(hashes)) if (!present.has(name)) delete hashes[name];
-    return creates;
+    return { creates, persona: latest };
+  }
+
+  /** Stored photos and videos the AI is about to write about, saved on this computer first. */
+  private async fetchMediaForAi(token: string, persona: PersonaView) {
+    const store = this.options.mediaStore!;
+    for (const group of mediaRowsNeedingText(persona).slice(0, 2)) {
+      const media = group[0].media as { fileName: string; url?: string } | undefined;
+      if (!media?.url) continue;
+      const target = path.join(store, path.basename(media.fileName));
+      if (await statOrNull(target)) continue;
+      await this.download(token, persona.id, media.fileName, target).catch((error) => {
+        this.log(`${persona.name}: couldn't fetch ${media.fileName} for the AI (${error instanceof Error ? error.message : error}).`);
+      });
+    }
+  }
+
+  /**
+   * Makes pictures: picture cards (drawn here, a few per sync) for posts that
+   * get one, and one AI picture per sync for posts people asked one for. Each
+   * is stored and put on its post. Answers with the persona as it is after.
+   */
+  private async makePictures(token: string, persona: PersonaView, saved: PersonaState): Promise<PersonaView | null> {
+    type Row = PersonaView["rows"][number] & { pictureMode?: string; pictureRequest?: string | null; card?: string; versions?: Record<string, string> };
+    const rows = persona.rows as Row[];
+    const request = this.requester(token);
+    let latest: PersonaView | null = null;
+    const store = async (row: Row, bytes: Buffer, extension: string, source: "card" | "ai") => {
+      const name = `${safeFileName(persona.name)} ${source === "ai" ? "picture" : "card"} ${row.date || "post"}${extension}`;
+      const result = await storePersonaBytes(request, { personaId: persona.id, name, bytes, finish: { rowId: row.id, source } }, this.options.fetchImpl || fetch);
+      latest = result.persona as PersonaView;
+      await writeAtomic(path.join(this.options.mediaStore!, path.basename(result.fileName)), bytes).catch(() => undefined);
+    };
+
+    // AI pictures: one per sync, from ChatGPT or Gemini.
+    const wantsAi = rows.find((row) => row.pictureRequest === "ai" && !row.locked);
+    if (wantsAi && this.options.ai?.image) {
+      const providers = this.options.ai.imageProviders?.() || [];
+      let reason = providers.length ? "" : "Connect ChatGPT or Gemini in the Companion to make AI pictures.";
+      for (const provider of providers) {
+        try {
+          const picture = await this.options.ai.image(provider, aiPicturePrompt(persona, wantsAi));
+          const extension = picture.mimeType.includes("jpeg") ? ".jpg" : picture.mimeType.includes("webp") ? ".webp" : ".png";
+          await store(wantsAi, picture.bytes, extension, "ai");
+          this.log(`${persona.name}: AI picture made with ${provider}`);
+          reason = "";
+          break;
+        } catch (error) {
+          reason = `${provider} couldn't make the picture: ${error instanceof Error ? error.message : error}`;
+        }
+      }
+      if (reason) {
+        const result = await this.request<{ persona: PersonaView }>(token, "POST", `companion/${encodeURIComponent(persona.id)}/rows/${encodeURIComponent(wantsAi.id)}/picture-failed`, { reason });
+        latest = result.persona;
+        this.log(`${persona.name}: ${reason}`);
+      }
+    }
+
+    // Picture cards: for posts with their text, a few per sync.
+    const current = (latest as PersonaView | null) || persona;
+    const wantsCard = (current.rows as Row[]).filter((row) => !row.locked && row.text
+      && ((row.pictureMode === "card" && !row.media && row.pictureRequest !== "ai") || row.pictureRequest === "card")).slice(0, 6);
+    if (wantsCard.length && this.options.renderCards && Date.now() - (saved.cardsFailedAt || 0) > FILL_RETRY_MS) {
+      try {
+        const theme = themeFor(persona.id);
+        const pictures = await this.options.renderCards(wantsCard.map((row) => ({ personaName: persona.name, theme, ...cardWords({ text: row.text, versions: { card: row.card || "" } }) })));
+        for (const [index, row] of wantsCard.entries()) await store(row, pictures[index], ".png", "card");
+        this.log(`${persona.name}: ${wantsCard.length} picture card(s) made`);
+        saved.cardsFailedAt = 0;
+      } catch (error) {
+        saved.cardsFailedAt = Date.now();
+        this.log(`${persona.name}: picture cards couldn't be made (${error instanceof Error ? error.message : error}); trying again in 30 minutes.`);
+      }
+    }
+    return latest;
   }
 
   /** Puts back the Companion's copy of a dropped file that hasn't been posted yet, if it went missing. */
@@ -550,4 +690,16 @@ export function activePersonaSync() {
 export function stopPersonaSync() {
   active?.stop();
   active = null;
+}
+
+/** What to ask ChatGPT or Gemini for: a real-looking photo that fits the post and the persona. */
+export function aiPicturePrompt(persona: { name: string; skill: string }, row: { app: string; text: string }) {
+  const about = persona.skill.split("\n").filter((line) => line.trim() && !line.startsWith("#")).slice(0, 6).join(" ").slice(0, 700);
+  return [
+    `Create one photo for this ${row.app === "linkedin" ? "LinkedIn" : row.app === "x" ? "X" : row.app[0].toUpperCase() + row.app.slice(1)} post by "${persona.name}".`,
+    `About the persona: ${about}`,
+    `The post: "${row.text.replace(/\s+/g, " ").slice(0, 700)}"`,
+    "The photo must look like a real, candid photo taken on a good phone camera: natural light, real people and real places that fit the persona's audience, nothing staged or glossy.",
+    "No text, words, logos or watermarks in the picture. No collage. Portrait 4:5 or square.",
+  ].join("\n");
 }

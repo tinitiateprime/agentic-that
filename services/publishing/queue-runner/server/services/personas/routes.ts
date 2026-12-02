@@ -11,7 +11,12 @@ import { parsePersonaDraft, personaDraftPrompt, personaFileNames } from "../../.
 import type { PersonaSync } from "./persona-sync.js";
 import type { AskFunction } from "./writer.js";
 
-export type PersonaAi = { providers: () => string[]; ask: AskFunction };
+export type PersonaAi = {
+  providers: () => string[];
+  ask: AskFunction;
+  imageProviders?: () => string[];
+  image?: (provider: string, prompt: string) => Promise<{ bytes: Buffer; mimeType: string }>;
+};
 
 function requireToken(req: express.Request, res: express.Response, next: express.NextFunction) {
   const header = req.headers.authorization;

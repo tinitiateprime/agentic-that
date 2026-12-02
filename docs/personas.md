@@ -46,14 +46,25 @@ for a quick check before it's created.
      has it open (it waits for the lock file to go).
 3. A persona's post more than 2 hours late is marked **Missed** instead of being
    sent at a random hour.
-4. Photos and videos dropped into the persona's `media` folder become posts: a
-   photo on Instagram, a video on Instagram (Reel) and YouTube, each at the
-   app's next free day. The Companion keeps its own copy (named by the file's
-   contents) and publishes from it, so the file is never uploaded. A file is
-   used once (`mediaSeen`). The AI is given the photo or video (videos go to
-   Gemini first) and writes the post for every app, so the app can be changed
-   later. A YouTube post's first line is its title. YouTube videos go out
-   Public, not made for kids.
+4. Photos and videos, uploaded on the website or dropped into the persona's
+   `media` folder, are stored with AgenticThat (Publishing's private media
+   storage; the Companion sends folder files part by part with signed links)
+   and kept in the persona's `library`. A photo becomes Instagram and Facebook
+   posts, and a video also becomes a YouTube video, each at the app's next free
+   day. Rows point at stored files by name (`mediaRef`), and the server's
+   record is used, never the sender's. A file is used once (`mediaSeen`). The
+   AI is given the photo or video (videos go to Gemini first) and writes the
+   post for every app, so the app can be changed later. A YouTube video post's
+   first line is its title; videos go out Public, not made for kids.
+5. Pictures: posts on the persona's `pictureApps` (default Instagram, YouTube,
+   Facebook, LinkedIn; Instagram and YouTube always) have `pictureMode: "card"`
+   and wait ("Making its picture…") until the Companion draws a picture card
+   from the AI's `[CARD]` words (`cards.ts`, the Companion's browser) and stores
+   it. On the website a post's picture can be replaced with the person's own
+   (the AI then rewrites the caption: `captionFromPicture`), removed, or
+   re-requested as a card or an AI picture (`pictureRequest`; ChatGPT or Gemini
+   makes it, `askAiForImage`). A planned YouTube post with a picture is a
+   Community post.
 
 ## Rules that keep accounts safe
 
@@ -62,8 +73,9 @@ for a quick check before it's created.
 - New personas hold their first week's posts until someone checks them
   (**Looks good, schedule all**).
 - The queue's account pacing and safety governor still apply to every post.
-- Instagram and YouTube posts only come from dropped photos and videos; a text
-  row moved to them shows "needs a photo or video".
+- Instagram and YouTube posts always have a picture (a card if nothing else).
+- A video too long for an app is flagged before posting (`video-limits.js`).
+- iPhone HEIC photos are refused with a clear message.
 
 ## Code
 
@@ -73,13 +85,14 @@ for a quick check before it's created.
   and the plan that turns rows into posts.
 - `src/platform/server/personas-store.js`, `app/api/personas/[[...path]]/route.js`:
   storage and API (website cookies; the Companion signs with its pairing token).
-- `src/platform/personas/PersonasWorkspace.jsx`, `app/publishing/personas/page.jsx`:
-  the Personas page.
+- `src/platform/personas/PersonasWorkspace.jsx`, `PersonaSchedule.jsx` (post cards),
+  `app/publishing/personas/page.jsx`: the Personas page.
 - `services/publishing/queue-runner/server/services/personas/`: the sheet
   (`xlsx.ts`, `sheet.ts`), the AI writer (`writer.ts`), the folder sync
-  (`persona-sync.ts`, including the media folder), the Missed and missing-file
-  rules (`missed.ts`), and the local open, sync and one-line draft endpoints
-  (`routes.ts`).
+  (`persona-sync.ts`, including the media folder and making pictures), picture
+  cards (`cards.ts`), storing files (`media-upload.ts`), the Missed and
+  missing-file rules (`missed.ts`), and the local open, sync and one-line draft
+  endpoints (`routes.ts`).
 
 ## Not yet
 

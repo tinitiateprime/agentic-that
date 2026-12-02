@@ -7,8 +7,12 @@ import path from "node:path";
 import { DurableDocumentStore } from "../../../lib/durable-document-store.ts";
 import { getDatabaseSql, isDatabaseDocumentStoreConfigured } from "../../../lib/database-document-store.js";
 import {
+  addLibraryMedia,
   addRows,
   applyCompanionChanges,
+  failRowPicture,
+  requestRowPicture,
+  setRowPicture,
   applyReconcileResults,
   applyRowEdits,
   coercePersonasDocument,
@@ -22,13 +26,18 @@ import {
   releaseHolds,
   updatePersonaSettings,
 } from "../personas/personas-model.js";
-import { PERSONA_APPS } from "../../../services/publishing/queue-runner/shared/personas.js";
+import { MEDIA_APPS, mediaKindOf, PERSONA_APPS, planMediaSlots } from "../../../services/publishing/queue-runner/shared/personas.js";
+import { finishStagedMedia } from "./publishing-staged-media.js";
 import {
+  advanceCentralStagedUploadParts,
+  createCentralStagedUpload,
   createCentralUploads,
   deleteCentralUpload,
+  getCentralStagedUpload,
   publishingWorkspaceSnapshot,
   updateCentralUpload,
 } from "./publishing-central-store.js";
+import { authorizeSupabaseJobArtifactPartUploads, verifySupabaseJobArtifactPartUploads } from "./supabase-job-control.js";
 
 const DOCUMENT_PREFIX = "platform.publishing-personas.v1";
 const stores = new Map();
@@ -40,6 +49,7 @@ let publishing = {
   createUploads: createCentralUploads,
   updateUpload: updateCentralUpload,
   deleteUpload: deleteCentralUpload,
+  finishStaged: finishStagedMedia,
 };
 
 export const personasTestHooks = {
@@ -111,6 +121,8 @@ function uploadInput(persona, row, input, account, attempt = row.attempt || 0) {
     ? {
       postFormat: input.media.kind === "video" ? "video" : "image",
       fileName: input.media.fileName,
+      // Stored media is fetched by whichever Companion posts it; older folder files only exist on one computer.
+      artifact: input.media.artifact || null,
       mimeType: input.media.mimeType,
       extension: path.extname(input.media.fileName).toLowerCase(),
       originalName: input.media.name,
@@ -377,4 +389,172 @@ export async function applyCompanionPersonaChanges(workspaceId, personaId, paylo
     return { personaId, outcomes };
   });
   return { persona: await viewOf(workspaceId, personaId), outcomes: outcome.outcomes };
+}
+
+// ---------------------------------------------------------------------------
+// Photos and videos
+
+const MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
+
+/** The persona's record of a finished upload. Only the server writes these. */
+async function storedMediaRecord(principal, stagedUploadId, { durationSeconds, sha256, source }) {
+  const media = await publishing.finishStaged(principal, String(stagedUploadId || ""));
+  if (/\.hei[cf]$/i.test(media.originalName) || /^image\/hei[cf]/i.test(media.mimeType)) {
+    throw new PersonaInputError("iPhone HEIC photos can't be posted. Upload it from the iPhone's browser (it converts it), or save it as JPG first.");
+  }
+  // The apps take JPG, PNG and WebP photos and MP4, MOV and WebM videos.
+  const kind = mediaKindOf(media.originalName);
+  if (!kind) throw new PersonaInputError("Choose a photo (JPG, PNG or WebP) or a video (MP4, MOV or WebM).");
+  return {
+    name: String(media.originalName).slice(0, 200),
+    kind,
+    fileName: media.fileName,
+    mimeType: media.mimeType,
+    size: media.size,
+    artifact: media.artifact,
+    durationSeconds: Math.max(0, Math.min(86_400, Number(durationSeconds) || 0)),
+    sha256: /^[a-f0-9]{64}$/.test(String(sha256 || "")) ? String(sha256) : "",
+    source: ["upload", "folder", "card", "ai"].includes(source) ? source : "upload",
+  };
+}
+
+/** Rows for a new photo or video: each of its apps at the next free time. The AI writes them. */
+function mediaRows(persona, record) {
+  const slots = planMediaSlots({
+    apps: MEDIA_APPS[record.kind],
+    cadence: persona.cadence,
+    timeZone: persona.timeZone,
+    rows: persona.rows,
+    skips: persona.skips || [],
+  });
+  return slots.map((slot) => ({ ...slot, source: "media", ideaId: `media:${record.fileName}`, mediaRef: record.fileName }));
+}
+
+/** A photo or video uploaded on the website becomes new posts, which the AI writes from it. */
+export async function addPersonaMedia(principal, personaId, input = {}) {
+  const record = await storedMediaRecord(principal, input.stagedUploadId, { durationSeconds: input.durationSeconds, source: "upload" });
+  await changePersona(principal.workspaceId, (document) => {
+    const persona = findPersona(document, personaId);
+    addLibraryMedia(persona, record);
+    addRows(persona, mediaRows(persona, record), { source: "media" });
+    return { personaId };
+  });
+  return viewOf(principal.workspaceId, personaId);
+}
+
+/**
+ * Changes one post's picture: `stagedUploadId` puts the person's own photo or
+ * video on it (and the AI rewrites the caption to match), `action: "remove"`
+ * takes it off, and `action: "card"` or `"ai"` asks the Companion for a new one.
+ */
+export async function changeRowPicture(principal, personaId, rowId, input = {}) {
+  const record = input.stagedUploadId
+    ? await storedMediaRecord(principal, input.stagedUploadId, { durationSeconds: input.durationSeconds, source: "upload" })
+    : null;
+  await changePersona(principal.workspaceId, (document, state) => {
+    const persona = findPersona(document, personaId);
+    if (lockedRowIds(persona, state.uploadsById).has(rowId)) throw new PersonaInputError("This post is already publishing or published, so it can't change.");
+    if (record) {
+      addLibraryMedia(persona, record);
+      setRowPicture(persona, rowId, { fileName: record.fileName, mode: "own", recaption: input.recaption !== false });
+    } else if (input.action === "remove") {
+      setRowPicture(persona, rowId, { fileName: null });
+    } else if (input.action === "card" || input.action === "ai") {
+      requestRowPicture(persona, rowId, input.action);
+    } else {
+      throw new PersonaInputError("Choose a picture to upload, or what to do with this one.");
+    }
+    return { personaId };
+  });
+  return viewOf(principal.workspaceId, personaId);
+}
+
+/** A stored photo or video of the persona, to show or download. */
+export async function personaMediaRecord(workspaceId, personaId, fileName) {
+  const document = await storeFor(workspaceId).read();
+  const persona = findPersona(document, personaId);
+  const record = persona.library?.[String(fileName)];
+  if (!record?.artifact) throw Object.assign(new Error("This picture isn't stored any more."), { status: 404 });
+  return { ...record, workspaceId };
+}
+
+// The Companion stores what it makes (picture cards, AI pictures) and the
+// files dropped into a persona's media folder, sending each part straight to
+// storage as the website does.
+
+export async function companionStartMedia(workspaceId, personaId, input = {}) {
+  const document = await storeFor(workspaceId).read();
+  const persona = findPersona(document, personaId);
+  const size = Number(input.size);
+  if (!Number.isInteger(size) || size < 1 || size > MAX_MEDIA_BYTES) throw new PersonaInputError("The file is empty or larger than 2 GB.");
+  const name = String(input.name || "").replace(/[\\/]/g, "").slice(0, 200);
+  if (!mediaKindOf(name)) throw new PersonaInputError("Only photos and videos can be stored.");
+  return createCentralStagedUpload(personaPrincipal(workspaceId, persona), { originalName: name, mimeType: String(input.mimeType || ""), size });
+}
+
+function partsOf(stage, input) {
+  const parts = (Array.isArray(input?.parts) ? input.parts : []).map((part) => ({
+    index: Number(part?.index), offset: Number(part?.offset), byteSize: Number(part?.byteSize),
+  }));
+  if (parts.length < 1 || parts.length > 8) throw new PersonaInputError("The upload batch is invalid.");
+  for (const part of parts) {
+    const expected = Math.min(stage.chunkSize, stage.size - part.offset);
+    if (!Number.isInteger(part.offset) || part.offset < 0 || part.offset % stage.chunkSize !== 0 || part.index !== part.offset / stage.chunkSize || part.byteSize !== expected) {
+      throw new PersonaInputError("The upload parts don't match the upload.");
+    }
+  }
+  return parts;
+}
+
+export async function companionAuthorizeMediaParts(workspaceId, personaId, stagedUploadId, input) {
+  findPersona(await storeFor(workspaceId).read(), personaId);
+  const stage = await getCentralStagedUpload(workspaceId, String(stagedUploadId));
+  const parts = partsOf(stage, input);
+  return authorizeSupabaseJobArtifactPartUploads(parts.map((part) => ({ workspaceId, fileName: stage.fileName, mimeType: stage.mimeType, ...part })));
+}
+
+export async function companionCompleteMediaParts(workspaceId, personaId, stagedUploadId, input) {
+  const persona = findPersona(await storeFor(workspaceId).read(), personaId);
+  const stage = await getCentralStagedUpload(workspaceId, String(stagedUploadId));
+  const parts = partsOf(stage, input).filter((part) => part.offset >= stage.offset);
+  if (!parts.length) return { offset: stage.offset };
+  if (parts[0].offset !== stage.offset) throw new PersonaInputError("The upload parts arrived out of order.");
+  const verified = await verifySupabaseJobArtifactPartUploads(parts.map((part) => ({ workspaceId, fileName: stage.fileName, ...part })));
+  return advanceCentralStagedUploadParts(personaPrincipal(workspaceId, persona), stage.id, verified);
+}
+
+/**
+ * The Companion finished storing a file. A dropped file (`rows: "new"`)
+ * becomes posts; a picture made for a post (`rowId`) goes on that post.
+ * Answers with the stored file's name, which new rows refer to.
+ */
+export async function companionFinishMedia(workspaceId, personaId, stagedUploadId, input = {}) {
+  const document = await storeFor(workspaceId).read();
+  const persona = findPersona(document, personaId);
+  const record = await storedMediaRecord(personaPrincipal(workspaceId, persona), stagedUploadId, input);
+  await changePersona(workspaceId, (current, state) => {
+    const target = findPersona(current, personaId);
+    addLibraryMedia(target, record);
+    if (input.rowId) {
+      const row = target.rows.find((item) => item.id === input.rowId && !item.deleted);
+      // The post may have been deleted, or already have the person's own picture, meanwhile.
+      if (row && !lockedRowIds(target, state.uploadsById).has(row.id) && !(row.pictureMode === "own" && row.media)) {
+        setRowPicture(target, row.id, { fileName: record.fileName, mode: record.source === "ai" ? "ai" : "card" });
+      }
+    } else if (input.rows === "new") {
+      addRows(target, mediaRows(target, record), { source: "media" });
+    }
+    return { personaId };
+  });
+  return { fileName: record.fileName, persona: await viewOf(workspaceId, personaId) };
+}
+
+/** The Companion couldn't make a post's picture. */
+export async function companionPictureFailed(workspaceId, personaId, rowId, reason) {
+  await changePersona(workspaceId, (document) => {
+    const persona = findPersona(document, personaId);
+    if (persona.rows.some((row) => row.id === rowId && !row.deleted)) failRowPicture(persona, rowId, reason);
+    return { personaId };
+  });
+  return viewOf(workspaceId, personaId);
 }

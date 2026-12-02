@@ -1,4 +1,3 @@
-import path from "node:path";
 import { accessErrorResponse, assertPrincipalCapability, authorizeApiCapability, principalHasAccess } from "@platform/server/access-control";
 import {
   advanceCentralStagedUpload,
@@ -14,7 +13,6 @@ import {
   deleteCentralSchedule,
   deleteCentralStagedUpload,
   deleteCentralUpload,
-  finalizeCentralStagedUpload,
   getCentralCompanion,
   getCentralStagedUpload,
   listCentralAccounts,
@@ -37,13 +35,12 @@ import {
 import { deletePublishingMedia } from "../../../../services/publishing/queue-runner/server/media-storage.ts";
 import { publishingMediaResponse } from "@platform/server/publishing-media-response";
 import { after } from "next/server";
-import { storePublishingPreviewInput } from "@platform/server/publishing-media-preview";
+import { finishStagedMedia } from "@platform/server/publishing-staged-media";
 import { runDueRedditApiJobs } from "@platform/server/reddit-publishing";
 import {
   authorizeSupabaseJobArtifactPartUploads,
   deleteSupabaseJobArtifactParts,
   deleteSupabaseStagedArtifactParts,
-  finalizeSupabaseJobArtifact,
   storeSupabaseJobArtifactPart,
   SUPABASE_ARTIFACT_PART_THRESHOLD_BYTES,
   verifySupabaseJobArtifactPartUploads,
@@ -152,53 +149,6 @@ async function centralUploadForPrincipal(principalValue, uploadId, level = "view
   return upload;
 }
 
-async function finishStagedMedia(principalValue, stagedUploadId, previewInput = null) {
-  let stage = await getCentralStagedUpload(principalValue.workspaceId, stagedUploadId);
-  if (stage.offset !== stage.size) throw new Error("The media upload has not finished yet.");
-  const previewArtifact = previewInput ? await storePublishingPreviewInput({
-    workspaceId: principalValue.workspaceId,
-    fileName: stage.fileName,
-    originalName: stage.originalName,
-    preview: previewInput,
-  }).then((result) => result?.artifact || null).catch((error) => {
-    console.warn("Publishing preview generation failed", error instanceof Error ? error.message : error);
-    return null;
-  }) : null;
-  if (stage.artifactManifest) {
-    return {
-      originalName: stage.originalName,
-      fileName: stage.fileName,
-      mimeType: stage.mimeType,
-      size: stage.size,
-      extension: path.extname(stage.originalName),
-      url: "",
-      artifact: stage.artifactManifest,
-      previewArtifact,
-    };
-  }
-  if (stage.uploadStrategy === "signed_parts" || stage.artifactParts?.length) {
-    const artifact = await finalizeSupabaseJobArtifact({
-      workspaceId: principalValue.workspaceId,
-      fileName: stage.fileName,
-      originalName: stage.originalName,
-      mimeType: stage.mimeType,
-      byteSize: stage.size,
-      parts: stage.artifactParts,
-    });
-    stage = await finalizeCentralStagedUpload(principalValue, stagedUploadId, artifact);
-    return {
-      originalName: stage.originalName,
-      fileName: stage.fileName,
-      mimeType: stage.mimeType,
-      size: stage.size,
-      extension: path.extname(stage.originalName),
-      url: "",
-      artifact: stage.artifactManifest,
-      previewArtifact,
-    };
-  }
-  throw new Error("The media upload has no stored parts. Please upload the file again.");
-}
 
 // Reddit accounts connected through OAuth publish from the server, not the
 // Companion. Start due posts once the response is sent; the scheduled

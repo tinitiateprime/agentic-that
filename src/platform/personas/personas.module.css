@@ -136,3 +136,74 @@
 .describeRow input { flex: 1; }
 @media (max-width: 640px) { .describeRow { flex-direction: column; } }
 .mediaTag { display: flex; width: fit-content; align-items: center; gap: 5px; margin: 0 0 5px; padding: 2px 8px; border-radius: 7px; background: #eef2ff; color: #3730a3; font-size: 12px; font-weight: 650; }
+
+/* Posts as cards */
+.schedule { display: grid; gap: 18px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.menuWrap { position: relative; margin-left: auto; }
+.menuList { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; display: grid; min-width: 250px; padding: 6px; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 14px 34px rgba(17, 24, 39, .14); }
+.menuList button { display: flex; align-items: center; gap: 9px; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--ink); font-size: 13.5px; font-weight: 600; text-align: left; cursor: pointer; }
+.menuList button:hover { background: var(--soft); }
+.uploadBar { position: relative; display: flex; align-items: center; gap: 9px; overflow: hidden; padding: 11px 14px; border: 1px solid #c7d7fe; border-radius: 11px; background: #eef4ff; color: #1d4ed8; font-size: 13.5px; font-weight: 650; }
+.uploadBar i { position: absolute; left: 0; bottom: 0; height: 3px; background: #2563eb; transition: width .2s ease; }
+
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.steps li { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: #fff; color: var(--faint); font-size: 13px; line-height: 1.45; }
+.steps li > svg { flex: 0 0 auto; margin-top: 2px; }
+.steps li b { display: block; color: var(--ink); font-size: 13.5px; }
+.steps li button { margin-left: auto; min-height: 32px; padding: 0 12px; font-size: 12.5px; }
+.stepDone { color: var(--good) !important; }
+.stepDone > svg { color: var(--good); }
+.stepNow { border-color: rgba(190, 139, 14, .45) !important; background: var(--accent-soft) !important; color: var(--muted) !important; }
+.stepNumber { display: grid; flex: 0 0 auto; width: 20px; height: 20px; place-items: center; border-radius: 50%; background: var(--accent); color: #fff; font-size: 11.5px; font-weight: 800; }
+@media (max-width: 900px) { .steps { grid-template-columns: 1fr; } }
+
+.day h3 { margin: 4px 0 10px; color: var(--muted); font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; align-items: start; }
+.card { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: #fff; box-shadow: 0 4px 14px rgba(17, 24, 39, .05); }
+.cardPosted { opacity: .78; }
+.cardHead { display: flex; align-items: center; gap: 8px; }
+.cardTime { color: var(--muted); font-size: 13px; font-weight: 700; }
+.cardHead .status { margin-left: auto; }
+.appBadge { display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 7px; background: #111827; color: #fff; font-size: 12px; font-weight: 800; }
+.app_linkedin { background: #0a66c2; }
+.app_x { background: #0f1419; }
+.app_facebook { background: #1877f2; }
+.app_instagram { background: linear-gradient(45deg, #f58529, #dd2a7b 55%, #8134af); }
+.app_youtube { background: #ff0000; }
+.app_reddit { background: #ff4500; }
+
+.picture { position: relative; overflow: hidden; border-radius: 12px; background: #0f172a; aspect-ratio: 4 / 5; }
+.picture img, .picture video { display: block; width: 100%; height: 100%; object-fit: cover; }
+.pictureWaiting { aspect-ratio: 16 / 9; display: grid; place-content: center; justify-items: center; gap: 10px; background: linear-gradient(110deg, #f1f4f8 20%, #e5eaf1 40%, #f1f4f8 60%); background-size: 200% 100%; color: var(--muted); font-size: 13px; font-weight: 650; text-align: center; animation: shimmer 1.6s linear infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+.pictureLocal { display: grid; height: 100%; place-content: center; justify-items: center; gap: 6px; color: #cbd5e1; font-size: 13px; text-align: center; }
+.pictureLocal small { color: #94a3b8; }
+.pictureOverlay { position: absolute; inset: auto 8px 52px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 10px; border-radius: 9px; background: rgba(15, 23, 42, .78); color: #fff; font-size: 12.5px; font-weight: 650; }
+.pictureTools { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; flex-wrap: wrap; gap: 6px; opacity: 0; transition: opacity .15s ease; }
+.picture:hover .pictureTools, .picture:focus-within .pictureTools, .pictureWaiting .pictureTools, .pictureNone .pictureTools { opacity: 1; }
+.pictureWaiting .pictureTools { position: static; justify-content: center; }
+.pictureTools button { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 0 10px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, .94); color: #111827; font-size: 12px; font-weight: 750; cursor: pointer; box-shadow: 0 2px 8px rgba(0, 0, 0, .15); }
+.pictureTools button:disabled { opacity: .6; cursor: default; }
+.pictureNone { display: grid; gap: 8px; padding: 10px 12px; border: 1px dashed #d4dae3; border-radius: 12px; color: var(--faint); font-size: 12.5px; }
+.pictureNone .pictureTools { position: static; }
+.pictureNone .pictureTools button { background: var(--soft); box-shadow: none; border: 1px solid var(--line); }
+@media (hover: none) { .pictureTools { opacity: 1; } }
+
+.cardText { padding: 0; border: 0; background: none; color: var(--ink); font-size: 14px; line-height: 1.55; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.cardWriting { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--faint); font-size: 13px; font-style: italic; }
+.cardNote { margin: 0; padding: 8px 10px; border-radius: 9px; background: var(--warn-soft); color: var(--warn); font-size: 12.5px; line-height: 1.45; }
+.cardLink { display: inline-flex; align-items: center; gap: 6px; color: #1d4ed8; font-size: 13px; font-weight: 700; text-decoration: none; }
+.cardActions { display: flex; flex-wrap: wrap; gap: 6px; }
+.cardActions button { min-height: 34px; padding: 0 12px; font-size: 13px; }
+.cardEdit, .addPost { display: grid; gap: 8px; }
+.addPost { padding: 14px; border: 1px solid rgba(190, 139, 14, .4); border-radius: 14px; background: var(--accent-soft); }
+.cardEditRow { display: flex; flex-wrap: wrap; gap: 6px; }
+.cardEditRow input, .cardEditRow select { height: 36px; padding: 0 8px; border: 1px solid #d2d7e0; border-radius: 9px; background: #fff; font-size: 13px; }
+.cardEdit textarea, .addPost textarea { width: 100%; min-height: 140px; padding: 9px 10px; border: 1px solid #d2d7e0; border-radius: 10px; font-size: 13.5px; line-height: 1.5; resize: vertical; field-sizing: content; max-height: 420px; }
+.count { color: var(--faint); font-size: 11.5px; text-align: right; }
+.countOver { color: var(--bad); font-weight: 700; }
+.pictureApps { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.pictureApps label { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-size: 13.5px; font-weight: 600; }
+.pictureApps input { width: 16px; height: 16px; }

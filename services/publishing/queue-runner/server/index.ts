@@ -18,7 +18,8 @@ import { personaMediaMissing, personaPostMissed } from "./services/personas/miss
 import { activePersonaSync, startPersonaSync, stopPersonaSync } from "./services/personas/persona-sync.js";
 import { registerPersonaRoutes, type PersonaAi } from "./services/personas/routes.js";
 import { providerOrder } from "./services/personas/writer.js";
-import { aiStatus, askAi } from "./services/chat-ai/chat-ai.js";
+import { aiStatus, askAi, askAiForImage } from "./services/chat-ai/chat-ai.js";
+import { renderCards } from "./services/personas/cards.js";
 import { RollingTrialUsageLimiter } from "../../../../lib/trial-usage-limit.ts";
 import {
   cancelAllInstagramCompanionJobs,
@@ -985,6 +986,9 @@ function personasDirectory() {
 const personaAi: PersonaAi = {
   providers: () => providerOrder(aiStatus()),
   ask: (provider, prompt, attachment) => askAi(provider as Parameters<typeof askAi>[0], prompt, attachment?.images || [], () => undefined, attachment?.video),
+  // Claude doesn't make pictures; ChatGPT and Gemini do.
+  imageProviders: () => providerOrder(aiStatus()).filter((provider) => provider === "chatgpt" || provider === "gemini"),
+  image: (provider, prompt) => askAiForImage(provider as Parameters<typeof askAiForImage>[0], prompt),
 };
 
 /**
@@ -1004,6 +1008,7 @@ function startPersonaFolders() {
       return pairing ? { token: pairing.pairingToken } : null;
     },
     ai: personaAi,
+    renderCards: (specs) => renderCards(specs),
   });
 }
 

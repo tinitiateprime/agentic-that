@@ -4,27 +4,71 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { applyCompanionChanges, newPersona, personaView } from "../../../../../../src/platform/personas/personas-model.js";
+import { addLibraryMedia, addRows, applyCompanionChanges, newPersona, personaView, setRowPicture } from "../../../../../../src/platform/personas/personas-model.js";
+import { MEDIA_APPS, mediaKindOf, planMediaSlots } from "../../../shared/personas.js";
 import { buildSheet, readSheet } from "./sheet.js";
 import { PersonaSync } from "./persona-sync.js";
 
 // Tuesday 1 Dec 2026, 08:00 in India.
 const START = Date.parse("2026-12-01T02:30:00.000Z");
 
-/** The website, in memory, using the real persona model. */
-function fakeWebsite(persona: ReturnType<typeof newPersona>, clock: { now: number }) {
+/**
+ * The website, in memory, using the real persona model. With `cloud`, it also
+ * stores files (start, signed parts, finish) and serves them back, like the
+ * real one; without it, it's an older website that can't store files.
+ */
+function fakeWebsite(persona: ReturnType<typeof newPersona>, clock: { now: number }, { cloud = false } = {}) {
   const accountsById = new Map([["acc_li", { id: "acc_li", platform: "linkedin", enabled: true }]]);
   const requests: Array<{ method: string; url: string; body?: Record<string, unknown> }> = [];
+  const stored = new Map<string, { name: string; size: number; parts: Buffer[] }>();
+  const files = new Map<string, Buffer>();
   const view = () => personaView(persona, { accountsById, now: clock.now });
-  const fetchImpl = (async (url: string, init: RequestInit) => {
-    const body = init.body ? JSON.parse(String(init.body)) : undefined;
-    requests.push({ method: String(init.method), url, body });
+  const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+    const { pathname } = new URL(url);
+    // A part sent straight to storage.
+    if (url.startsWith("https://storage.example/")) {
+      const [id, index] = pathname.split("/").filter(Boolean);
+      stored.get(id)!.parts[Number(index)] = Buffer.from(init.body as Uint8Array);
+      return new Response(null, { status: 200 });
+    }
     assert.equal((init.headers as Record<string, string>).authorization, "Bearer pairing-token");
-    if (init.method === "GET") return Response.json({ personas: [view()], serverTime: new Date(clock.now).toISOString() });
+    const body = init.body ? JSON.parse(String(init.body)) : undefined;
+    requests.push({ method: String(init.method || "GET"), url, body });
+    const parts = pathname.replace(/^\/api\/personas\//, "").split("/").map(decodeURIComponent);
+    if (parts[2] === "media" && !cloud) return Response.json({ message: "Not found." }, { status: 404 });
+    if (parts[2] === "media" && (init.method || "GET") === "GET") return new Response(files.get(parts[3]) || null, { status: files.has(parts[3]) ? 200 : 404 });
+    if (init.method === undefined || init.method === "GET") return Response.json({ personas: [view()], serverTime: new Date(clock.now).toISOString() });
+    if (parts[2] === "media" && parts[3] === "start") {
+      const id = `stage_${stored.size + 1}`;
+      stored.set(id, { name: body.name, size: body.size, parts: [] });
+      return Response.json({ id, offset: 0, chunkSize: 5, fileName: `media_${id}` }, { status: 201 });
+    }
+    if (parts[2] === "media" && parts[5] === "authorize") return Response.json(body.parts.map((part: { index: number }) => ({ ...part, signedUrl: `https://storage.example/${parts[3]}/${part.index}` })));
+    if (parts[2] === "media" && parts[5] === "complete") return Response.json({ offset: 0 });
+    if (parts[2] === "media" && parts[4] === "finish") {
+      const upload = stored.get(parts[3])!;
+      const bytes = Buffer.concat(upload.parts);
+      assert.equal(bytes.length, upload.size);
+      const fileName = `media_${parts[3]}${path.extname(upload.name).toLowerCase()}`;
+      files.set(fileName, bytes);
+      const record = addLibraryMedia(persona, { name: upload.name, kind: mediaKindOf(upload.name), fileName, mimeType: "image/png", size: bytes.length, artifact: { path: fileName }, sha256: body.sha256 || "", source: body.source });
+      if (body.rowId) setRowPicture(persona, body.rowId, { fileName, mode: body.source === "ai" ? "ai" : "card" }, { now: clock.now });
+      if (body.rows === "new") {
+        const slots = planMediaSlots({ apps: MEDIA_APPS[record.kind as "photo" | "video"], cadence: persona.cadence as Record<string, { perWeek: number; times: string[] }>, timeZone: persona.timeZone, rows: persona.rows, now: clock.now });
+        addRows(persona, slots.map((slot) => ({ ...slot, source: "media", mediaRef: fileName })), { now: clock.now });
+      }
+      return Response.json({ fileName, persona: view() });
+    }
+    if (parts[2] === "rows" && parts[4] === "picture-failed") {
+      const row = persona.rows.find((item: { id: string }) => item.id === parts[3]);
+      row.pictureRequest = null;
+      row.note = body.reason;
+      return Response.json({ persona: view() });
+    }
     applyCompanionChanges(persona, body, { now: clock.now });
     return Response.json({ persona: view(), outcomes: [] });
   }) as typeof fetch;
-  return { fetchImpl, requests, view };
+  return { fetchImpl, requests, view, files };
 }
 
 /** An AI that writes "<app> post N" for every post it's asked for. */
@@ -51,7 +95,7 @@ function fakeAi() {
   };
 }
 
-async function setup() {
+async function setup({ cloud = false, pictureApps = [] as string[], renderCards = undefined as undefined | ((specs: unknown[]) => Promise<Buffer[]>) } = {}) {
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "personas-"));
   const clock = { now: START };
   const persona = newPersona({
@@ -61,8 +105,9 @@ async function setup() {
     cadence: { linkedin: { perWeek: 5, times: ["09:30"] } },
     accounts: { linkedin: { accountId: "acc_li" } },
     holdFirstWeek: false,
+    pictureApps,
   }, { userId: "user_1", now: START });
-  const website = fakeWebsite(persona, clock);
+  const website = fakeWebsite(persona, clock, { cloud });
   const ai = fakeAi();
   const sync = new PersonaSync({
     pairing: async () => ({ token: "pairing-token" }),
@@ -71,6 +116,7 @@ async function setup() {
     stateFile: path.join(root, "state", "personas-sync.json"),
     ai,
     mediaStore: path.join(root, "companion-uploads"),
+    renderCards: renderCards as never,
     fetchImpl: website.fetchImpl,
     now: () => clock.now,
     log: () => undefined,
@@ -219,8 +265,8 @@ test("a photo dropped in the media folder becomes an Instagram post the AI write
   const settled = (Date.now() - 60_000) / 1000;
   await fsp.utimes(photo, settled, settled);
   await sync.syncOnce();
-  const rows = persona.rows.filter((row) => row.media);
-  assert.deepEqual(rows.map((row) => row.app), ["instagram"]);
+  const rows = persona.rows.filter((row) => row.media && row.app === "instagram");
+  assert.deepEqual(persona.rows.filter((row) => row.media).map((row) => row.app).sort(), ["facebook", "instagram"]);
   assert.equal(rows[0].media.name, "Campus Drive.jpg");
   assert.equal(rows[0].media.kind, "photo");
   assert.match(rows[0].media.fileName, /^persona-[a-f0-9]{24}\.jpg$/);
@@ -233,12 +279,12 @@ test("a photo dropped in the media folder becomes an Instagram post the AI write
   assert.equal(rows[0].versions.linkedin, "linkedin post 1");
   // The sheet shows the file's name.
   assert.match(fs.readFileSync(path.join(folder, "How this works.txt"), "utf8"), /Drop a photo/);
-  // The same file isn't used twice, even after its post is deleted.
-  persona.rows.find((row) => row.media).deleted = true;
+  // The same file isn't used twice, even after its posts are deleted.
+  for (const row of persona.rows.filter((item) => item.media)) row.deleted = true;
   await sync.syncOnce();
   assert.equal(persona.rows.filter((row) => row.media && !row.deleted).length, 0);
   // A lost copy is put back while the post is waiting.
-  persona.rows.find((row) => row.media).deleted = false;
+  rows[0].deleted = false;
   await fsp.rm(copy);
   await sync.syncOnce();
   assert.ok(fs.existsSync(copy));
@@ -253,8 +299,67 @@ test("a dropped video becomes an Instagram Reel and a YouTube video with a title
   await fsp.utimes(video, settled, settled);
   await sync.syncOnce();
   const rows = persona.rows.filter((row) => row.media);
-  assert.deepEqual(rows.map((row) => row.app).sort(), ["instagram", "youtube"]);
+  assert.deepEqual(rows.map((row) => row.app).sort(), ["facebook", "instagram", "youtube"]);
   assert.ok(rows.every((row) => row.text), "both posts were written");
   assert.equal((ai.attachments.at(-1) as { video: { sizeBytes: number } }).video.sizeBytes, 64);
   assert.match(ai.prompts.at(-1) || "", /\[YOUTUBE\]/);
+});
+
+test("with a website that stores files, a dropped photo is stored once and its posts point at it", async () => {
+  const { sync, folder, persona, website, root } = await setup({ cloud: true });
+  await sync.syncOnce();
+  const photo = path.join(folder, "media", "Team.png");
+  await fsp.writeFile(photo, Buffer.from("not-really-a-png-but-12345"));
+  const settled = (Date.now() - 60_000) / 1000;
+  await fsp.utimes(photo, settled, settled);
+  await sync.syncOnce();
+  const rows = persona.rows.filter((row) => row.media);
+  assert.deepEqual(rows.map((row) => row.app).sort(), ["facebook", "instagram"]);
+  assert.ok(rows.every((row) => row.media.fileName === "media_stage_1.png" && row.media.artifact), "stored, not just on this computer");
+  assert.equal(website.files.get("media_stage_1.png")?.toString(), "not-really-a-png-but-12345", "sent in parts, joined back the same");
+  assert.ok(fs.existsSync(path.join(root, "companion-uploads", "media_stage_1.png")), "kept here too, so posting needn't download it");
+  assert.ok(rows.every((row) => row.text), "the AI wrote them");
+  await sync.syncOnce();
+  assert.equal(persona.rows.filter((row) => row.media).length, 2, "not stored twice");
+});
+
+test("posts that get a picture get a picture card, drawn here and stored", async () => {
+  const drawn: unknown[] = [];
+  const { sync, persona, website } = await setup({ cloud: true, pictureApps: ["linkedin"], renderCards: async (specs) => {
+    drawn.push(...specs);
+    return specs.map(() => Buffer.from("PNG-card-bytes"));
+  } });
+  await sync.syncOnce();
+  const linkedin = persona.rows.filter((row) => row.app === "linkedin");
+  assert.equal(linkedin.length, 5);
+  assert.ok(linkedin.every((row) => row.media?.name.startsWith("Placement Coach card ") && row.pictureMode === "card"), "each post got its card");
+  assert.equal(drawn.length, 5);
+  assert.match(JSON.stringify(drawn[0]), /"personaName":"Placement Coach"/);
+  assert.equal(website.files.size, 5);
+  const view = website.view();
+  assert.ok(view.rows.every((row: { status: string }) => row.status === "Scheduling…"), "no longer waiting for pictures");
+});
+
+test("an AI picture someone asked for is made, stored and put on the post; a failure says why", async () => {
+  const { sync, persona, ai } = await setup({ cloud: true });
+  await sync.syncOnce();
+  const [first, second] = persona.rows;
+  first.pictureRequest = { kind: "ai", at: new Date(START).toISOString() };
+  first.pictureMode = "ai";
+  const asked: string[] = [];
+  Object.assign(ai, {
+    imageProviders: () => ["chatgpt"],
+    image: async (_provider: string, prompt: string) => {
+      asked.push(prompt);
+      return { bytes: Buffer.from("JPEG-bytes"), mimeType: "image/jpeg" };
+    },
+  });
+  await sync.syncOnce();
+  assert.match(asked[0], /Create one photo for this LinkedIn post by "Placement Coach"[\s\S]*No text, words, logos/);
+  assert.deepEqual([first.pictureMode, first.pictureRequest, first.media?.name.endsWith(".jpg")], ["ai", null, true]);
+  second.pictureRequest = { kind: "ai", at: new Date(START).toISOString() };
+  Object.assign(ai, { image: async () => { throw new Error("You've reached today's image limit"); } });
+  await sync.syncOnce();
+  assert.equal(second.pictureRequest, null);
+  assert.match(second.note, /chatgpt couldn't make the picture: You've reached today's image limit/);
 });

@@ -12,35 +12,28 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
-  FileSpreadsheet,
-  FolderOpen,
-  Image as ImageIcon,
   Loader2,
-  Pause,
-  Play,
   Plus,
   Settings2,
   Sparkles,
   Trash2,
   UserRound,
-  Video,
   X,
 } from "lucide-react";
 import {
   APP_LABELS,
-  APP_TEXT_LIMITS,
   DEFAULT_CADENCE,
-  displayDate,
-  isDate,
-  isTime,
+  NEEDS_PICTURE_APPS,
   PERSONA_APPS,
+  PLANNABLE_APPS,
   PERSONA_PRESETS,
   personaFileNames,
   SKILL_QUESTIONS,
   skillFromAnswers,
-  TEXT_APPS,
 } from "../../../services/publishing/queue-runner/shared/personas.js";
 import { companionAiStatus, draftPersonaWithAi, openPersonaOnComputer, personaFoldersRoot, syncPersonasNow } from "@platform/social-seo/companion-ai";
+import { setCentralAuthToken } from "../../../services/publishing/queue-runner/src/lib/api";
+import PersonaSchedule from "./PersonaSchedule";
 import styles from "./personas.module.css";
 
 const cx = (...names) => names.filter(Boolean).join(" ");
@@ -76,14 +69,6 @@ function timeZones(current) {
   return [...new Set([current, browserTimeZone(), ...zones].filter(Boolean))];
 }
 
-function statusTone(status) {
-  if (status === "Posted") return "good";
-  if (status.startsWith("Scheduled")) return "scheduled";
-  if (status === "Hold") return "warn";
-  if (status.startsWith("⚠") || status.startsWith("Failed") || status.startsWith("Missed")) return "bad";
-  return "";
-}
-
 function ago(value) {
   if (!value) return "";
   const minutes = Math.round((Date.now() - Date.parse(value)) / 60_000);
@@ -96,7 +81,11 @@ function ago(value) {
 
 // ---------------------------------------------------------------------------
 
-export default function PersonasWorkspace({ canEdit = false }) {
+export default function PersonasWorkspace({ canEdit = false, publishingToken = "" }) {
+  // Uploading photos and videos goes through Publishing's private media storage.
+  useEffect(() => {
+    if (publishingToken) setCentralAuthToken(publishingToken);
+  }, [publishingToken]);
   const [personas, setPersonas] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -299,20 +288,15 @@ function PersonaPanel({ persona, accounts, canEdit, tab, setTab, companion, onCh
             {" · "}{persona.timeZone}
           </small>
         </div>
-        <div className={styles.actions}>
-          <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => void open("sheet")}>
-            {busy === "open-sheet" ? <Loader2 className={styles.spin} size={15} /> : <FileSpreadsheet size={15} />}Open sheet in Excel
-          </button>
-          {canEdit && (
-            <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => void run("fill", () => api(`/${persona.id}/fill`, { method: "POST" }), "Asked the Companion to write the coming week. It takes a minute or two.")}>
-              {busy === "fill" ? <Loader2 className={styles.spin} size={15} /> : <Sparkles size={15} />}Fill next 7 days
-            </button>
-          )}
-        </div>
+        <span className={styles.chips}>
+          {persona.counts.scheduled > 0 && <span className={cx(styles.chip, styles.good)}>{persona.counts.scheduled} scheduled</span>}
+          {persona.counts.held > 0 && <span className={cx(styles.chip, styles.warn)}>{persona.counts.held} waiting for your OK</span>}
+          {persona.counts.posted > 0 && <span className={styles.chip}>{persona.counts.posted} posted</span>}
+        </span>
       </div>
 
       <div className={styles.tabs} role="tablist">
-        {[["schedule", "Schedule", CalendarDays], ["brain", "Brain (skill)", Brain], ["settings", "Accounts & timing", Settings2]].map(([id, label, Icon]) => (
+        {[["schedule", "Posts", CalendarDays], ["brain", "Voice", Brain], ["settings", "Accounts & settings", Settings2]].map(([id, label, Icon]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
             <Icon size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />{label}
           </button>
@@ -324,38 +308,13 @@ function PersonaPanel({ persona, accounts, canEdit, tab, setTab, companion, onCh
 
         {tab === "schedule" && (
           <>
-            {persona.missingApps.length > 0 && (
-              <p className={cx(styles.notice, styles.warn)}>
-                <AlertTriangle size={16} />
-                <span className={styles.grow}>Link {persona.missingApps.length === 1 ? `a ${persona.missingApps[0]} account` : `accounts for ${persona.missingApps.slice(0, -1).join(", ")} and ${persona.missingApps.at(-1)}`} so these posts can go out. Until then they wait in the schedule.</span>
-                <button type="button" className={styles.secondary} onClick={() => setTab("settings")}>Link accounts</button>
-              </p>
-            )}
-            {holdingFirstWeek && persona.counts.held > 0 && (
-              <p className={cx(styles.notice, styles.warn)}>
-                <Pause size={16} />
-                <span className={styles.grow}><b>First week on hold.</b> Read a few posts to check the voice is right, then let them go. After that, posts go out on their own.</span>
-                {canEdit && (
-                  <button type="button" className={styles.primary} disabled={Boolean(busy)} onClick={() => void run("release", () => api(`/${persona.id}/release`, { method: "POST" }), "All held posts are scheduled now.")}>
-                    <Check size={15} />Looks good, schedule all
-                  </button>
-                )}
-              </p>
-            )}
-            {!holdingFirstWeek && persona.counts.held > 0 && canEdit && (
-              <p className={styles.notice}>
-                <Pause size={16} />
-                <span className={styles.grow}>{persona.counts.held} post{persona.counts.held === 1 ? " is" : "s are"} on hold.</span>
-                <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => void run("release", () => api(`/${persona.id}/release`, { method: "POST" }), "All held posts are scheduled now.")}>Schedule all held posts</button>
-              </p>
-            )}
             {persona.fillError && <p className={cx(styles.notice, styles.bad)}><AlertTriangle size={16} /><span>{persona.fillError}</span></p>}
-            <ScheduleTable persona={persona} canEdit={canEdit} onChange={onChange} setMessage={setMessage} />
-            <p className={styles.where}>
-              The same schedule is in Excel: {companion.root ? <code>{`${companion.root}${companion.root.includes("\\") ? "\\" : "/"}${personaFileNames(persona.name).folder}`}</code> : "Documents › AgenticThat Personas"} on the computer running the Companion.
-              Change Date, Time or App there and save; delete a row to cancel a post; type <b>Hold</b> in Status to keep one back.
-              {" "}<button type="button" className={styles.ghost} onClick={() => void open("folder")}><FolderOpen size={14} />Open folder</button>
-            </p>
+            <PersonaSchedule persona={persona} canEdit={canEdit} onChange={onChange} setMessage={setMessage} onOpen={(what) => void open(what)} goToSettings={() => setTab("settings")} />
+            {companion.root && (
+              <p className={styles.where}>
+                Also on this computer: <code>{`${companion.root}${companion.root.includes("\\") ? "\\" : "/"}${personaFileNames(persona.name).folder}`}</code> (an Excel copy, and a <b>media</b> folder you can drop photos and videos into).
+              </p>
+            )}
           </>
         )}
 
@@ -366,169 +325,6 @@ function PersonaPanel({ persona, accounts, canEdit, tab, setTab, companion, onCh
         )}
       </div>
     </section>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// The schedule
-
-function ScheduleTable({ persona, canEdit, onChange, setMessage }) {
-  const [saving, setSaving] = useState(null);
-
-  const save = async (rowId, fields) => {
-    setSaving(rowId);
-    try {
-      const { persona: updated } = await api(`/${persona.id}/rows/${rowId}`, { method: "PATCH", body: fields });
-      onChange(updated);
-      const row = updated.rows.find((item) => item.id === rowId);
-      if (row?.issue) setMessage({ tone: "bad", text: `Saved, but this post can't go out yet: ${row.issue}.` });
-      else setMessage(null);
-    } catch (failure) {
-      setMessage({ tone: "bad", text: failure.message });
-    } finally {
-      setSaving(null);
-    }
-  };
-
-  const remove = async (row) => {
-    if (!window.confirm(`Cancel the ${row.appLabel} post on ${displayDate(row.date) || row.date}? The AI won't fill that day again.`)) return;
-    setSaving(row.id);
-    try {
-      const { persona: updated } = await api(`/${persona.id}/rows/${row.id}`, { method: "DELETE" });
-      onChange(updated);
-    } catch (failure) {
-      setMessage({ tone: "bad", text: failure.message });
-    } finally {
-      setSaving(null);
-    }
-  };
-
-  if (!persona.rows.length && !canEdit) {
-    return <div className={styles.empty}><CalendarDays size={26} /><p>No posts yet. The Companion writes the first week once it&apos;s online.</p></div>;
-  }
-
-  return (
-    <div className={styles.tableWrap}>
-      <table className={styles.table}>
-        <thead>
-          <tr><th>Date</th><th>Time</th><th>App</th><th>Post</th><th>Status</th><th aria-label="Actions" /></tr>
-        </thead>
-        <tbody>
-          {persona.rows.map((row) => (
-            <ScheduleRow key={`${row.id}:${row.updatedAt}`} row={row} canEdit={canEdit && !row.locked} saving={saving === row.id} onSave={(fields) => save(row.id, fields)} onDelete={() => remove(row)} />
-          ))}
-          {!persona.rows.length && (
-            <tr><td colSpan={6}><span className={styles.postEmpty}>No posts yet. The Companion writes the first week once it&apos;s online, or add one below.</span></td></tr>
-          )}
-          {canEdit && <AddRow persona={persona} onChange={onChange} setMessage={setMessage} />}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function ScheduleRow({ row, canEdit, saving, onSave, onDelete }) {
-  const [time, setTime] = useState(isTime(row.time) ? row.time : "");
-  const [editing, setEditing] = useState(false);
-  const [text, setText] = useState(row.text);
-  const [expanded, setExpanded] = useState(false);
-  const limit = APP_TEXT_LIMITS[row.app];
-  const tone = statusTone(row.status);
-
-  return (
-    <tr className={row.status === "Posted" ? styles.past : undefined}>
-      <td>
-        <input type="date" aria-label="Date" value={isDate(row.date) ? row.date : ""} disabled={!canEdit || saving}
-          onChange={(event) => event.target.value && onSave({ date: event.target.value })} />
-        {!isDate(row.date) && row.date && <span className={styles.note}>Typed: {row.date}</span>}
-      </td>
-      <td>
-        <input type="time" aria-label="Time" value={time} disabled={!canEdit || saving}
-          onChange={(event) => setTime(event.target.value)}
-          onBlur={() => time && time !== row.time && onSave({ time })} />
-      </td>
-      <td>
-        <select aria-label="App" value={PERSONA_APPS.includes(row.app) ? row.app : ""} disabled={!canEdit || saving} onChange={(event) => onSave({ app: event.target.value })}>
-          {!PERSONA_APPS.includes(row.app) && <option value="">{row.app || "Pick…"}</option>}
-          {PERSONA_APPS.map((app) => <option key={app} value={app}>{APP_LABELS[app]}</option>)}
-        </select>
-      </td>
-      <td>
-        {editing ? (
-          <div className={styles.postEditor}>
-            <textarea value={text} onChange={(event) => setText(event.target.value)} aria-label="Post text" autoFocus />
-            <small>{text.length}{limit ? ` / ${limit}` : ""} characters</small>
-            <div className={styles.actions}>
-              <button type="button" className={styles.primary} disabled={saving} onClick={() => { setEditing(false); if (text.trim() !== row.text) onSave({ text }); }}>Save</button>
-              <button type="button" className={styles.secondary} onClick={() => { setEditing(false); setText(row.text); }}>Cancel</button>
-            </div>
-          </div>
-        ) : null}
-        {!editing && row.media && (
-          <span className={styles.mediaTag}>{row.media.kind === "video" ? <Video size={13} /> : <ImageIcon size={13} />}{row.media.name}</span>
-        )}
-        {editing ? null : row.text ? (
-          <button type="button" className={styles.postButton} onClick={() => (canEdit ? setEditing(true) : setExpanded(!expanded))} title={canEdit ? "Edit the post" : "Show all"}>
-            <span className={cx(styles.post, !expanded && styles.clamped)}>{row.text}</span>
-          </button>
-        ) : (
-          <span className={styles.postEmpty}>{row.media || TEXT_APPS.includes(row.app) ? "The AI writes this post." : "Needs a photo or video."}</span>
-        )}
-      </td>
-      <td>
-        <span className={cx(styles.status, tone && styles[tone])}>{saving ? <Loader2 className={styles.spin} size={12} /> : null}{row.status}</span>
-        {row.note && <span className={styles.note}>{row.note}</span>}
-        {row.link && <span className={styles.note}><a href={row.link} target="_blank" rel="noreferrer">View post</a></span>}
-      </td>
-      <td>
-        {canEdit && (
-          <div className={styles.rowActions}>
-            <button type="button" className={styles.ghost} disabled={saving} title={row.hold ? "Let it go out" : "Hold it back"} aria-label={row.hold ? "Let it go out" : "Hold it back"} onClick={() => onSave({ hold: !row.hold })}>
-              {row.hold ? <Play size={15} /> : <Pause size={15} />}
-            </button>
-            <button type="button" className={styles.ghost} disabled={saving} title="Cancel this post" aria-label="Cancel this post" onClick={onDelete}><Trash2 size={15} /></button>
-          </div>
-        )}
-      </td>
-    </tr>
-  );
-}
-
-function AddRow({ persona, onChange, setMessage }) {
-  const firstApp = persona.linkedApps[0] || Object.keys(persona.cadence || {})[0] || "linkedin";
-  const [draft, setDraft] = useState({ date: "", time: "10:00", app: firstApp });
-  const [busy, setBusy] = useState(false);
-
-  const add = async () => {
-    if (!draft.date || !draft.time) {
-      setMessage({ tone: "bad", text: "Pick a date and time for the new post." });
-      return;
-    }
-    setBusy(true);
-    try {
-      const { persona: updated } = await api(`/${persona.id}/rows`, { method: "POST", body: { rows: [draft] } });
-      onChange(updated);
-      setDraft({ ...draft, date: "" });
-      setMessage({ tone: "good", text: "Added. The AI writes its text in a minute or two." });
-    } catch (failure) {
-      setMessage({ tone: "bad", text: failure.message });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <tr className={styles.addRow}>
-      <td><input type="date" aria-label="New post date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></td>
-      <td><input type="time" aria-label="New post time" value={draft.time} onChange={(event) => setDraft({ ...draft, time: event.target.value })} /></td>
-      <td>
-        <select aria-label="New post app" value={draft.app} onChange={(event) => setDraft({ ...draft, app: event.target.value })}>
-          {PERSONA_APPS.map((app) => <option key={app} value={app}>{APP_LABELS[app]}</option>)}
-        </select>
-      </td>
-      <td colSpan={2}><span className={styles.postEmpty}>Pick a date, time and app; the AI writes the post.</span></td>
-      <td><div className={styles.rowActions}><button type="button" className={styles.secondary} disabled={busy} onClick={() => void add()}>{busy ? <Loader2 className={styles.spin} size={15} /> : <Plus size={15} />}Add</button></div></td>
-    </tr>
   );
 }
 
@@ -575,7 +371,7 @@ function CadenceEditor({ value, onChange, disabled }) {
   };
   return (
     <div className={styles.cadence}>
-      {TEXT_APPS.map((app) => {
+      {PLANNABLE_APPS.map((app) => {
         const entry = value[app] || { perWeek: 0, times: ["10:00"] };
         return (
           <div key={app} className={styles.cadenceRow}>
@@ -593,7 +389,7 @@ function CadenceEditor({ value, onChange, disabled }) {
           </div>
         );
       })}
-      <small className={styles.note}>Instagram and YouTube posts come from photos and videos: drop them into the persona&apos;s <b>media</b> folder and they&apos;re planned and written for you.</small>
+      <small className={styles.note}>Instagram and YouTube posts get a picture card made for them (on YouTube they&apos;re Community posts). Your own photos and videos are added too: upload them on the Posts tab.</small>
     </div>
   );
 }
@@ -624,13 +420,14 @@ function PersonaSettings({ persona, accounts, canEdit, busy, run, onDeleted }) {
   const [cadence, setCadence] = useState(persona.cadence || {});
   const [links, setLinks] = useState(persona.accounts || {});
   const [autoFill, setAutoFill] = useState(persona.autoFill !== false);
+  const [pictureApps, setPictureApps] = useState(persona.pictureApps || []);
   const zones = useMemo(() => timeZones(persona.timeZone), [persona.timeZone]);
   const apps = useMemo(() => {
     const used = new Set([...Object.keys(cadence), ...Object.keys(links), ...accounts.map((account) => account.platform)]);
     return PERSONA_APPS.filter((app) => app !== "reddit" || used.has(app));
   }, [cadence, links, accounts]);
 
-  const save = () => run("settings", () => api(`/${persona.id}`, { method: "PATCH", body: { name, timeZone, cadence, accounts: links, autoFill } }), "Saved.");
+  const save = () => run("settings", () => api(`/${persona.id}`, { method: "PATCH", body: { name, timeZone, cadence, accounts: links, autoFill, pictureApps } }), "Saved.");
   const remove = async () => {
     if (!window.confirm(`Delete ${persona.name}? Its posts that haven't gone out are cancelled. Published posts stay on the apps, and its folder stays on your computer.`)) return;
     const result = await run("delete", () => api(`/${persona.id}`, { method: "DELETE" }));
@@ -674,6 +471,23 @@ function PersonaSettings({ persona, accounts, canEdit, busy, run, onDeleted }) {
         <span>How often it posts</span>
         <small>The AI keeps the next 7 days filled to this plan.</small>
         <CadenceEditor value={cadence} onChange={setCadence} disabled={!canEdit} />
+      </div>
+
+      <div className={styles.field}>
+        <span>Pictures on posts</span>
+        <small>Posts on these apps get a picture card with their key words. You can swap any picture for your own or an AI picture on the Posts tab.</small>
+        <div className={styles.pictureApps}>
+          {PLANNABLE_APPS.map((app) => {
+            const always = NEEDS_PICTURE_APPS.includes(app);
+            return (
+              <label key={app}>
+                <input type="checkbox" checked={always || pictureApps.includes(app)} disabled={!canEdit || always}
+                  onChange={(event) => setPictureApps((current) => (event.target.checked ? [...current, app] : current.filter((item) => item !== app)))} />
+                {APP_LABELS[app]}{always ? " (always)" : ""}
+              </label>
+            );
+          })}
+        </div>
       </div>
 
       <label className={styles.field} style={{ gridTemplateColumns: "auto 1fr", alignItems: "center" }}>
