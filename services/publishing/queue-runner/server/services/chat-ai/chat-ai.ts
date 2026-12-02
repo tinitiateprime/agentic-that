@@ -1053,10 +1053,33 @@ async function imageBytes(page: Page, src: string) {
     }
   }, src).catch(() => null);
   if (inPage?.base64) return { bytes: Buffer.from(inPage.base64, "base64"), mimeType: inPage.type || "image/png" };
-  if (src.startsWith("blob:") || src.startsWith("data:")) throw new Error("The picture couldn't be read from the page.");
-  const response = await page.context().request.get(src, { timeout: 60_000 });
-  if (!response.ok()) throw new Error(`The picture couldn't be downloaded (${response.status()}).`);
-  return { bytes: Buffer.from(await response.body()), mimeType: response.headers()["content-type"]?.split(";")[0] || "image/png" };
+  if (!src.startsWith("blob:") && !src.startsWith("data:")) {
+    const response = await page.context().request.get(src, { timeout: 60_000 }).catch(() => null);
+    if (response?.ok()) return { bytes: Buffer.from(await response.body()), mimeType: response.headers()["content-type"]?.split(";")[0] || "image/png" };
+  }
+  // Some apps (Gemini) show pictures that can't be fetched: draw the shown
+  // picture onto a canvas at its full size, or as a last resort photograph it.
+  const drawn = await page.evaluate((source) => {
+    const image = [...document.querySelectorAll("img")].find((item) => (item.currentSrc || item.src) === source);
+    if (!image || !image.naturalWidth) return null;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth;
+      canvas.height = image.naturalHeight;
+      canvas.getContext("2d")!.drawImage(image, 0, 0);
+      return canvas.toDataURL("image/png").split(",")[1] || null;
+    } catch {
+      return null;
+    }
+  }, src).catch(() => null);
+  if (drawn) return { bytes: Buffer.from(drawn, "base64"), mimeType: "image/png" };
+  const index = await page.evaluate((source) => [...document.querySelectorAll("img")].findIndex((item) => (item.currentSrc || item.src) === source), src).catch(() => -1);
+  if (index < 0) throw new Error("The picture couldn't be read from the page.");
+  const element = page.locator("img").nth(index);
+  await element.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => undefined);
+  const screenshot = await element.screenshot({ type: "png", timeout: 15_000 }).catch(() => null);
+  if (screenshot && screenshot.length >= MIN_IMAGE_BYTES) return { bytes: screenshot, mimeType: "image/png" };
+  throw new Error("The picture couldn't be read from the page.");
 }
 
 async function makeImage(provider: AiProviderId, prompt: string) {
@@ -1151,3 +1174,5 @@ export function askAiForImage(provider: AiProviderId, prompt: string): Promise<{
   queues.set(provider, job.catch(() => undefined));
   return job.finally(() => pendingAsks.set(provider, Math.max(0, (pendingAsks.get(provider) || 1) - 1)));
 }
+/** Reads a picture shown on a page (exported for tests). */
+export { imageBytes as readPageImage };
