@@ -76,7 +76,8 @@ function movedTime(post, day) {
 
 // ---------------------------------------------------------------------------
 
-export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
+// `self`: a person with their own login, who sees only their own posts (no brand posts).
+export default function PersonaCalendar({ canEdit = false, self = false, companyName = "" }) {
   const today = ymd(new Date());
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -169,6 +170,9 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
     return counts;
   }, [periodPosts, personId]);
 
+  // A person can change only the posts of their persona (not ones the company made in Publishing).
+  const canChange = (post) => canEdit && (!self || post.source === "persona");
+  const tabs = self ? ["all", "niche", "personal"] : ["all", "niche", "personal", "brand"];
   const emptyDaysLeft = days.filter((day) => inPeriod(day) && day >= today && !byDay.get(day)?.length).length;
   const openPost = allPosts.find((post) => post.id === openPostId) || null;
 
@@ -201,7 +205,7 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
   };
 
   const moveTo = (post, day) => {
-    if (!canEdit || !post.movable || day === post.day) return;
+    if (!canChange(post) || !post.movable || day === post.day) return;
     if (day < today) {
       setMessage("Choose today or a day ahead.");
       return;
@@ -215,7 +219,7 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
   };
 
   const label = (post, pillar) => {
-    if (!canEdit || post.pillar === pillar || post.pillar === "brand") return;
+    if (!canChange(post) || post.pillar === pillar || post.pillar === "brand") return;
     const request = post.source === "persona"
       ? () => api(`/${encodeURIComponent(post.personId)}/rows/${encodeURIComponent(post.rowId)}/label`, { method: "PATCH", body: { pillar } })
       : () => api(`/calendar/posts/${encodeURIComponent(post.uploadId)}`, { method: "PATCH", body: { pillar } });
@@ -228,13 +232,13 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
       type="button"
       className={cx(styles.post, compact && styles.compact, post.status === "Posted" && styles.done)}
       style={{ "--who": colourOf(post) }}
-      draggable={canEdit && post.movable}
+      draggable={canChange(post) && post.movable}
       onDragStart={(event) => {
         event.dataTransfer.setData("text/plain", post.id);
         event.dataTransfer.effectAllowed = "move";
       }}
       onClick={() => setOpenPostId(post.id)}
-      title={`${nameOf(post)} · ${post.appLabel} · ${PILLAR_LABELS[post.pillar]}${post.movable && canEdit ? " · drag to another day" : ""}`}
+      title={`${nameOf(post)} · ${post.appLabel} · ${PILLAR_LABELS[post.pillar]}${post.movable && canChange(post) ? " · drag to another day" : ""}`}
     >
       <span className={styles.postTop}>
         <b>{post.clock || "—"}</b>
@@ -260,16 +264,24 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
       <header className={base.header}>
         <div>
           <p>Personas</p>
-          <h1>Content calendar</h1>
-          <span>Your people&apos;s niche and personal posts beside your company&apos;s brand posts. Label a post, or drag it to another day.</span>
+          <h1>{self ? "My calendar" : "Content calendar"}</h1>
+          <span>{self
+            ? "Your niche and personal posts. Label a post Niche or Personal, or drag it to another day."
+            : "Your people's niche and personal posts beside your company's brand posts. Label a post, or drag it to another day."}</span>
         </div>
-        <a className={base.secondary} href="/personas/manage"><UserCog size={16} />Manage personas</a>
+        <a className={base.secondary} href="/personas/manage"><UserCog size={16} />{self ? "My posts" : "Manage personas"}</a>
       </header>
 
       {error && <p className={cx(base.message, base.bad)} role="alert">{error}</p>}
       {message && <p className={cx(base.notice, /^Moved/.test(message) ? base.good : base.warn)} role="status">{message}</p>}
 
-      {people.length === 0 && (
+      {people.length === 0 && self && (
+        <div className={cx(base.notice, base.warn)}>
+          <AlertTriangle size={16} />
+          <span className={base.grow}>You&apos;re not linked to a persona yet. Ask your company&apos;s owner to invite you from Manage personas.</span>
+        </div>
+      )}
+      {people.length === 0 && !self && (
         <div className={cx(base.notice, base.warn)}>
           <AlertTriangle size={16} />
           <span className={base.grow}>No personas yet. Add the real people who post for {companyName || "your company"}, and their posts appear here beside your brand posts.</span>
@@ -277,7 +289,7 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
         </div>
       )}
 
-      <MixBar people={people} posts={periodPosts} colours={PERSON_COLOURS} companyName={companyName} period={view === "week" ? "this week" : "this month"} />
+      <MixBar people={people} posts={periodPosts} colours={PERSON_COLOURS} companyName={companyName} period={view === "week" ? "this week" : "this month"} showBrand={!self} />
 
       <section className={base.panel}>
         <div className={styles.toolbar}>
@@ -294,7 +306,7 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
         </div>
 
         <div className={base.tabs} role="tablist">
-          {["all", "niche", "personal", "brand"].map((id) => (
+          {tabs.map((id) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
               {id === "all" ? "All" : PILLAR_LABELS[id]} <span className={styles.count}>{tabCounts[id]}</span>
             </button>
@@ -303,7 +315,7 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
 
         <div className={styles.filters}>
           <small className={styles.hint}>{PILLAR_HINTS[tab]}</small>
-          {people.length > 0 && (
+          {people.length > 1 && (
             <div className={styles.people} role="group" aria-label="Person">
               <button type="button" aria-pressed={personId === "all"} onClick={() => setPersonId("all")}>Everyone</button>
               {people.map((person, index) => (
@@ -367,9 +379,10 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
           post={openPost}
           name={nameOf(openPost)}
           colour={colourOf(openPost)}
-          canEdit={canEdit}
+          canEdit={canChange(openPost)}
           busy={busy}
           today={today}
+          self={self}
           onLabel={(pillar) => label(openPost, pillar)}
           onMove={(day) => moveTo(openPost, day)}
           onClose={() => setOpenPostId(null)}
@@ -393,7 +406,7 @@ export default function PersonaCalendar({ canEdit = false, companyName = "" }) {
 // ---------------------------------------------------------------------------
 
 /** How each person's posts split between niche and personal, and how much the brand posts. */
-function MixBar({ people, posts, colours, companyName, period }) {
+function MixBar({ people, posts, colours, companyName, period, showBrand = true }) {
   const total = posts.length;
   const totals = { niche: 0, personal: 0, brand: 0 };
   for (const post of posts) totals[post.pillar] += 1;
@@ -414,7 +427,7 @@ function MixBar({ people, posts, colours, companyName, period }) {
         <span className={styles.legend}>
           <span><i className={styles.niche} />Niche {percent(totals.niche)}%</span>
           <span><i className={styles.personal} />Personal {percent(totals.personal)}%</span>
-          <span><i className={styles.brand} />Brand {percent(totals.brand)}%</span>
+          {showBrand && <span><i className={styles.brand} />Brand {percent(totals.brand)}%</span>}
         </span>
       </div>
       <div className={styles.mixRows}>
@@ -429,18 +442,18 @@ function MixBar({ people, posts, colours, companyName, period }) {
             {line.warning && <span className={cx(base.chip, base.warn)}><AlertTriangle size={12} />{line.warning}</span>}
           </div>
         ))}
-        <div className={styles.mixRow}>
+        {showBrand && <div className={styles.mixRow}>
           <span className={styles.mixName}><i style={{ background: BRAND_COLOUR }} />{companyName || "Company"} brand</span>
           <span className={styles.bar}><span className={styles.brand} style={{ width: `${(totals.brand / widest) * 100}%` }} /></span>
           <span className={styles.mixCount}>{totals.brand} brand post{totals.brand === 1 ? "" : "s"}</span>
           {totals.brand === 0 && <span className={cx(base.chip, base.warn)}><AlertTriangle size={12} />No brand posts</span>}
-        </div>
+        </div>}
       </div>
     </section>
   );
 }
 
-function PostDrawer({ post, name, colour, canEdit, busy, today, onLabel, onMove, onClose }) {
+function PostDrawer({ post, name, colour, canEdit, busy, today, self = false, onLabel, onMove, onClose }) {
   useEffect(() => {
     const onKey = (event) => { if (event.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -489,9 +502,9 @@ function PostDrawer({ post, name, colour, canEdit, busy, today, onLabel, onMove,
 
         <div className={base.actions}>
           {post.link && <a className={base.secondary} href={post.link} target="_blank" rel="noreferrer"><ExternalLink size={15} />Open the post</a>}
-          <a className={base.secondary} href={post.source === "persona" ? "/personas/manage" : "/publishing#schedule"}>
-            {post.source === "persona" ? "Change it in Manage personas" : "Change it in Publishing"}
-          </a>
+          {(!self || post.source === "persona") && <a className={base.secondary} href={post.source === "persona" ? "/personas/manage" : "/publishing#schedule"}>
+            {post.source === "persona" ? (self ? "Change it in My posts" : "Change it in Manage personas") : "Change it in Publishing"}
+          </a>}
         </div>
       </aside>
     </div>

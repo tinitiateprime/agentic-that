@@ -13,6 +13,9 @@ export const CAPABILITY_CATALOG = Object.freeze({
     "publishing.schedule.manage",
     "publishing.accounts.configure",
     "publishing.execute",
+    // A person of the company who posts as one persona: only that persona's own
+    // posts and calendar, nothing else in Publishing (no publishing.view).
+    "publishing.personas.self",
   ]),
   scraping: Object.freeze([
     "scraping.view",
@@ -116,6 +119,7 @@ export const OPERATIONAL_ROLE_CATALOG = Object.freeze([
   Object.freeze({ id: "role_publishing_uploader", name: "Content Uploader", description: "Creates content, selects destinations, and hands submissions to a Scheduler.", capabilities: publishingUploader }),
   Object.freeze({ id: "role_publishing_scheduler", name: "Scheduler", description: "Creates schedules and schedules submitted content without changing it.", capabilities: publishingScheduler }),
   Object.freeze({ id: "role_publishing_manager", name: "Publishing Manager", description: "Full Publishing operations and configuration.", capabilities: publishingManager }),
+  Object.freeze({ id: "role_publishing_persona", name: "Persona (own posts only)", description: "A person of the company who posts as their persona: sees and adds only their own posts and calendar.", capabilities: Object.freeze(["publishing.personas.self"]) }),
   Object.freeze({ id: "role_scraping_viewer", name: "Scraping Viewer", description: "Views and exports workspace scraping results.", capabilities: scrapingViewer }),
   Object.freeze({ id: "role_scraping_operator", name: "Scraping Operator", description: "Runs scrapers, comparisons, and supported analysis.", capabilities: scrapingOperator }),
   Object.freeze({ id: "role_scraping_manager", name: "Scraping Manager", description: "Full Scraping operations and configuration.", capabilities: scrapingManager }),
@@ -219,4 +223,13 @@ export function accessSatisfies(actual, required) {
 
 export function fullAccessMap(level = "configure") {
   return Object.fromEntries(ACCESS_RESOURCE_KEYS.map((key) => [key, normalizeAccessLevel(level)]));
+}
+
+export const PERSONA_SELF_CAPABILITY = "publishing.personas.self";
+export const PERSONA_ROLE_ID = "role_publishing_persona";
+
+/** Someone whose only Publishing access is their own persona (no Publishing view). */
+export function isPersonaOnly(capabilities = []) {
+  const list = Array.isArray(capabilities) ? capabilities : [];
+  return list.includes(PERSONA_SELF_CAPABILITY) && !list.includes("publishing.view");
 }

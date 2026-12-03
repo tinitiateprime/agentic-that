@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CAPABILITY_CATALOG, LIVE_ACCESS_CATALOG, OPERATIONAL_ROLE_CATALOG, fullAccessMap } from "../access-catalog.js";
+import { CAPABILITY_CATALOG, LIVE_ACCESS_CATALOG, OPERATIONAL_ROLE_CATALOG, PERSONA_ROLE_ID, fullAccessMap, isPersonaOnly } from "../access-catalog.js";
 import { evaluateAccess, evaluateCapabilities, restrictAccessToCapabilities } from "./access-policy.js";
 
 test("category grants flow to apps and an app grant overrides its role category", () => {
@@ -160,4 +160,22 @@ test("role permissions combine while app-specific plan limits remain in force", 
   assert.equal(access["scraping.instagram"], "operate");
   assert.equal(access["scraping.facebook"], "none");
   assert.equal(access["messaging.telegram"], "none");
+});
+
+test("the persona role gives only the person's own posts: no Publishing view, writing or settings", () => {
+  const role = OPERATIONAL_ROLE_CATALOG.find((item) => item.id === PERSONA_ROLE_ID);
+  assert.ok(role, "the role is in the catalog, so it's seeded");
+  const capabilities = evaluateCapabilities({ roleGrants: role.grants.map((grant) => ({ ...grant, roleId: role.id })) });
+  assert.deepEqual(capabilities, ["publishing.personas.self"]);
+  assert.equal(isPersonaOnly(capabilities), true);
+  for (const capability of ["publishing.view", "publishing.content.create", "publishing.schedule.manage", "publishing.accounts.configure", "publishing.execute", "workspace.team.manage"]) {
+    assert.ok(!capabilities.includes(capability), capability);
+  }
+  // Their apps stay reachable for their own posts (operate, never configure).
+  const access = restrictAccessToCapabilities(fullAccessMap(), capabilities);
+  assert.equal(access["publishing.instagram"], "operate");
+  assert.equal(access.messaging, "none");
+  // Anyone with Publishing view is the company, never persona-only.
+  assert.equal(isPersonaOnly(["publishing.personas.self", "publishing.view"]), false);
+  assert.equal(isPersonaOnly(OPERATIONAL_ROLE_CATALOG.find((item) => item.id === "role_workspace_owner").capabilities), false);
 });

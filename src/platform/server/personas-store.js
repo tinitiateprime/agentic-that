@@ -20,7 +20,9 @@ import {
   emptyPersonasDocument,
   MAX_PERSONAS,
   newPersona,
+  normalizeMemberEmail,
   PersonaInputError,
+  personasOfMember,
   personaView,
   PERSON_PILLARS,
   planReconcile,
@@ -361,9 +363,90 @@ export async function requestPersonaFill(principal, personaId) {
  * personal) and the company's own brand posts. `canSee` hides apps the
  * viewer's role can't see.
  */
-export async function personaCalendar(workspaceId, { canSee } = {}) {
+export async function personaCalendar(workspaceId, { canSee, personaIds = null } = {}) {
   const [document, state] = await Promise.all([storeFor(workspaceId).read(), publishingState(workspaceId)]);
-  return calendarView(document.personas, { uploads: state.uploads, accounts: state.accounts, uploadPillars: document.uploadPillars, canSee });
+  const view = calendarView(document.personas, { uploads: state.uploads, accounts: state.accounts, uploadPillars: document.uploadPillars, canSee });
+  if (!personaIds) return view;
+  // A person with their own login: only their own posts, no brand posts.
+  const own = new Set(personaIds);
+  return { ...view, people: view.people.filter((person) => own.has(person.id)), posts: view.posts.filter((post) => post.personaId && own.has(post.personaId)) };
+}
+
+// ---------------------------------------------------------------------------
+// The person's own login
+
+/**
+ * The personas a signed-in member is linked to. The first time someone who
+ * was invited by email signs in, their account is linked to the persona.
+ */
+export async function memberPersonaIds(principal) {
+  const document = await storeFor(principal.workspaceId).read();
+  const mine = personasOfMember(document.personas, { userId: principal.userId, email: principal.email });
+  if (mine.some((persona) => !persona.member.userId)) {
+    await linkMember(principal.workspaceId, mine.map((persona) => persona.id), principal.userId);
+  }
+  return mine.map((persona) => persona.id);
+}
+
+async function linkMember(workspaceId, personaIds, userId) {
+  await serialized(workspaceId, () => storeFor(workspaceId).mutate((document) => {
+    for (const persona of document.personas) {
+      if (!personaIds.includes(persona.id) || !persona.member || persona.member.userId) continue;
+      persona.member.userId = String(userId);
+      persona.member.joinedAt = new Date().toISOString();
+    }
+  }));
+}
+
+/** Links the person who accepted a persona's invitation to it (if it's still waiting for them). */
+export async function linkPersonaMemberOnAccept(workspaceId, personaId, { userId, email }) {
+  const document = await storeFor(workspaceId).read();
+  const persona = document.personas.find((item) => item.id === personaId);
+  if (!persona?.member || persona.member.userId || persona.member.email !== String(email || "").toLowerCase()) return false;
+  await linkMember(workspaceId, [personaId], userId);
+  return true;
+}
+
+/** Remembers who the persona's login is: invited at `email` (and the invitation, to resend or cancel). */
+export async function setPersonaMember(principal, personaId, { email, invitationId = null, userId = null }) {
+  const mail = normalizeMemberEmail(email);
+  await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
+    const persona = findPersona(document, personaId);
+    const other = document.personas.find((item) => item.id !== personaId && item.member?.email === mail);
+    if (other) throw new PersonaInputError(`${mail} is already the login of ${other.name}.`);
+    const now = new Date().toISOString();
+    persona.member = { email: mail, invitationId, invitedAt: now, userId: userId ? String(userId) : null, joinedAt: userId ? now : null };
+  }));
+  return viewOf(principal.workspaceId, personaId);
+}
+
+/** The persona's login link, as stored (for resending or cancelling its invitation). */
+export async function personaMember(workspaceId, personaId) {
+  const document = await storeFor(workspaceId).read();
+  return findPersona(document, personaId).member || null;
+}
+
+/** Forgets the persona's login. Returns what it was. */
+export async function clearPersonaMember(principal, personaId) {
+  let before = null;
+  await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
+    const persona = findPersona(document, personaId);
+    before = persona.member || null;
+    persona.member = null;
+  }));
+  return before;
+}
+
+/** A new invitation for the same login (sent again). */
+export async function updatePersonaInvitation(principal, personaId, invitationId) {
+  await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
+    const persona = findPersona(document, personaId);
+    if (persona.member) {
+      persona.member.invitationId = invitationId;
+      persona.member.invitedAt = new Date().toISOString();
+    }
+  }));
+  return viewOf(principal.workspaceId, personaId);
 }
 
 /** Labels a persona's post Niche or Personal. Only the calendar changes; the post itself doesn't. */

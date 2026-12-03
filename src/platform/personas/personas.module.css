@@ -207,3 +207,11 @@
 .pictureApps { display: flex; flex-wrap: wrap; gap: 8px 18px; }
 .pictureApps label { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); font-size: 13.5px; font-weight: 600; }
 .pictureApps input { width: 16px; height: 16px; }
+
+/* Login for this person */
+.loginBox { display: grid; gap: 10px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
+.loginBox h3 { margin: 0; font-size: 16px; }
+.loginBox > small { color: var(--faint); font-size: 12.5px; line-height: 1.5; }
+.loginRow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 13.5px; line-height: 1.5; }
+.linkInput { width: 100%; padding: 9px 11px; border: 1px solid #d2d7e0; border-radius: 10px; background: var(--soft); color: var(--ink); font-size: 12.5px; }
+.loginBox input[type="email"] { min-height: 38px; padding: 9px 11px; border: 1px solid #d2d7e0; border-radius: 10px; background: #fff; color: var(--ink); font-size: 14px; }

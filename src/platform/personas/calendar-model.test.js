@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { calendarView, companyPostMoveProblem } from "./calendar-model.js";
-import { addRows, coercePersonasDocument, newPersona, personaView, setRowPillar } from "./personas-model.js";
+import { addRows, coercePersonasDocument, memberView, newPersona, normalizeMemberEmail, personasOfMember, personaView, setRowPillar } from "./personas-model.js";
 
 const NOW = Date.parse("2026-12-01T00:00:00.000Z");
 const accounts = [
@@ -104,4 +104,21 @@ test("a person who posts their own posts needs only a name: no voice, plan or AI
   assert.deepEqual(person.cadence, {});
   assert.equal(person.skill, "# Arjun Menon");
   assert.throws(() => newPersona({ name: "Naina" }, { now: NOW }), /needs a skill/, "an AI persona still needs its voice");
+});
+
+test("a persona's own login: found by user id once joined, by the invited email before", () => {
+  const arjunPersona = { id: "p1", member: { email: "arjun@gmail.com", userId: null } };
+  const naina = { id: "p2", member: { email: "naina@gmail.com", userId: "user_naina" } };
+  const nobody = { id: "p3", member: null };
+  const personas = [arjunPersona, naina, nobody];
+  assert.deepEqual(personasOfMember(personas, { userId: "user_arjun", email: "Arjun@Gmail.com" }).map((item) => item.id), ["p1"]);
+  assert.deepEqual(personasOfMember(personas, { userId: "user_naina", email: "other@x.com" }).map((item) => item.id), ["p2"]);
+  // Once joined, only that account is the persona's person, even with the same email.
+  assert.deepEqual(personasOfMember(personas, { userId: "user_other", email: "naina@gmail.com" }), []);
+  assert.deepEqual(personasOfMember(personas, { userId: "", email: "" }), []);
+  assert.deepEqual(memberView({ email: "a@b.co", userId: null, invitedAt: "x" }), { email: "a@b.co", status: "invited", invitedAt: "x", joinedAt: null });
+  assert.equal(memberView({ email: "a@b.co", userId: "u", joinedAt: "y" }).status, "joined");
+  assert.equal(memberView(null), null);
+  assert.equal(normalizeMemberEmail("  Arjun@Gmail.COM "), "arjun@gmail.com");
+  assert.throws(() => normalizeMemberEmail("arjun"), /email/);
 });

@@ -9,6 +9,7 @@ import styles from "./product-shell.module.css";
 import { BrandSymbol } from "./BrandMark";
 import CompanySwitcher from "./CompanySwitcher";
 import { isShellPath } from "./shell-routes";
+import { isPersonaOnly } from "./access-catalog";
 
 // Two levels. The slim rail on the left lists everything you can do; sections with
 // sub-pages (Messages, Personas, More) open a second panel beside it. Everything else is one click.
@@ -27,18 +28,19 @@ const sections = [
     ],
   },
   // Publishing: writing posts (yourself or with AI), posting and scheduling.
-  { id: "publishing", label: "Publishing", icon: SquarePen, href: "/publishing" },
+  { id: "publishing", label: "Publishing", icon: SquarePen, href: "/publishing", notPersonaOnly: true },
   // Personas: the company's people who post for it, and the calendar of their
   // niche and personal posts beside the company's brand posts.
   {
     id: "personas",
     label: "Personas",
     icon: Contact,
-    capability: "publishing.view",
+    // The company (Publishing view), or a person with their own login (only their own posts).
+    anyCapability: ["publishing.view", "publishing.personas.self"],
     children: [
-      { id: "personas-calendar", label: "Content calendar", description: "Niche, personal and brand posts", href: "/personas", icon: CalendarDays },
-      { id: "personas-competitors", label: "Competitor analysis", description: "Coming soon", href: "/personas/competitors", icon: ScanSearch },
-      { id: "personas-manage", label: "Manage personas", description: "People, accounts and schedules", href: "/personas/manage", icon: UserCog },
+      { id: "personas-calendar", label: "Content calendar", description: "Niche, personal and brand posts", selfLabel: "My calendar", selfDescription: "Your niche and personal posts", href: "/personas", icon: CalendarDays },
+      { id: "personas-competitors", label: "Competitor analysis", description: "Coming soon", href: "/personas/competitors", icon: ScanSearch, notPersonaOnly: true },
+      { id: "personas-manage", label: "Manage personas", description: "People, accounts and schedules", selfLabel: "My posts", selfDescription: "Add your posts and photos", href: "/personas/manage", icon: UserCog },
     ],
   },
   // Websites and Phone AI are hidden for now: remove "hidden" to show them again.
@@ -81,8 +83,11 @@ export default function ProductShell({ user, active = "apps", companionBridge = 
   const [menuOpen, setMenuOpen] = useState(false);
   const initial = String(user?.name || user?.email || "A").charAt(0).toUpperCase();
   const capabilities = Array.isArray(user?.capabilities) ? user.capabilities : [];
+  // A person who only posts as their persona sees just their own Personas pages.
+  const personaOnly = isPersonaOnly(capabilities);
   const allowed = (item) => (
-    (!item.capability || capabilities.includes(item.capability))
+    !(item.notPersonaOnly && personaOnly)
+    && (!item.capability || capabilities.includes(item.capability))
     && (!item.anyCapability || item.anyCapability.some((capability) => capabilities.includes(capability)))
     && (!item.admin || user?.isGlobalAdmin)
   );
@@ -102,7 +107,9 @@ export default function ProductShell({ user, active = "apps", companionBridge = 
   const visibleMore = moreChildren.filter(allowed);
   const railSections = [
     ...sections.filter((section) => !section.hidden && allowed(section)).map((section) => (
-      section.children ? { ...section, children: section.children.filter(allowed) } : section
+      section.children
+      ? { ...section, children: section.children.filter(allowed).map((child) => (personaOnly && child.selfLabel ? { ...child, label: child.selfLabel, description: child.selfDescription } : child)) }
+      : section
     )),
     { id: "more", label: "More", icon: null, children: visibleMore },
   ];

@@ -77,6 +77,38 @@ export function setRowPillar(persona, rowId, pillar) {
 }
 
 // ---------------------------------------------------------------------------
+// The person's own login. A persona can be linked to one company member (with
+// the "Persona (own posts only)" role), who then sees and adds only its posts.
+
+export function normalizeMemberEmail(value) {
+  const email = String(value || "").trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw new PersonaInputError("Enter the person's email address.");
+  return email;
+}
+
+/** The personas this signed-in member is linked to: by their user id, or by the email they were invited at. */
+export function personasOfMember(personas, { userId, email }) {
+  const mail = String(email || "").trim().toLowerCase();
+  return personas.filter((persona) => {
+    const member = persona.member;
+    if (!member) return false;
+    if (member.userId && userId) return member.userId === String(userId);
+    return Boolean(mail) && member.email === mail;
+  });
+}
+
+/** What the website shows about the person's login. */
+export function memberView(member) {
+  if (!member?.email) return null;
+  return {
+    email: member.email,
+    status: member.userId ? "joined" : "invited",
+    invitedAt: member.invitedAt || null,
+    joinedAt: member.joinedAt || null,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Persona settings
 
 function cleanName(value) {
@@ -690,6 +722,7 @@ export function personaView(persona, { uploadsById = new Map(), accountsById = n
     linkedApps: apps,
     missingApps: Object.keys(persona.cadence || {}).filter((app) => !apps.includes(app)).map(appLabel),
     autoFill: persona.autoFill,
+    member: memberView(persona.member),
     pictureApps: pictureAppsOf(persona),
     holdUntil: persona.holdUntil,
     fillRequestedAt: persona.fillRequestedAt,

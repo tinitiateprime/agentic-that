@@ -39,6 +39,27 @@ Personas has its own section in the main menu:
 - **Manage personas** (`/personas/manage`, formerly `/publishing/personas`,
   which now redirects): each persona's skill, accounts, plan and schedule.
 
+## A person's own login (optional)
+
+A persona doesn't need a login: the company adds the person (name and their
+accounts) and manages their posts. If the person wants to add their own posts
+and photos, the owner opens Manage personas → the person → Accounts & settings →
+**Login for this person** and invites their email. That sends the normal
+company invitation with the **Persona (own posts only)** role
+(`role_publishing_persona`, capability `publishing.personas.self`) and remembers
+the persona. Accepting it links the login to the persona (or, failing that, the
+first time they open Personas with the invited email).
+
+With only that role the person sees **My calendar** and **My posts**: just
+their persona's posts, no brand posts, no other personas, and no Publishing,
+Accounts or Activity (those need `publishing.view`). They can add posts and
+their own photos and videos, change a post's day, time or text, and label posts
+Niche or Personal. Their uploads go through
+`/api/personas/<persona>/uploads/...` (straight to private storage), not
+Publishing's upload service. The company can send the invitation again, cancel
+it, or unlink a joined person; removing their login entirely is in
+More → Your team.
+
 ## How it works
 
 | What | Where |

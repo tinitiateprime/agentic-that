@@ -49,7 +49,8 @@ function JoinForm() {
     const response = await fetch("/api/workspace-team/accept", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, name, password }) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) { setError(data.error || "Unable to accept this invitation."); setBusy(false); return; }
-    window.location.href = "/apps";
+    // A persona's invitation opens their own posts.
+    window.location.href = data.next === "/personas" ? "/personas" : "/apps";
   }
 
   const existing = Boolean(invitation?.existingAccount);

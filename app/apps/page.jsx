@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import AppsExplorer from "@platform/AppsExplorer";
 import { getCurrentPrincipal } from "@platform/server/access-control";
+import { isPersonaOnly } from "@platform/access-catalog";
 
 export const metadata = {
   title: "Home — AgenticThat",
@@ -12,6 +13,8 @@ export default async function AppsPage() {
   if (!user) redirect("/?auth=login&next=/apps");
   if (user.status === "pending") redirect("/pending-approval");
   if (user.status !== "active") redirect("/pending-approval");
+  // A person who only posts as their persona has nothing else here: open their posts.
+  if (isPersonaOnly(user.capabilities)) redirect("/personas");
 
   return (
     <AppsExplorer

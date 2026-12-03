@@ -35,7 +35,7 @@ import {
   utcToZoned,
   addDays,
 } from "../../../services/publishing/queue-runner/shared/personas.js";
-import { uploadStagedMedia } from "../../../services/publishing/queue-runner/src/lib/api";
+import { uploadPersonaMedia } from "./persona-upload";
 import styles from "./personas.module.css";
 
 const cx = (...names) => names.filter(Boolean).join(" ");
@@ -70,7 +70,7 @@ function videoDuration(file) {
 }
 
 /** Uploads a photo or video to the workspace's private storage. */
-async function uploadFile(file, onProgress) {
+async function uploadFile(personaId, file, onProgress) {
   if (/\.hei[cf]$/i.test(file.name) || /hei[cf]/i.test(file.type)) {
     throw new Error("iPhone HEIC photos can't be posted. Upload it from the iPhone's browser (it converts it), or save it as JPG first.");
   }
@@ -78,7 +78,7 @@ async function uploadFile(file, onProgress) {
     throw new Error("Choose a photo (JPG, PNG or WebP) or a video (MP4, MOV or WebM).");
   }
   const durationSeconds = file.type.startsWith("video/") ? await videoDuration(file) : 0;
-  const stagedUploadId = await uploadStagedMedia(file, (progress) => onProgress?.(progress.percent));
+  const stagedUploadId = await uploadPersonaMedia(personaId, file, onProgress);
   return { stagedUploadId, durationSeconds };
 }
 
@@ -110,7 +110,7 @@ function statusWords(row) {
 
 // ---------------------------------------------------------------------------
 
-export default function PersonaSchedule({ persona, canEdit, onChange, onOpen, setMessage, goToSettings }) {
+export default function PersonaSchedule({ persona, canEdit, self = false, onChange, onOpen, setMessage, goToSettings }) {
   const today = utcToZoned(Date.now(), persona.timeZone).date;
   const [busy, setBusy] = useState("");
   const [adding, setAdding] = useState(false);
@@ -137,7 +137,7 @@ export default function PersonaSchedule({ persona, canEdit, onChange, onOpen, se
     if (!file) return;
     setUpload({ name: file.name, percent: 0 });
     await run("media", async () => {
-      const { stagedUploadId, durationSeconds } = await uploadFile(file, (percent) => setUpload({ name: file.name, percent }));
+      const { stagedUploadId, durationSeconds } = await uploadFile(persona.id, file, (percent) => setUpload({ name: file.name, percent }));
       setUpload({ name: file.name, percent: 100, saving: true });
       return api(`/${persona.id}/media`, { method: "POST", body: { stagedUploadId, durationSeconds } });
     }, `${file.name} is in. The AI is writing its posts (Instagram and Facebook${file.type.startsWith("video/") ? ", plus YouTube" : ""}).`);
@@ -177,7 +177,8 @@ export default function PersonaSchedule({ persona, canEdit, onChange, onOpen, se
             <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => setAdding(!adding)}><Plus size={15} />Add post</button>
           </>
         )}
-        <div className={styles.menuWrap}>
+        {/* The sheet and folder live on the company's computer (the Companion), not the person's. */}
+        {!self && <div className={styles.menuWrap}>
           <button type="button" className={styles.ghost} onClick={() => setMenu(!menu)} aria-expanded={menu}>More<ChevronDown size={14} /></button>
           {menu && (
             <div className={styles.menuList} role="menu" onClick={() => setMenu(false)}>
@@ -186,7 +187,7 @@ export default function PersonaSchedule({ persona, canEdit, onChange, onOpen, se
               <button type="button" role="menuitem" onClick={() => onOpen("folder")}><FolderOpen size={14} />Open folder on this computer</button>
             </div>
           )}
-        </div>
+        </div>}
       </div>
 
       {upload && (
@@ -237,7 +238,7 @@ function Steps({ persona, held, firstWeek, goToSettings }) {
       <li className={accountsDone ? styles.stepDone : styles.stepNow}>
         {accountsDone ? <Check size={14} /> : <span className={styles.stepNumber}>2</span>}
         <span><b>Link accounts</b> {accountsDone ? "All set." : `Still needed: ${persona.missingApps.join(", ")}.`}</span>
-        {!accountsDone && <button type="button" className={styles.secondary} onClick={goToSettings}>Link</button>}
+        {!accountsDone && goToSettings && <button type="button" className={styles.secondary} onClick={goToSettings}>Link</button>}
       </li>
       <li className={checked ? styles.stepDone : accountsDone ? styles.stepNow : undefined}>
         {checked ? <Check size={14} /> : <span className={styles.stepNumber}>3</span>}
@@ -275,7 +276,7 @@ function Picture({ persona, row, canEdit, onChange, setMessage }) {
     if (!file) return;
     setWorking("upload");
     try {
-      const uploaded = await uploadFile(file);
+      const uploaded = await uploadFile(persona.id, file);
       await change("upload", uploaded);
       setMessage({ tone: "good", text: "Picture changed. The AI is rewriting the caption to match it." });
     } catch (failure) {

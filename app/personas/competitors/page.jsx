@@ -1,5 +1,5 @@
 import ProductShell from "@platform/ProductShell";
-import { requireOpenServicePrincipal, requirePrincipalCapability } from "@platform/server/access-control";
+import { requirePersonasPrincipal } from "@platform/server/persona-page-access";
 import { ScanSearch } from "lucide-react";
 import styles from "@platform/personas/personas.module.css";
 
@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 // Personas → Competitor analysis. A placeholder until it's built.
 export default async function CompetitorAnalysisPage() {
-  const principal = await requirePrincipalCapability(await requireOpenServicePrincipal("/personas/competitors"), "publishing.view", "/personas/competitors");
+  const { principal } = await requirePersonasPrincipal("/personas/competitors");
   return (
     <ProductShell user={principal} active="personas-competitors" embedded>
       <div style={{ minHeight: "100vh", background: "#f4f6f8" }}>

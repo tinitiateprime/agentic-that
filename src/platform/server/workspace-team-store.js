@@ -236,6 +236,7 @@ export async function workspaceTeamSnapshot(principal) {
          WHEN 'role_publishing_uploader' THEN 11
          WHEN 'role_publishing_scheduler' THEN 12
          WHEN 'role_publishing_viewer' THEN 13
+         WHEN 'role_publishing_persona' THEN 14
          WHEN 'role_scraping_manager' THEN 20
          WHEN 'role_scraping_operator' THEN 21
          WHEN 'role_scraping_viewer' THEN 22
@@ -285,6 +286,8 @@ export async function inviteWorkspaceMember(principal, input) {
   const sql = await getPlatformSql();
   const email = normalizeEmail(input.email);
   const roleIds = normalizeRoleIds(input.roleIds);
+  // An invitation for a persona: the person who accepts is linked to it.
+  const personaId = typeof input.personaId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(input.personaId) ? input.personaId : null;
   const rawToken = crypto.randomBytes(32).toString("base64url");
   return sql.begin(async (tx) => {
     await assertRolesExist(tx, roleIds);
@@ -306,6 +309,7 @@ export async function inviteWorkspaceMember(principal, input) {
       workspaceId: principal.workspaceId,
       email,
       roleIds,
+      ...(personaId ? { personaId } : {}),
       status: "pending",
       tokenHash: tokenHash(rawToken),
       createdByUserId: principal.userId,
@@ -480,7 +484,7 @@ export async function acceptWorkspaceInvitation({ token, name, password }) {
     document.invitations[index] = accepted;
     await saveInvitations(tx, document);
     await audit(tx, userId, "workspace_invitation", invitation.id, "invitation.accepted", publicInvitation(invitation), publicInvitation(accepted));
-    return { token: await createPlatformSessionForUser(tx, userId), user };
+    return { token: await createPlatformSessionForUser(tx, userId), user, invitation: publicInvitation(accepted) };
   });
 }
 

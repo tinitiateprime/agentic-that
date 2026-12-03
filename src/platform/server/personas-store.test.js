@@ -19,6 +19,11 @@ const {
   deletePersonaRow,
   editPersonaRow,
   listPersonaViews,
+  clearPersonaMember,
+  getPersonaView,
+  linkPersonaMemberOnAccept,
+  memberPersonaIds,
+  setPersonaMember,
   moveCompanyPost,
   personaCalendar,
   setCompanyPostPillar,
@@ -348,4 +353,40 @@ test("the content calendar: persona posts, labels, and moving a brand post", asy
   assert.equal(queue.uploads.get("up_brand").scheduledAt, `${inDays(5)}T10:00:00.000Z`);
   await assert.rejects(moveCompanyPost(workspace, scheduled.id, `${inDays(5)}T10:00:00.000Z`), /persona/);
   await assert.rejects(moveCompanyPost(workspace, "up_brand", "2020-01-01T00:00:00.000Z"), /future/);
+});
+
+test("a person's own login: invited by email, linked on sign-in, sees only their own posts", async () => {
+  const queue = fakePublishing();
+  personasTestHooks.usePublishing(queue);
+  const owner = { ...principal, workspaceId: "ws_login" };
+  const arjun = await createPersona(owner, { name: "Arjun", autoFill: false, timeZone: "UTC", accounts: { x: { accountId: "acc_x" } }, holdFirstWeek: false, consent: true });
+  const naina = await createPersona(owner, { name: "Naina", autoFill: false, timeZone: "UTC", holdFirstWeek: false, consent: true });
+  await addPersonaRows(owner, arjun.id, [{ date: inDays(2), time: "09:30", app: "x", text: "Biryani tips" }]);
+  queue.uploads.set("up_brand", { id: "up_brand", accountId: "acc_li", platform: "linkedin", caption: "Diwali menu", scheduledAt: `${inDays(3)}T10:00:00.000Z`, status: "queued" });
+
+  let view = await setPersonaMember(owner, arjun.id, { email: "Arjun@Gmail.com", invitationId: "invite_1" });
+  assert.deepEqual({ email: view.member.email, status: view.member.status }, { email: "arjun@gmail.com", status: "invited" });
+  await assert.rejects(setPersonaMember(owner, naina.id, { email: "arjun@gmail.com" }), /already the login of Arjun/);
+
+  // Accepting links the account; someone else with no link sees nothing.
+  assert.equal(await linkPersonaMemberOnAccept("ws_login", arjun.id, { userId: "user_arjun", email: "arjun@gmail.com" }), true);
+  const person = { workspaceId: "ws_login", userId: "user_arjun", email: "arjun@gmail.com" };
+  assert.deepEqual(await memberPersonaIds(person), [arjun.id]);
+  assert.deepEqual(await memberPersonaIds({ workspaceId: "ws_login", userId: "user_x", email: "x@y.co" }), []);
+  assert.equal((await getPersonaView("ws_login", arjun.id)).member.status, "joined");
+
+  // Their calendar: only their posts, no brand posts and no other persona.
+  const calendar = await personaCalendar("ws_login", { personaIds: [arjun.id] });
+  assert.deepEqual(calendar.people.map((item) => item.name), ["Arjun"]);
+  assert.ok(calendar.posts.length >= 1 && calendar.posts.every((post) => post.personaId === arjun.id));
+
+  // Linking by email on first sign-in works too (if the accept step didn't).
+  await setPersonaMember(owner, naina.id, { email: "naina@gmail.com", invitationId: "invite_2" });
+  assert.deepEqual(await memberPersonaIds({ workspaceId: "ws_login", userId: "user_naina", email: "naina@gmail.com" }), [naina.id]);
+  assert.equal((await getPersonaView("ws_login", naina.id)).member.status, "joined");
+
+  // Unlinking forgets the login.
+  const before = await clearPersonaMember(owner, naina.id);
+  assert.equal(before.userId, "user_naina");
+  assert.deepEqual(await memberPersonaIds({ workspaceId: "ws_login", userId: "user_naina", email: "naina@gmail.com" }), []);
 });

@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Loader2,
   Plus,
+  Send,
   Settings2,
   Sparkles,
   Trash2,
@@ -32,7 +33,6 @@ import {
   skillFromAnswers,
 } from "../../../services/publishing/queue-runner/shared/personas.js";
 import { companionAiStatus, draftPersonaWithAi, openPersonaOnComputer, personaFoldersRoot, syncPersonasNow } from "@platform/social-seo/companion-ai";
-import { setCentralAuthToken } from "../../../services/publishing/queue-runner/src/lib/api";
 import PersonaSchedule from "./PersonaSchedule";
 import styles from "./personas.module.css";
 
@@ -81,11 +81,9 @@ function ago(value) {
 
 // ---------------------------------------------------------------------------
 
-export default function PersonasWorkspace({ canEdit = false, publishingToken = "" }) {
-  // Uploading photos and videos goes through Publishing's private media storage.
-  useEffect(() => {
-    if (publishingToken) setCentralAuthToken(publishingToken);
-  }, [publishingToken]);
+// `self`: a person with their own login, who sees and changes only their own posts.
+// `canInvite`: the company can give a person their own login.
+export default function PersonasWorkspace({ canEdit = false, canInvite = false, self = false }) {
   const [personas, setPersonas] = useState(null);
   const [accounts, setAccounts] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
@@ -119,6 +117,8 @@ export default function PersonasWorkspace({ canEdit = false, publishingToken = "
   }, [load]);
 
   useEffect(() => {
+    // The Companion runs on the company's computer, not the person's.
+    if (self) return undefined;
     let cancelled = false;
     (async () => {
       const [status, root] = await Promise.all([companionAiStatus(), personaFoldersRoot()]);
@@ -133,7 +133,7 @@ export default function PersonasWorkspace({ canEdit = false, publishingToken = "
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [self]);
 
   const selected = personas?.find((item) => item.id === selectedId) || null;
 
@@ -143,25 +143,27 @@ export default function PersonasWorkspace({ canEdit = false, publishingToken = "
       const list = current || [];
       return list.some((item) => item.id === persona.id) ? list.map((item) => (item.id === persona.id ? persona : item)) : [...list, persona];
     });
-    void syncPersonasNow();
-  }, []);
+    if (!self) void syncPersonasNow();
+  }, [self]);
 
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
         <div>
           <p>Personas</p>
-          <h1>Manage personas</h1>
-          <span>The real people who post for your company. Each has their own voice, accounts and schedule. You only change a post&apos;s date, time or app. The posts, file names and status are filled in for you.</span>
+          <h1>{self ? "My posts" : "Manage personas"}</h1>
+          <span>{self
+            ? "Your posts for the company. Add a post or one of your own photos or videos, and change a post's day, time or text. Label your posts Niche or Personal on My calendar."
+            : "The real people who post for your company. Each has their own voice, accounts and schedule. You only change a post's date, time or app. The posts, file names and status are filled in for you."}</span>
         </div>
-        {canEdit && !creating && (
+        {canEdit && !self && !creating && (
           <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />Add person</button>
         )}
       </header>
 
       {error && <p className={cx(styles.message, styles.bad)} role="alert">{error}</p>}
       {/* The AI notices matter only once a persona lets the AI write its posts. */}
-      {personas?.some((persona) => persona.autoFill) && <CompanionNotice companion={companion} />}
+      {!self && personas?.some((persona) => persona.autoFill) && <CompanionNotice companion={companion} />}
 
       {personas === null ? (
         <div className={styles.panel}><div className={styles.empty}><Loader2 className={styles.spin} size={22} />Loading personas…</div></div>
@@ -190,6 +192,14 @@ export default function PersonasWorkspace({ canEdit = false, publishingToken = "
             }}
           />
         ))
+      ) : self && personas.length === 0 ? (
+        <div className={styles.panel}>
+          <div className={styles.empty}>
+            <UserRound size={30} />
+            <h3>You&apos;re not linked to a persona yet</h3>
+            <p>Ask your company&apos;s owner to invite you from Personas → Manage personas → your name → Accounts &amp; settings → Login for this person.</p>
+          </div>
+        </div>
       ) : personas.length === 0 ? (
         <div className={styles.panel}>
           <div className={styles.empty}>
@@ -200,8 +210,8 @@ export default function PersonasWorkspace({ canEdit = false, publishingToken = "
           </div>
         </div>
       ) : (
-        <div className={styles.layout}>
-          <nav className={styles.list} aria-label="Personas">
+        <div className={self && personas.length === 1 ? undefined : styles.layout}>
+          {!(self && personas.length === 1) && <nav className={styles.list} aria-label="Personas">
             {personas.map((persona) => (
               <button
                 key={persona.id}
@@ -217,16 +227,20 @@ export default function PersonasWorkspace({ canEdit = false, publishingToken = "
                   {persona.counts.held > 0 && <span className={cx(styles.chip, styles.warn)}>{persona.counts.held} on hold</span>}
                   {persona.counts.attention > 0 && <span className={cx(styles.chip, styles.bad)}>{persona.counts.attention} need a look</span>}
                   {persona.counts.waiting > 0 && <span className={styles.chip}>{persona.counts.waiting} waiting</span>}
+                  {!self && persona.member?.status === "joined" && <span className={cx(styles.chip, styles.good)}>Has own login</span>}
+                  {!self && persona.member?.status === "invited" && <span className={cx(styles.chip, styles.warn)}>Invited</span>}
                 </span>
               </button>
             ))}
-          </nav>
+          </nav>}
           {selected && (
             <PersonaPanel
               key={selected.id}
               persona={selected}
               accounts={accounts}
               canEdit={canEdit}
+              canInvite={canInvite}
+              self={self}
               tab={tab}
               setTab={setTab}
               companion={companion}
@@ -267,7 +281,7 @@ function CompanionNotice({ companion }) {
 
 // ---------------------------------------------------------------------------
 
-function PersonaPanel({ persona, accounts, canEdit, tab, setTab, companion, onChange, onDeleted }) {
+function PersonaPanel({ persona, accounts, canEdit, canInvite = false, self = false, tab, setTab, companion, onChange, onDeleted }) {
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState(null);
 
@@ -312,22 +326,22 @@ function PersonaPanel({ persona, accounts, canEdit, tab, setTab, companion, onCh
         </span>
       </div>
 
-      <div className={styles.tabs} role="tablist">
+      {!self && <div className={styles.tabs} role="tablist">
         {[["schedule", "Posts", CalendarDays], ...(persona.autoFill ? [["brain", "Voice", Brain]] : []), ["settings", "Accounts & settings", Settings2]].map(([id, label, Icon]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
             <Icon size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />{label}
           </button>
         ))}
-      </div>
+      </div>}
 
       <div className={styles.panelBody}>
         {message && <p className={cx(styles.message, styles[message.tone])} role={message.tone === "bad" ? "alert" : "status"}>{message.text}</p>}
 
-        {tab === "schedule" && (
+        {(self || tab === "schedule") && (
           <>
             {persona.fillError && <p className={cx(styles.notice, styles.bad)}><AlertTriangle size={16} /><span>{persona.fillError}</span></p>}
-            <PersonaSchedule persona={persona} canEdit={canEdit} onChange={onChange} setMessage={setMessage} onOpen={(what) => void open(what)} goToSettings={() => setTab("settings")} />
-            {companion.root && (
+            <PersonaSchedule persona={persona} canEdit={canEdit} self={self} onChange={onChange} setMessage={setMessage} onOpen={(what) => void open(what)} goToSettings={self ? null : () => setTab("settings")} />
+            {!self && companion.root && (
               <p className={styles.where}>
                 Also on this computer: <code>{`${companion.root}${companion.root.includes("\\") ? "\\" : "/"}${personaFileNames(persona.name).folder}`}</code> (an Excel copy, and a <b>media</b> folder you can drop photos and videos into).
               </p>
@@ -335,10 +349,13 @@ function PersonaPanel({ persona, accounts, canEdit, tab, setTab, companion, onCh
           </>
         )}
 
-        {tab === "brain" && persona.autoFill && <SkillEditor persona={persona} canEdit={canEdit} busy={busy} run={run} open={open} />}
+        {!self && tab === "brain" && persona.autoFill && <SkillEditor persona={persona} canEdit={canEdit} busy={busy} run={run} open={open} />}
 
-        {tab === "settings" && (
-          <PersonaSettings persona={persona} accounts={accounts} canEdit={canEdit} busy={busy} run={run} onDeleted={onDeleted} />
+        {!self && tab === "settings" && (
+          <>
+            <PersonaSettings persona={persona} accounts={accounts} canEdit={canEdit} busy={busy} run={run} onDeleted={onDeleted} />
+            <PersonLogin persona={persona} canInvite={canInvite} onChange={onChange} />
+          </>
         )}
       </div>
     </section>
@@ -523,6 +540,106 @@ function PersonaSettings({ persona, accounts, canEdit, busy, run, onDeleted }) {
         </div>
       )}
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The person's own login: invite them, and they see only their own posts.
+
+function PersonLogin({ persona, canInvite, onChange }) {
+  const member = persona.member;
+  const [email, setEmail] = useState("");
+  const [busy, setBusy] = useState("");
+  const [message, setMessage] = useState(null);
+  const [link, setLink] = useState("");
+
+  const act = async (label, request) => {
+    setBusy(label);
+    setMessage(null);
+    setLink("");
+    try {
+      const result = await request();
+      if (result.persona) onChange(result.persona);
+      return result;
+    } catch (failure) {
+      setMessage({ tone: "bad", text: failure.message });
+      return null;
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const sent = (result) => {
+    if (!result) return;
+    if (result.linked) {
+      setMessage({ tone: "good", text: `${result.persona.member?.email || "They"} already log in to your company, so they're linked now.` });
+    } else if (result.invitation?.emailSent) {
+      setMessage({ tone: "good", text: `Invitation sent to ${result.invitation.email}. It works for 7 days.` });
+    } else if (result.invitation) {
+      setMessage({ tone: "bad", text: `The email couldn't be sent${result.invitation.emailError ? ` (${result.invitation.emailError})` : ""}. Copy this link and send it to ${result.invitation.email} yourself:` });
+      setLink(result.invitation.acceptUrl || "");
+    }
+  };
+
+  const invite = async () => {
+    const result = await act("invite", () => api(`/${persona.id}/invite`, { method: "POST", body: { email } }));
+    if (result) setEmail("");
+    sent(result);
+  };
+  const resend = async () => sent(await act("resend", () => api(`/${persona.id}/invite/resend`, { method: "POST", body: {} })));
+  const unlink = async () => {
+    const joined = member?.status === "joined";
+    const question = joined
+      ? `Stop ${member.email} being ${persona.name}? They keep their login to your company but won't see these posts. To remove their login completely, use More → Your team.`
+      : `Cancel the invitation to ${member?.email}?`;
+    if (!window.confirm(question)) return;
+    const result = await act("unlink", () => api(`/${persona.id}/invite`, { method: "DELETE" }));
+    if (result) setMessage({ tone: "good", text: joined ? "Unlinked. To remove their login completely, use More → Your team." : "Invitation cancelled." });
+  };
+
+  return (
+    <section className={styles.loginBox} aria-label="Login for this person">
+      <h3>Login for this person</h3>
+      {message && <p className={cx(styles.message, styles[message.tone])} role={message.tone === "bad" ? "alert" : "status"}>{message.text}</p>}
+      {link && <input className={styles.linkInput} readOnly value={link} onFocus={(event) => event.target.select()} aria-label="Invitation link" />}
+
+      {!member ? (
+        <>
+          <small>Optional. Give {persona.name} their own login: they&apos;ll see only their own posts and calendar, and can add their own photos and posts. They won&apos;t see the company&apos;s other posts, accounts or settings.</small>
+          {canInvite ? (
+            <div className={styles.describeRow}>
+              <input type="email" value={email} placeholder={`${persona.name.split(" ")[0].toLowerCase()}@gmail.com`} aria-label="Their email"
+                onChange={(event) => setEmail(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter" && email.includes("@") && !busy) void invite(); }} />
+              <button type="button" className={styles.primary} disabled={Boolean(busy) || !email.includes("@")} onClick={() => void invite()}>
+                {busy === "invite" ? <Loader2 className={styles.spin} size={15} /> : <Send size={15} />}Invite {persona.name.split(" ")[0]}
+              </button>
+            </div>
+          ) : (
+            <small>Only the company&apos;s owner can invite people.</small>
+          )}
+        </>
+      ) : member.status === "joined" ? (
+        <div className={styles.loginRow}>
+          <span className={cx(styles.chip, styles.good)}><Check size={12} />Has their own login</span>
+          <span><b>{member.email}</b> sees only {persona.name}&apos;s posts and calendar.</span>
+          {canInvite && <button type="button" className={styles.ghost} disabled={Boolean(busy)} onClick={() => void unlink()}>Unlink</button>}
+        </div>
+      ) : (
+        <div className={styles.loginRow}>
+          <span className={cx(styles.chip, styles.warn)}>Invitation sent</span>
+          <span>To <b>{member.email}</b>{member.invitedAt ? ` on ${new Date(member.invitedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}` : ""}. It works for 7 days; they open it and set a password.</span>
+          {canInvite && (
+            <span className={styles.actions}>
+              <button type="button" className={styles.secondary} disabled={Boolean(busy)} onClick={() => void resend()}>
+                {busy === "resend" ? <Loader2 className={styles.spin} size={15} /> : <Send size={15} />}Send again
+              </button>
+              <button type="button" className={styles.ghost} disabled={Boolean(busy)} onClick={() => void unlink()}>Cancel invitation</button>
+            </span>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 
