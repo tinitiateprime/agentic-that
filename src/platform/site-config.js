@@ -55,6 +55,7 @@ export const PRIVATE_PATHS = [
   "/pending-approval",
   "/access-denied",
   "/publishing",
+  "/personas",
   "/scraper",
   "/whatsapp",
   "/workspace-team",

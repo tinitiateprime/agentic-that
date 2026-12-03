@@ -19,9 +19,14 @@ import {
   editPersonaRow,
   getPersonaView,
   listPersonaViews,
+  companyPostPlatform,
+  moveCompanyPost,
   personaAccountChoices,
+  personaCalendar,
   releasePersonaHolds,
   requestPersonaFill,
+  setCompanyPostPillar,
+  setPersonaRowPillar,
   updatePersona,
 } from "@platform/server/personas-store";
 
@@ -86,6 +91,10 @@ export async function GET(request, context) {
       return Response.json(await companionPersonaState(device.workspaceId));
     }
     const principal = await viewer();
+    // Personas → Content calendar: only the apps this person's role can see.
+    if (first === "calendar" && !second) {
+      return Response.json(await personaCalendar(principal.workspaceId, { canSee: (app) => !app || principalHasAccess(principal, `publishing.${app}`, "view") }));
+    }
     if (first && second === "media" && third) return publishingMediaResponse(request, await personaMediaRecord(principal.workspaceId, first, third));
     if (!first) {
       const [personas, accounts] = await Promise.all([listPersonaViews(principal.workspaceId), personaAccountChoices(principal.workspaceId)]);
@@ -132,9 +141,21 @@ export async function POST(request, context) {
 
 export async function PATCH(request, context) {
   try {
-    const [personaId, section, rowId] = await parts(context);
+    const [personaId, section, rowId, fourth] = await parts(context);
     const principal = await editor();
     const input = await body(request);
+    // The calendar: label a post made in Publishing, or move it to another day.
+    if (personaId === "calendar" && section === "posts" && rowId) {
+      const platform = await companyPostPlatform(principal.workspaceId, rowId);
+      if (platform && !principalHasAccess(principal, `publishing.${platform}`, "operate")) {
+        throw Object.assign(new Error(`Your role can't post on ${platform}, so it can't change this post.`), { status: 403 });
+      }
+      if (input.pillar !== undefined) return Response.json(await setCompanyPostPillar(principal, rowId, input.pillar));
+      return Response.json(await moveCompanyPost(principal, rowId, input.scheduledAt));
+    }
+    if (personaId && section === "rows" && rowId && fourth === "label") {
+      return Response.json(await setPersonaRowPillar(principal, personaId, rowId, input.pillar));
+    }
     if (personaId && !section) {
       assertAccountAccess(principal, input.accounts);
       return Response.json({ persona: await updatePersona(principal, personaId, input) });

@@ -22,10 +22,13 @@ import {
   newPersona,
   PersonaInputError,
   personaView,
+  PERSON_PILLARS,
   planReconcile,
   releaseHolds,
+  setRowPillar,
   updatePersonaSettings,
 } from "../personas/personas-model.js";
+import { calendarView, companyPostMoveProblem } from "../personas/calendar-model.js";
 import { MEDIA_APPS, mediaKindOf, PERSONA_APPS, planMediaSlots } from "../../../services/publishing/queue-runner/shared/personas.js";
 import { finishStagedMedia } from "./publishing-staged-media.js";
 import {
@@ -89,6 +92,7 @@ async function publishingState(workspaceId) {
     uploadsById: new Map(snapshot.uploads.map((upload) => [upload.id, upload])),
     accountsById: new Map(snapshot.accounts.map((account) => [account.id, account])),
     accounts: snapshot.accounts,
+    uploads: snapshot.uploads,
   };
 }
 
@@ -347,6 +351,62 @@ export async function requestPersonaFill(principal, personaId) {
     return { personaId };
   });
   return viewOf(principal.workspaceId, personaId);
+}
+
+// ---------------------------------------------------------------------------
+// Personas → Content calendar
+
+/**
+ * The company's posts for the calendar: every persona's posts (niche or
+ * personal) and the company's own brand posts. `canSee` hides apps the
+ * viewer's role can't see.
+ */
+export async function personaCalendar(workspaceId, { canSee } = {}) {
+  const [document, state] = await Promise.all([storeFor(workspaceId).read(), publishingState(workspaceId)]);
+  return calendarView(document.personas, { uploads: state.uploads, accounts: state.accounts, uploadPillars: document.uploadPillars, canSee });
+}
+
+/** Labels a persona's post Niche or Personal. Only the calendar changes; the post itself doesn't. */
+export async function setPersonaRowPillar(principal, personaId, rowId, pillar) {
+  await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
+    setRowPillar(findPersona(document, personaId), rowId, pillar);
+  }));
+  return { ok: true };
+}
+
+/** Labels a post made in Publishing on a persona's account. */
+export async function setCompanyPostPillar(principal, uploadId, pillar) {
+  if (!PERSON_PILLARS.includes(pillar)) throw new PersonaInputError("Choose Niche or Personal.");
+  const state = await publishingState(principal.workspaceId);
+  const upload = state.uploadsById.get(uploadId);
+  if (!upload) throw Object.assign(new Error("This post no longer exists."), { status: 404 });
+  await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
+    const owned = document.personas.some((persona) => Object.values(persona.accounts || {}).some((link) => link?.accountId === upload.accountId));
+    if (!owned) throw new PersonaInputError("This post is on the company's own account, so it's a brand post.");
+    document.uploadPillars ||= {};
+    document.uploadPillars[uploadId] = pillar;
+    // Forget labels of posts that are gone.
+    for (const id of Object.keys(document.uploadPillars)) if (!state.uploadsById.has(id)) delete document.uploadPillars[id];
+  }));
+  return { ok: true };
+}
+
+/** Moves a post made in Publishing (a brand post, say) to a new time. */
+export async function moveCompanyPost(principal, uploadId, scheduledAt) {
+  const state = await publishingState(principal.workspaceId);
+  const upload = state.uploadsById.get(uploadId);
+  const problem = companyPostMoveProblem(upload, scheduledAt);
+  if (problem) throw new PersonaInputError(problem);
+  await publishing.updateUpload(principal, uploadId, { scheduledAt: new Date(Date.parse(scheduledAt)).toISOString() });
+  return { ok: true, platform: upload.platform };
+}
+
+/** The platform of a Publishing post, for checking the viewer's access before changing it. */
+export async function companyPostPlatform(workspaceId, uploadId) {
+  const state = await publishingState(workspaceId);
+  const upload = state.uploadsById.get(uploadId);
+  if (!upload) throw Object.assign(new Error("This post no longer exists."), { status: 404 });
+  return upload.platform || state.accountsById.get(upload.accountId)?.platform || "";
 }
 
 // ---------------------------------------------------------------------------

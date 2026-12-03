@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3, BookUser, TrendingUp, ClipboardList, Globe2, Home, LogOut, Menu, MessageCircle, MessageCircleMore, MonitorDown, PhoneCall, PlugZap, Send, Settings2, SquarePen, Users, UsersRound, X } from "lucide-react";
+import { BarChart3, BookUser, CalendarDays, Contact, TrendingUp, ClipboardList, Globe2, Home, LogOut, Menu, MessageCircle, MessageCircleMore, MonitorDown, PhoneCall, PlugZap, ScanSearch, Send, Settings2, SquarePen, UserCog, Users, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CompanionBridgeBanner, CompanionBridgePill } from "./CompanionBridge";
 import CompanionUpdateBanner from "./CompanionUpdateBanner";
@@ -11,7 +11,7 @@ import CompanySwitcher from "./CompanySwitcher";
 import { isShellPath } from "./shell-routes";
 
 // Two levels. The slim rail on the left lists everything you can do; sections with
-// sub-pages (Messages, More) open a second panel beside it. Everything else is one click.
+// sub-pages (Messages, Personas, More) open a second panel beside it. Everything else is one click.
 const sections = [
   { id: "apps", label: "Home", icon: Home, href: "/apps" },
   { id: "connections", label: "Accounts", icon: PlugZap, href: "/config-manager", anyCapability: ["publishing.accounts.configure", "messaging.configure"] },
@@ -28,6 +28,19 @@ const sections = [
   },
   // Publishing: writing posts (yourself or with AI), posting and scheduling.
   { id: "publishing", label: "Publishing", icon: SquarePen, href: "/publishing" },
+  // Personas: the company's people who post for it, and the calendar of their
+  // niche and personal posts beside the company's brand posts.
+  {
+    id: "personas",
+    label: "Personas",
+    icon: Contact,
+    capability: "publishing.view",
+    children: [
+      { id: "personas-calendar", label: "Content calendar", description: "Niche, personal and brand posts", href: "/personas", icon: CalendarDays },
+      { id: "personas-competitors", label: "Competitor analysis", description: "Coming soon", href: "/personas/competitors", icon: ScanSearch },
+      { id: "personas-manage", label: "Manage personas", description: "People, accounts and schedules", href: "/personas/manage", icon: UserCog },
+    ],
+  },
   // Websites and Phone AI are hidden for now: remove "hidden" to show them again.
   { id: "website", label: "Websites", icon: Globe2, href: "/website-studio", hidden: true },
   // Contact Master on its own page; the same contacts are inside Groups too.

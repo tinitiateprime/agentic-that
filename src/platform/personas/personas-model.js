@@ -43,12 +43,37 @@ export class PersonaInputError extends Error {
 }
 
 export function emptyPersonasDocument() {
-  return { version: 1, personas: [] };
+  return { version: 1, personas: [], uploadPillars: {} };
 }
 
 export function coercePersonasDocument(value) {
   const personas = Array.isArray(value?.personas) ? value.personas.filter((item) => item && typeof item.id === "string") : [];
-  return { version: 1, personas };
+  // Labels for posts made in Publishing on a persona's account (persona rows keep their own).
+  const uploadPillars = {};
+  for (const [id, pillar] of Object.entries(value?.uploadPillars || {})) {
+    if (PERSON_PILLARS.includes(pillar)) uploadPillars[id] = pillar;
+  }
+  return { version: 1, personas, uploadPillars };
+}
+
+// ---------------------------------------------------------------------------
+// Content kinds. A persona's posts are about their niche (their work and
+// expertise) or personal (their own life). The company's own accounts post
+// brand content. The label only organises the calendar; it never changes a post.
+
+export const PERSON_PILLARS = ["niche", "personal"];
+
+export function pillarOf(value) {
+  return value === "personal" ? "personal" : "niche";
+}
+
+/** Labels a persona's post. Doesn't count as a change to the post, so it's never re-sent. */
+export function setRowPillar(persona, rowId, pillar) {
+  if (!PERSON_PILLARS.includes(pillar)) throw new PersonaInputError("Choose Niche or Personal.");
+  const row = persona.rows.find((item) => item.id === rowId && !item.deleted);
+  if (!row) throw Object.assign(new Error("This post no longer exists."), { status: 404 });
+  row.pillar = pillar;
+  return row;
 }
 
 // ---------------------------------------------------------------------------
@@ -96,6 +121,8 @@ export function newPersona(input, { userId, now = Date.now() }) {
     accounts: cleanAccounts(input.accounts),
     autoFill: input.autoFill !== false,
     pictureApps: normalizePictureApps(input.pictureApps),
+    // The person agreed to have their own accounts posted from this company.
+    consentedAt: input.consent === true ? created : null,
     /** Photos and videos stored for this persona, by file name (written only by the server). */
     library: /** @type {Record<string, any>} */ ({}),
     // The first week's posts wait for a check before they go out.
@@ -612,6 +639,7 @@ export function personaView(persona, { uploadsById = new Map(), accountsById = n
       app: row.app,
       appLabel: APP_LABELS[row.app] || row.app,
       text: row.text,
+      pillar: pillarOf(row.pillar),
       media: row.media
         ? {
           name: row.media.name,

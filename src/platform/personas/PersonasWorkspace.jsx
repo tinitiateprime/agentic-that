@@ -150,9 +150,9 @@ export default function PersonasWorkspace({ canEdit = false, publishingToken = "
     <div className={styles.shell}>
       <header className={styles.header}>
         <div>
-          <p>Publishing</p>
-          <h1>Personas</h1>
-          <span>Each persona has its own voice, accounts and schedule. You only change a post&apos;s date, time or app. The posts, file names and status are filled in for you.</span>
+          <p>Personas</p>
+          <h1>Manage personas</h1>
+          <span>The real people who post for your company. Each has their own voice, accounts and schedule. You only change a post&apos;s date, time or app. The posts, file names and status are filled in for you.</span>
         </div>
         {canEdit && !creating && (
           <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />New persona</button>
@@ -180,7 +180,7 @@ export default function PersonasWorkspace({ canEdit = false, publishingToken = "
           <div className={styles.empty}>
             <UserRound size={30} />
             <h3>No personas yet</h3>
-            <p>Make one for each person or brand you post as. Start from the Jobs &amp; placements coach, or describe your own in five short answers.</p>
+            <p>Add each real person who posts for your company. Start from the Jobs &amp; placements coach, or describe your own in five short answers.</p>
             {canEdit && <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />New persona</button>}
           </div>
         </div>
@@ -520,6 +520,7 @@ function NewPersona({ accounts, onCancel, onCreated }) {
   const [cadence, setCadence] = useState(DEFAULT_CADENCE);
   const [links, setLinks] = useState({});
   const [holdFirstWeek, setHoldFirstWeek] = useState(true);
+  const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
@@ -566,7 +567,7 @@ function NewPersona({ accounts, onCancel, onCreated }) {
     try {
       const { persona } = await api("", {
         method: "POST",
-        body: { name, skill: skillFromAnswers(name, answers), timeZone: browserTimeZone(), cadence, accounts: links, holdFirstWeek },
+        body: { name, skill: skillFromAnswers(name, answers), timeZone: browserTimeZone(), cadence, accounts: links, holdFirstWeek, consent },
       });
       onCreated(persona);
     } catch (failure) {
@@ -661,10 +662,16 @@ function NewPersona({ accounts, onCancel, onCreated }) {
           <span>Hold the first week&apos;s posts until I&apos;ve checked them (recommended)</span>
         </label>
 
+        {/* Apps remove made-up people, and a person's own accounts are theirs: only real people who agreed. */}
+        <label className={styles.field} style={{ gridTemplateColumns: "auto 1fr", alignItems: "center" }}>
+          <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} style={{ width: 18, height: 18 }} />
+          <span>This is a real person from our company, and they agree to have their accounts posted from here.</span>
+        </label>
+
         </>}
 
         <div className={styles.actions}>
-          <button type="button" className={styles.primary} disabled={busy || !name.trim() || !showAnswers} onClick={() => void create()}>
+          <button type="button" className={styles.primary} disabled={busy || !name.trim() || !showAnswers || !consent} onClick={() => void create()}>
             {busy ? <Loader2 className={styles.spin} size={15} /> : <CheckCircle2 size={15} />}Create persona
           </button>
           <button type="button" className={styles.secondary} onClick={onCancel}>Cancel</button>

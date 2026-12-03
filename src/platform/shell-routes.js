@@ -17,6 +17,7 @@ const SHELL_PREFIXES = [
   "/settings",
   "/console",
   "/publishing",
+  "/personas",
   "/contact-master",
   "/group-manager",
   "/content-manager",

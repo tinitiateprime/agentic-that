@@ -1,7 +1,11 @@
 # Personas
 
-A persona is a person or brand the workspace posts as, for example "Placement
-Coach". Each one has:
+A persona is a real person who posts for the company, for example Arjun, the
+chef at Saffron Table. Each company is its own AgenticThat workspace: its brand
+accounts are on the Accounts page, and its people are its personas (they don't
+need their own AgenticThat login). Adding a persona asks for confirmation that
+it's a real person who agreed to have their accounts posted from here. Each one
+has:
 
 - **a skill** (`<Persona>.skill.md`): who it is, who it writes for, what it
   talks about, how it sounds and what it never says. The AI reads it before
@@ -16,6 +20,24 @@ persona's Excel sheet. Everything else is automatic.
 A new persona can be described in one line ("Fitness coach for busy working
 women in India"). The Companion's AI then drafts the five answers and the plan
 for a quick check before it's created.
+
+## The Personas section
+
+Personas has its own section in the main menu:
+
+- **Content calendar** (`/personas`): every post on one month or week calendar,
+  in three kinds. **Niche** is a persona's posts about their work and
+  expertise, **Personal** their posts about their own life, and **Brand
+  building** the posts from the company's own accounts. A persona's posts start
+  as Niche; a label changes only the calendar, never the post. Posts made in
+  Publishing on a persona's account belong to that persona; everything else in
+  Publishing is Brand. Drag a post to another day (it keeps its time); posts
+  posting or posted stay put. The content mix bar shows each person's split and
+  the brand's count for the period, and warns when a kind is missing. Days ahead
+  with nothing planned are marked.
+- **Competitor analysis** (`/personas/competitors`): coming soon.
+- **Manage personas** (`/personas/manage`, formerly `/publishing/personas`,
+  which now redirects): each persona's skill, accounts, plan and schedule.
 
 ## How it works
 
@@ -86,7 +108,11 @@ for a quick check before it's created.
 - `src/platform/server/personas-store.js`, `app/api/personas/[[...path]]/route.js`:
   storage and API (website cookies; the Companion signs with its pairing token).
 - `src/platform/personas/PersonasWorkspace.jsx`, `PersonaSchedule.jsx` (post cards),
-  `app/publishing/personas/page.jsx`: the Personas page.
+  `app/personas/manage/page.jsx`: Manage personas.
+- `src/platform/personas/calendar-model.js`, `PersonaCalendar.jsx`,
+  `app/personas/page.jsx`: the Content calendar (`GET /api/personas/calendar`,
+  `PATCH /api/personas/calendar/posts/<upload>` and
+  `PATCH /api/personas/<persona>/rows/<row>/label`).
 - `services/publishing/queue-runner/server/services/personas/`: the sheet
   (`xlsx.ts`, `sheet.ts`), the AI writer (`writer.ts`), the folder sync
   (`persona-sync.ts`, including the media folder and making pictures), picture

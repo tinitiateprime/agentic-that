@@ -19,6 +19,10 @@ const {
   deletePersonaRow,
   editPersonaRow,
   listPersonaViews,
+  moveCompanyPost,
+  personaCalendar,
+  setCompanyPostPillar,
+  setPersonaRowPillar,
   personaAccountChoices,
   personasTestHooks,
   releasePersonaHolds,
@@ -307,4 +311,41 @@ test("a photo uploaded on the website becomes posts, and pictures can be replace
   row = view.rows.find((item) => item.id === linkedin.id);
   assert.deepEqual([row.pictureRequest, row.note], [null, "Gemini couldn't make a picture."]);
   await assert.rejects(changeRowPicture(principal, persona.id, linkedin.id, {}), /Choose a picture/);
+});
+
+test("the content calendar: persona posts, labels, and moving a brand post", async () => {
+  const queue = fakePublishing();
+  personasTestHooks.usePublishing(queue);
+  const workspace = { ...principal, workspaceId: "ws_calendar" };
+
+  const persona = await createPersona(workspace, {
+    name: "Arjun Menon", pictureApps: [], skill: "# Arjun", timeZone: "UTC",
+    accounts: { x: { accountId: "acc_x" } }, holdFirstWeek: false, consent: true,
+  });
+  const view = await addPersonaRows(workspace, persona.id, [{ date: inDays(2), time: "09:30", app: "x", text: "Biryani tips" }]);
+  const rowId = view.rows[0].id;
+  const scheduled = [...queue.uploads.values()][0];
+  // A brand post from the company's own LinkedIn, and one made in Publishing on Arjun's X.
+  queue.uploads.set("up_brand", { id: "up_brand", accountId: "acc_li", platform: "linkedin", caption: "Diwali menu", scheduledAt: `${inDays(3)}T10:00:00.000Z`, status: "queued" });
+  queue.uploads.set("up_manual", { id: "up_manual", accountId: "acc_x", platform: "x", caption: "Weekend", scheduledAt: `${inDays(4)}T10:00:00.000Z`, status: "queued" });
+
+  let calendar = await personaCalendar(workspace.workspaceId);
+  assert.equal(calendar.posts.length, 3, "the row's own scheduled post isn't shown twice");
+  assert.ok(!calendar.posts.some((post) => post.uploadId === scheduled.id));
+  assert.deepEqual(calendar.posts.map((post) => post.pillar), ["niche", "brand", "niche"]);
+
+  // Labels change only the calendar: the scheduled post isn't touched.
+  queue.calls.length = 0;
+  await setPersonaRowPillar(workspace, persona.id, rowId, "personal");
+  await setCompanyPostPillar(workspace, "up_manual", "personal");
+  await assert.rejects(setCompanyPostPillar(workspace, "up_brand", "personal"), /brand post/);
+  assert.deepEqual(queue.calls, []);
+  calendar = await personaCalendar(workspace.workspaceId);
+  assert.deepEqual(calendar.posts.map((post) => post.pillar), ["personal", "brand", "personal"]);
+
+  // A brand post moves to another day; a persona's scheduled post can't move this way.
+  await moveCompanyPost(workspace, "up_brand", `${inDays(5)}T10:00:00.000Z`);
+  assert.equal(queue.uploads.get("up_brand").scheduledAt, `${inDays(5)}T10:00:00.000Z`);
+  await assert.rejects(moveCompanyPost(workspace, scheduled.id, `${inDays(5)}T10:00:00.000Z`), /persona/);
+  await assert.rejects(moveCompanyPost(workspace, "up_brand", "2020-01-01T00:00:00.000Z"), /future/);
 });
