@@ -96,3 +96,12 @@ test("stored labels keep only niche and personal", () => {
   assert.deepEqual(document.uploadPillars, { a: "personal", c: "niche" });
   assert.deepEqual(coercePersonasDocument({}).uploadPillars, {});
 });
+
+test("a person who posts their own posts needs only a name: no voice, plan or AI writing", () => {
+  const person = newPersona({ name: "Arjun Menon", autoFill: false, holdFirstWeek: false, consent: true, accounts: { instagram: { accountId: "acc_arjun_ig" } } }, { now: NOW });
+  assert.equal(person.autoFill, false);
+  assert.equal(person.fillRequestedAt, null, "the AI is never asked to write for them");
+  assert.deepEqual(person.cadence, {});
+  assert.equal(person.skill, "# Arjun Menon");
+  assert.throws(() => newPersona({ name: "Naina" }, { now: NOW }), /needs a skill/, "an AI persona still needs its voice");
+});

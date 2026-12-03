@@ -155,33 +155,48 @@ export default function PersonasWorkspace({ canEdit = false, publishingToken = "
           <span>The real people who post for your company. Each has their own voice, accounts and schedule. You only change a post&apos;s date, time or app. The posts, file names and status are filled in for you.</span>
         </div>
         {canEdit && !creating && (
-          <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />New persona</button>
+          <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />Add person</button>
         )}
       </header>
 
       {error && <p className={cx(styles.message, styles.bad)} role="alert">{error}</p>}
-      <CompanionNotice companion={companion} />
+      {/* The AI notices matter only once a persona lets the AI write its posts. */}
+      {personas?.some((persona) => persona.autoFill) && <CompanionNotice companion={companion} />}
 
       {personas === null ? (
         <div className={styles.panel}><div className={styles.empty}><Loader2 className={styles.spin} size={22} />Loading personas…</div></div>
       ) : creating ? (
-        <NewPersona
-          accounts={accounts}
-          onCancel={() => setCreating(false)}
-          onCreated={(persona) => {
-            replace(persona);
-            setSelectedId(persona.id);
-            setCreating(false);
-            setTab("schedule");
-          }}
-        />
+        (creating === "ai" ? (
+          <NewPersona
+            accounts={accounts}
+            onCancel={() => setCreating(false)}
+            onCreated={(persona) => {
+              replace(persona);
+              setSelectedId(persona.id);
+              setCreating(false);
+              setTab("schedule");
+            }}
+          />
+        ) : (
+          <AddPerson
+            accounts={accounts}
+            onCancel={() => setCreating(false)}
+            onUseAi={() => setCreating("ai")}
+            onCreated={(persona) => {
+              replace(persona);
+              setSelectedId(persona.id);
+              setCreating(false);
+              setTab("schedule");
+            }}
+          />
+        ))
       ) : personas.length === 0 ? (
         <div className={styles.panel}>
           <div className={styles.empty}>
             <UserRound size={30} />
-            <h3>No personas yet</h3>
-            <p>Add each real person who posts for your company. Start from the Jobs &amp; placements coach, or describe your own in five short answers.</p>
-            {canEdit && <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />New persona</button>}
+            <h3>No people yet</h3>
+            <p>Add each real person who posts for your company: their name and their own accounts.</p>
+            {canEdit && <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />Add person</button>}
           </div>
         </div>
       ) : (
@@ -284,7 +299,9 @@ function PersonaPanel({ persona, accounts, canEdit, tab, setTab, companion, onCh
         <div>
           <h2>{persona.name}</h2>
           <small>
-            {persona.lastFilledAt ? `AI last wrote posts ${ago(persona.lastFilledAt)}` : "The AI writes the first week once the Companion is online"}
+            {!persona.autoFill
+              ? `Posts their own posts · ${persona.linkedApps.length ? persona.linkedApps.map((app) => APP_LABELS[app]).join(", ") : "no accounts linked yet"}`
+              : persona.lastFilledAt ? `AI last wrote posts ${ago(persona.lastFilledAt)}` : "The AI writes the first week once the Companion is online"}
             {" · "}{persona.timeZone}
           </small>
         </div>
@@ -296,7 +313,7 @@ function PersonaPanel({ persona, accounts, canEdit, tab, setTab, companion, onCh
       </div>
 
       <div className={styles.tabs} role="tablist">
-        {[["schedule", "Posts", CalendarDays], ["brain", "Voice", Brain], ["settings", "Accounts & settings", Settings2]].map(([id, label, Icon]) => (
+        {[["schedule", "Posts", CalendarDays], ...(persona.autoFill ? [["brain", "Voice", Brain]] : []), ["settings", "Accounts & settings", Settings2]].map(([id, label, Icon]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
             <Icon size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />{label}
           </button>
@@ -318,7 +335,7 @@ function PersonaPanel({ persona, accounts, canEdit, tab, setTab, companion, onCh
           </>
         )}
 
-        {tab === "brain" && <SkillEditor persona={persona} canEdit={canEdit} busy={busy} run={run} open={open} />}
+        {tab === "brain" && persona.autoFill && <SkillEditor persona={persona} canEdit={canEdit} busy={busy} run={run} open={open} />}
 
         {tab === "settings" && (
           <PersonaSettings persona={persona} accounts={accounts} canEdit={canEdit} busy={busy} run={run} onDeleted={onDeleted} />
@@ -467,6 +484,7 @@ function PersonaSettings({ persona, accounts, canEdit, busy, run, onDeleted }) {
         </div>
       </div>
 
+      {autoFill && <>
       <div className={styles.field}>
         <span>How often it posts</span>
         <small>The AI keeps the next 7 days filled to this plan.</small>
@@ -489,10 +507,11 @@ function PersonaSettings({ persona, accounts, canEdit, busy, run, onDeleted }) {
           })}
         </div>
       </div>
+      </>}
 
       <label className={styles.field} style={{ gridTemplateColumns: "auto 1fr", alignItems: "center" }}>
         <input type="checkbox" checked={autoFill} disabled={!canEdit} onChange={(event) => setAutoFill(event.target.checked)} style={{ width: 18, height: 18 }} />
-        <span>Let the AI write the coming week automatically</span>
+        <span>Let the AI write the coming week automatically{autoFill ? "" : " (optional, for later)"}</span>
       </label>
 
       {canEdit && (
@@ -508,7 +527,96 @@ function PersonaSettings({ persona, accounts, canEdit, busy, run, onDeleted }) {
 }
 
 // ---------------------------------------------------------------------------
-// A new persona
+// Adding a person: a name and their own accounts. They post their own posts.
+
+function AddPerson({ accounts, onCancel, onUseAi, onCreated }) {
+  const [name, setName] = useState("");
+  const [links, setLinks] = useState({});
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const apps = PERSONA_APPS.filter((app) => app !== "reddit" || accounts.some((account) => account.platform === app));
+
+  const create = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const { persona } = await api("", {
+        method: "POST",
+        body: { name, timeZone: browserTimeZone(), accounts: links, autoFill: false, holdFirstWeek: false, consent },
+      });
+      onCreated(persona);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className={styles.panel} aria-label="Add person">
+      <div className={styles.panelHead}>
+        <div>
+          <h2>Add person</h2>
+          <small>Their name and their own accounts. That&apos;s all.</small>
+        </div>
+        <button type="button" className={styles.ghost} onClick={onCancel}><X size={16} />Cancel</button>
+      </div>
+      <div className={cx(styles.panelBody, styles.form)}>
+        {error && <p className={cx(styles.message, styles.bad)} role="alert">{error}</p>}
+        <label className={styles.field}>
+          <span>Name</span>
+          <input value={name} autoFocus maxLength={80} placeholder="e.g. Arjun Menon" onChange={(event) => setName(event.target.value)} />
+        </label>
+
+        <div className={styles.field}>
+          <span>Their accounts</span>
+          {accounts.length === 0 ? (
+            <p className={cx(styles.notice, styles.warn)}>
+              <AlertTriangle size={16} />
+              <span className={styles.grow}>No accounts connected yet. Connect this person&apos;s Instagram, Facebook and others on the Accounts page, then pick them here. You can also add the person now and link them later.</span>
+              <a className={styles.secondary} href="/config-manager?service=publishing">Accounts</a>
+            </p>
+          ) : (
+            <>
+              <small>Pick the accounts that belong to this person (not the company&apos;s own accounts). You can change these later.</small>
+              <div className={styles.twoCol}>
+                {apps.map((app) => (
+                  <AccountPicker key={app} app={app} accounts={accounts} value={links[app]}
+                    onChange={(link) => setLinks((current) => {
+                      const next = { ...current };
+                      if (link) next[app] = link;
+                      else delete next[app];
+                      return next;
+                    })} />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Apps remove made-up people, and a person's own accounts are theirs: only real people who agreed. */}
+        <label className={styles.field} style={{ gridTemplateColumns: "auto 1fr", alignItems: "center" }}>
+          <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} style={{ width: 18, height: 18 }} />
+          <span>This is a real person from our company, and they agree to have their accounts posted from here.</span>
+        </label>
+
+        <div className={styles.actions} style={{ justifyContent: "space-between" }}>
+          <span className={styles.actions}>
+            <button type="button" className={styles.primary} disabled={busy || !name.trim() || !consent} onClick={() => void create()}>
+              {busy ? <Loader2 className={styles.spin} size={15} /> : <CheckCircle2 size={15} />}Add person
+            </button>
+            <button type="button" className={styles.secondary} onClick={onCancel}>Cancel</button>
+          </span>
+          <button type="button" className={styles.ghost} onClick={onUseAi}><Sparkles size={15} />Let AI write their posts instead</button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// A new persona whose posts the AI writes (optional, for later)
 
 function NewPersona({ accounts, onCancel, onCreated }) {
   const [presetId, setPresetId] = useState("describe");

@@ -181,7 +181,7 @@ export default function PersonaSchedule({ persona, canEdit, onChange, onOpen, se
           <button type="button" className={styles.ghost} onClick={() => setMenu(!menu)} aria-expanded={menu}>More<ChevronDown size={14} /></button>
           {menu && (
             <div className={styles.menuList} role="menu" onClick={() => setMenu(false)}>
-              {canEdit && <button type="button" role="menuitem" onClick={() => void run("fill", () => api(`/${persona.id}/fill`, { method: "POST" }), "Asked the AI to write the coming week. Give it a minute or two.")}><RefreshCw size={14} />Write next 7 days now</button>}
+              {canEdit && persona.autoFill && <button type="button" role="menuitem" onClick={() => void run("fill", () => api(`/${persona.id}/fill`, { method: "POST" }), "Asked the AI to write the coming week. Give it a minute or two.")}><RefreshCw size={14} />Write next 7 days now</button>}
               <button type="button" role="menuitem" onClick={() => onOpen("sheet")}><FileSpreadsheet size={14} />Open in Excel</button>
               <button type="button" role="menuitem" onClick={() => onOpen("folder")}><FolderOpen size={14} />Open folder on this computer</button>
             </div>
@@ -199,13 +199,18 @@ export default function PersonaSchedule({ persona, canEdit, onChange, onOpen, se
 
       {adding && canEdit && <AddPost persona={persona} today={today} onDone={(updated) => { if (updated) onChange(updated); setAdding(false); }} setMessage={setMessage} />}
 
-      {!persona.rows.length && (
+      {!persona.rows.length && (persona.autoFill ? (
         <div className={styles.empty}>
           <Sparkles size={26} />
           <h3>The AI is writing the first week</h3>
           <p>Posts appear here in a minute or two while the AgenticThat Companion is open. You can also add your own photo or video.</p>
         </div>
-      )}
+      ) : (
+        <div className={styles.empty}>
+          <h3>No posts yet</h3>
+          <p>This person&apos;s posts appear here and on the Content calendar. Add a post, or a photo or video of theirs.</p>
+        </div>
+      ))}
 
       {groups.map(([date, rows]) => (
         <section key={date} className={styles.day}>

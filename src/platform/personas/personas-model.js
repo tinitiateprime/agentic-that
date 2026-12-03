@@ -111,15 +111,18 @@ function pictureAppsOf(persona) {
 
 export function newPersona(input, { userId, now = Date.now() }) {
   const created = nowIso(now);
+  const name = cleanName(input.name);
+  // A person who posts their own posts needs no voice for the AI: just a name and accounts.
+  const autoFill = input.autoFill !== false;
   const persona = {
     id: newId("persona"),
-    name: cleanName(input.name),
-    skill: text(input.skill, MAX_SKILL_CHARS),
+    name,
+    skill: text(input.skill, MAX_SKILL_CHARS) || (autoFill ? "" : `# ${name}`),
     skillUpdatedAt: created,
     timeZone: validTimeZone(input.timeZone),
     cadence: normalizeCadence(input.cadence),
     accounts: cleanAccounts(input.accounts),
-    autoFill: input.autoFill !== false,
+    autoFill,
     pictureApps: normalizePictureApps(input.pictureApps),
     // The person agreed to have their own accounts posted from this company.
     consentedAt: input.consent === true ? created : null,
@@ -127,7 +130,7 @@ export function newPersona(input, { userId, now = Date.now() }) {
     library: /** @type {Record<string, any>} */ ({}),
     // The first week's posts wait for a check before they go out.
     holdUntil: input.holdFirstWeek === false ? null : new Date(now + FIRST_WEEK_HOLD_MS).toISOString(),
-    fillRequestedAt: created,
+    fillRequestedAt: autoFill ? created : null,
     lastFilledAt: null,
     fillError: null,
     history: /** @type {string[]} */ ([]),
