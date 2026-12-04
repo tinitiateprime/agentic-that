@@ -1,17 +1,26 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Loader2, PencilLine, Store } from "lucide-react";
+import { ArrowLeft, ArrowRight, CalendarDays, Loader2, MapPin, PencilLine, Star, Store } from "lucide-react";
 import { browserTimeZone, businessApi, personaHref, rememberPersona } from "./persona-api";
 import personaStyles from "./personas.module.css";
 import styles from "./business.module.css";
 
-// Making a persona: one line about the business, then a short summary to
-// check. Everything else (hours, phone, links) comes later, from its home.
+// Making a business persona, in two short screens:
+//   1. Tell us about your business: one line (and what it'll get)
+//   2. Meet <name>: who the AI thinks it is, and how it could post this week.
+//      "Looks right, create it", or change something first.
+// Nothing is posted until the owner says so.
 
 const cx = (...names) => names.filter(Boolean).join(" ");
 const EXAMPLE = "Saffron Table, a South Indian restaurant in Koramangala, Bengaluru, known for ghee roast dosa";
+const BENEFITS = [
+  [CalendarDays, "Posts written for you", "In your voice, for every app"],
+  [MapPin, "Found on Google", "Your listing, map and updates"],
+  [Star, "Replies handled", "Reviews answered in your voice"],
+];
 
 export function Monogram({ name, large = false }) {
   const letters = String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
@@ -20,13 +29,17 @@ export function Monogram({ name, large = false }) {
 
 const lines = (value) => (Array.isArray(value) ? value.join("\n") : String(value || ""));
 
-/** @param {{ first?: boolean }} props `first`: the workspace has no persona yet. */
-export default function PersonaCreate({ first = false }) {
+/**
+ * @param {{ first?: boolean, firstName?: string, home?: boolean }} props
+ * `first`: the workspace has no business yet. `home`: shown as Home.
+ */
+export default function PersonaCreate({ first = false, firstName = "", home = false }) {
   const router = useRouter();
   const [meta, setMeta] = useState(null);
   const [step, setStep] = useState("describe");
   const [oneLine, setOneLine] = useState("");
   const [draft, setDraft] = useState(null);
+  const [editing, setEditing] = useState(false);
   const [bringPeople, setBringPeople] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -36,12 +49,13 @@ export default function PersonaCreate({ first = false }) {
   }, []);
 
   const types = meta?.types || [];
-  // People who don't post for a persona yet: they come along with this one.
+  // People who don't post for a business yet: they come along with this one.
   const freePeople = (meta?.personas || []).filter((person) => !person.businessId);
 
-  const startDraft = (fields) => {
-    setDraft({ name: "", type: "other", city: "", about: "", offerings: "", voice: "", themes: "", ...fields });
-    setStep("check");
+  const startDraft = (fields, edit) => {
+    setDraft({ name: "", type: "other", city: "", about: "", offerings: "", voice: "", themes: "", samples: [], ...fields });
+    setEditing(edit);
+    setStep("preview");
   };
 
   const fillWithAi = async () => {
@@ -49,7 +63,7 @@ export default function PersonaCreate({ first = false }) {
     setError("");
     try {
       const { draft: made } = await businessApi("/draft", { method: "POST", body: { oneLine } });
-      startDraft({ ...made, offerings: lines(made.offerings), themes: lines(made.themes) });
+      startDraft({ ...made, offerings: lines(made.offerings), themes: lines(made.themes) }, false);
     } catch (reason) {
       setError(reason.message);
     } finally {
@@ -68,7 +82,7 @@ export default function PersonaCreate({ first = false }) {
           type: draft.type,
           oneLine,
           timeZone: browserTimeZone(),
-          // Who it's for and what to avoid come from the AI's draft (or the kind of business), unseen here.
+          // Who it's for and what to avoid come from the AI's draft (or the kind of business).
           profile: { city: draft.city, about: draft.about, offerings: draft.offerings, voice: draft.voice, themes: draft.themes, audience: draft.audience || "", avoid: draft.avoid || "" },
           staffPersonaIds: bringPeople ? freePeople.map((person) => person.id) : [],
         },
@@ -85,98 +99,150 @@ export default function PersonaCreate({ first = false }) {
   const type = types.find((item) => item.id === draft?.type);
   const peopleNames = freePeople.map((person) => person.name);
   const peopleLine = peopleNames.length <= 2 ? peopleNames.join(" and ") : `${peopleNames.slice(0, 2).join(", ")} and ${peopleNames.length - 2} more`;
+  const offerings = String(draft?.offerings || "").split("\n").map((item) => item.trim()).filter(Boolean);
+
+  if (step === "describe") {
+    return (
+      <div className={personaStyles.shell}>
+        <div className={styles.createWrap}>
+          {!first && <button type="button" className={styles.back} onClick={() => router.back()}><ArrowLeft size={14} />Back</button>}
+          <p className={styles.kicker}>{first ? `Welcome${firstName ? `, ${firstName.charAt(0).toUpperCase()}${firstName.slice(1)}` : ""}` : "Add another business"}</p>
+          <h1 className={styles.bigTitle}>Tell us about your business or brand</h1>
+          <p className={styles.lead}>A café, a clothing label, or you as a creator: one line is enough. AgenticThat gets to know it, writes its posts in its own voice, and keeps everything in one place.</p>
+          <form
+            className={styles.oneLine}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (oneLine.trim().length >= 4 && !busy) void fillWithAi();
+            }}
+          >
+            <input value={oneLine} onChange={(event) => setOneLine(event.target.value)} placeholder={EXAMPLE} maxLength={300} autoFocus aria-label="Your business in one line" disabled={busy === "draft"} />
+            <button type="submit" className={personaStyles.primary} disabled={oneLine.trim().length < 4 || Boolean(busy) || !meta}>
+              {busy === "draft" ? <><Loader2 className={personaStyles.spin} size={16} />Getting to know it…</> : <>Continue<ArrowRight size={16} /></>}
+            </button>
+          </form>
+          <p className={styles.hint}>
+            Include its name and city.
+            {first && freePeople.length > 0 && <> {peopleLine} will post for it too.</>}
+          </p>
+          {error && (
+            <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert">
+              <span className={personaStyles.grow}>{error}</span>
+              <button type="button" className={personaStyles.secondary} onClick={() => startDraft({ about: oneLine }, true)}><PencilLine size={15} />Fill it in myself</button>
+            </p>
+          )}
+
+          <div className={styles.benefitGrid}>
+            {BENEFITS.map(([Icon, title, detail]) => (
+              <div key={title} className={styles.benefit}>
+                <Icon size={18} />
+                <strong>{title}</strong>
+                <small>{detail}</small>
+              </div>
+            ))}
+          </div>
+
+          <p className={styles.footLinks}>
+            {!error && <button type="button" className={styles.linkButton} disabled={!meta} onClick={() => startDraft({ about: oneLine }, true)}>Fill it in myself</button>}
+            {home && <Link className={styles.linkButton} href="/apps/all">Looking for something else? See all tools</Link>}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={personaStyles.shell}>
       <div className={styles.createWrap}>
-        {step === "describe" ? (
-          <>
-            {!first && <button type="button" className={styles.back} onClick={() => router.back()}><ArrowLeft size={14} />Back</button>}
-            <p className={styles.kicker}>{first ? "Personas" : "New persona"}</p>
-            <h1 className={styles.bigTitle}>What&apos;s your business?</h1>
-            <p className={styles.lead}>
-              Describe it in one line. AgenticThat sets up its voice and posts from it, and builds the rest around it.
-              {first && freePeople.length > 0 && <> {peopleLine} will post for it.</>}
-            </p>
-            <form
-              className={styles.oneLine}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (oneLine.trim().length >= 4 && !busy) void fillWithAi();
-              }}
-            >
-              <input value={oneLine} onChange={(event) => setOneLine(event.target.value)} placeholder={EXAMPLE} maxLength={300} autoFocus aria-label="Your business in one line" />
-              <button type="submit" className={personaStyles.primary} disabled={oneLine.trim().length < 4 || Boolean(busy) || !meta}>
-                {busy === "draft" ? <><Loader2 className={personaStyles.spin} size={16} />Setting it up…</> : <>Continue<ArrowRight size={16} /></>}
-              </button>
-            </form>
-            <p className={styles.hint}>Include the name and the city if you can.</p>
-            {error && (
-              <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert">
-                <span className={personaStyles.grow}>{error}</span>
-                <button type="button" className={personaStyles.secondary} onClick={() => startDraft({ about: oneLine })}><PencilLine size={15} />Fill it in myself</button>
-              </p>
-            )}
-            {!error && (
-              <button type="button" className={styles.linkButton} disabled={!meta} onClick={() => startDraft({ about: oneLine })}>Or fill it in myself</button>
-            )}
-          </>
-        ) : (
-          <>
-            <button type="button" className={styles.back} onClick={() => setStep("describe")}><ArrowLeft size={14} />Back</button>
-            <p className={styles.kicker}>Check and create</p>
-            <section className={personaStyles.panel}>
-              <div className={styles.summaryHead}>
-                <Monogram name={draft.name} large />
-                <div className={styles.summaryName}>
-                  <input value={draft.name} onChange={set("name")} placeholder="Business name" maxLength={80} aria-label="Business name" />
-                  <span>
-                    <select value={draft.type} onChange={set("type")} aria-label="Kind of business">
+        <button type="button" className={styles.back} onClick={() => setStep("describe")}><ArrowLeft size={14} />Back</button>
+        <section className={cx(personaStyles.panel, styles.meet)}>
+          <div className={styles.summaryHead}>
+            <Monogram name={draft.name} large />
+            <div className={styles.summaryName}>
+              <p className={styles.kicker} style={{ margin: 0 }}>Meet</p>
+              {editing
+                ? <input value={draft.name} onChange={set("name")} placeholder="Business name" maxLength={80} aria-label="Business name" />
+                : <h2 className={styles.meetName}>{draft.name || "Your business"}</h2>}
+              <p className={styles.meetLine}>{[type?.label, draft.city].filter(Boolean).join(" · ")}</p>
+            </div>
+          </div>
+
+          <div className={personaStyles.panelBody}>
+            {!editing ? (
+              <>
+                {draft.about && <p className={styles.meetAbout}>{draft.about}</p>}
+                {draft.voice && <p className={styles.meetVoice}><strong>How it sounds:</strong> {draft.voice}</p>}
+                {offerings.length > 0 && (
+                  <p className={styles.meetVoice}><strong>{type?.offeringsLabel || "What it offers"}:</strong> {offerings.slice(0, 6).join(", ")}</p>
+                )}
+                {draft.samples?.length > 0 && (
+                  <>
+                    <h3 className={styles.sideTitle} style={{ marginTop: 18 }}>How it could post this week</h3>
+                    <div className={styles.sampleGrid}>
+                      {draft.samples.map((sample) => (
+                        <article key={`${sample.app}-${sample.day}-${sample.text.slice(0, 20)}`} className={styles.sample}>
+                          <span className={cx(personaStyles.chip)}>{sample.appLabel}{sample.day ? ` · ${sample.day}` : ""}</span>
+                          <p>{sample.text}</p>
+                        </article>
+                      ))}
+                    </div>
+                    <p className={styles.hint}>Examples only. Nothing is posted until you say so.</p>
+                  </>
+                )}
+              </>
+            ) : (
+              <div className={personaStyles.form}>
+                <div className={styles.twoCols}>
+                  <label className={personaStyles.field}>
+                    <span>Kind of business</span>
+                    <select value={draft.type} onChange={set("type")}>
                       {types.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
                     </select>
-                    <input value={draft.city} onChange={set("city")} placeholder="City or area" maxLength={80} aria-label="City or area" />
-                  </span>
-                </div>
-              </div>
-              <div className={personaStyles.panelBody}>
-                <div className={personaStyles.form}>
-                  <label className={personaStyles.field}>
-                    <span>About</span>
-                    <textarea value={draft.about} onChange={set("about")} maxLength={1200} placeholder={type?.example} />
                   </label>
-                  <div className={styles.twoCols}>
-                    <label className={personaStyles.field}>
-                      <span>{type?.offeringsLabel || "What you offer"}</span>
-                      <textarea value={draft.offerings} onChange={set("offerings")} placeholder="One per line" />
-                    </label>
-                    <label className={personaStyles.field}>
-                      <span>What posts are about</span>
-                      <textarea value={draft.themes} onChange={set("themes")} placeholder={(type?.themes || []).join("\n")} />
-                      <small>Leave empty to use the usual ones for this kind of business.</small>
-                    </label>
-                  </div>
                   <label className={personaStyles.field}>
-                    <span>How it sounds</span>
-                    <input value={draft.voice} onChange={set("voice")} maxLength={400} placeholder="Leave empty to use the usual voice for this kind of business" />
+                    <span>City or area</span>
+                    <input value={draft.city} onChange={set("city")} placeholder="Koramangala, Bengaluru" maxLength={80} />
                   </label>
-                  {freePeople.length > 0 && (
-                    <label className={styles.person}>
-                      <input type="checkbox" checked={bringPeople} onChange={(event) => setBringPeople(event.target.checked)} />
-                      {peopleLine} will post for {draft.name || "it"}
-                    </label>
-                  )}
-                  <p className={styles.hint}>Hours, phone, address and links come next, on its home.</p>
                 </div>
+                <label className={personaStyles.field}>
+                  <span>About</span>
+                  <textarea value={draft.about} onChange={set("about")} maxLength={1200} placeholder={type?.example} />
+                </label>
+                <div className={styles.twoCols}>
+                  <label className={personaStyles.field}>
+                    <span>{type?.offeringsLabel || "What you offer"}</span>
+                    <textarea value={draft.offerings} onChange={set("offerings")} placeholder="One per line" />
+                  </label>
+                  <label className={personaStyles.field}>
+                    <span>What posts are about</span>
+                    <textarea value={draft.themes} onChange={set("themes")} placeholder={(type?.themes || []).join("\n")} />
+                    <small>Leave empty for the usual ones for this kind of business.</small>
+                  </label>
+                </div>
+                <label className={personaStyles.field}>
+                  <span>How it sounds</span>
+                  <input value={draft.voice} onChange={set("voice")} maxLength={400} placeholder="Leave empty for the usual voice for this kind of business" />
+                </label>
               </div>
-            </section>
-            {error && <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert" style={{ marginTop: 14 }}>{error}</p>}
-            <p className={personaStyles.actions} style={{ marginTop: 16 }}>
-              <button type="button" className={personaStyles.primary} disabled={!draft.name.trim() || Boolean(busy)} onClick={() => void create()}>
-                {busy === "create" ? <Loader2 className={personaStyles.spin} size={16} /> : <Store size={16} />}Create persona
-              </button>
-            </p>
-          </>
-        )}
+            )}
+
+            {freePeople.length > 0 && (
+              <label className={styles.person} style={{ marginTop: 16 }}>
+                <input type="checkbox" checked={bringPeople} onChange={(event) => setBringPeople(event.target.checked)} />
+                {peopleLine} will post for {draft.name || "it"}
+              </label>
+            )}
+          </div>
+        </section>
+
+        {error && <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert" style={{ marginTop: 14 }}>{error}</p>}
+        <p className={personaStyles.actions} style={{ marginTop: 16 }}>
+          <button type="button" className={personaStyles.primary} disabled={!draft.name.trim() || Boolean(busy)} onClick={() => void create()}>
+            {busy === "create" ? <Loader2 className={personaStyles.spin} size={16} /> : <Store size={16} />}{editing ? `Create ${draft.name || "it"}` : "Looks right, create it"}
+          </button>
+          {!editing && <button type="button" className={personaStyles.secondary} onClick={() => setEditing(true)}><PencilLine size={15} />Change something</button>}
+        </p>
+        <p className={styles.hint}>You&apos;ll add hours, phone and links on its home, or bring them in from Google.</p>
       </div>
     </div>
   );

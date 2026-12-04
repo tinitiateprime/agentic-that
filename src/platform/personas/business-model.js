@@ -239,7 +239,7 @@ export function businessSkill(business) {
 
 export function businessDraftPrompt(oneLine, typeHint = "") {
   return [
-    "You set up the marketing profile of a real local business from one line its owner wrote.",
+    "You set up the marketing profile of a real business, brand or creator from one line its owner wrote.",
     `The owner wrote: ${text(oneLine, 300)}`,
     typeHint && isBusinessType(typeHint) ? `The owner says it is a: ${businessType(typeHint).label}.` : "",
     "",
@@ -253,6 +253,7 @@ export function businessDraftPrompt(oneLine, typeHint = "") {
     '- "voice": how its posts should sound, in one sentence.',
     '- "avoid": what its posts must never say or do, in one sentence.',
     '- "themes": 4 to 6 short themes its social media posts rotate through.',
+    '- "samples": 3 example posts it could publish this week, as an array of { "app", "day", "text" }. "app" is one of "instagram", "facebook", "linkedin", "x", "youtube" or "google" (a Google Business update, only for a business people visit), each used once, the ones that fit it best. "day" is a weekday (Mon to Sun), in order. "text" is 25 to 60 words in its voice, about one of its themes; no hashtags on google, at most 3 elsewhere. Never invent prices, offers, dates or phone numbers.',
     "Answer with the JSON object only.",
   ].filter(Boolean).join("\n");
 }
@@ -273,15 +274,34 @@ export function readBusinessDraft(raw, oneLine = "") {
     voice: text(raw.voice, 400),
     avoid: text(raw.avoid, 600),
     themes: listOf(raw.themes, 6, 80),
+    samples: readSamples(raw.samples),
   };
+}
+
+const SAMPLE_APPS = { instagram: "Instagram", facebook: "Facebook", google: "Google", linkedin: "LinkedIn", x: "X", youtube: "YouTube" };
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/** The AI's example posts, for the preview before a persona is made (never posted). */
+function readSamples(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => {
+      const app = String(item?.app || "").toLowerCase().replace(/[^a-z]/g, "");
+      const day = WEEKDAYS.find((name) => String(item?.day || "").toLowerCase().startsWith(name.toLowerCase())) || "";
+      return { app: SAMPLE_APPS[app] ? app : "instagram", appLabel: SAMPLE_APPS[app] || "Instagram", day, text: text(item?.text, 600) };
+    })
+    .filter((item) => item.text)
+    .slice(0, 3);
 }
 
 // ---------------------------------------------------------------------------
 // The persona's home: a short guided path, one step at a time, then what's
 // coming. A step is done by doing it, or (if optional) by skipping it.
 
-export const STEP_IDS = ["accounts", "contact", "people", "posts"];
-const OPTIONAL_STEPS = new Set(["people"]);
+export const STEP_IDS = ["accounts", "google", "contact", "people", "posts"];
+const OPTIONAL_STEPS = new Set(["google", "people"]);
+
+const capitalize = (value) => String(value || "").charAt(0).toUpperCase() + String(value || "").slice(1);
 
 /** What the profile still needs before the AI can write well about the business. */
 export function profileGaps(business) {
@@ -290,15 +310,20 @@ export function profileGaps(business) {
   const gaps = [];
   if (!profile.about) gaps.push("a short description");
   if (!profile.offerings?.length) gaps.push(type.offeringsLabel.toLowerCase());
-  if (!profile.address && !profile.city) gaps.push("where it is");
-  if (!profile.phone && !profile.whatsapp) gaps.push("a phone or WhatsApp number");
+  if (type.local && !profile.address && !profile.city) gaps.push("where it is");
+  if (type.local && !profile.phone && !profile.whatsapp) gaps.push("a phone or WhatsApp number");
+  if (!type.local && !profile.email && !profile.whatsapp && !profile.website) gaps.push("an email, WhatsApp or website");
   return gaps;
 }
 
-/** How customers reach the business: what's missing. */
+/** How customers reach the business: what's missing. Creators and online brands need no address or hours. */
 function contactGaps(business) {
   const profile = business.profile || {};
   const gaps = [];
+  if (!businessType(business.type).local) {
+    if (!profile.email && !profile.whatsapp && !profile.website && !profile.bookingUrl) gaps.push("an email, WhatsApp or website");
+    return gaps;
+  }
   if (!profile.phone && !profile.whatsapp) gaps.push("a phone or WhatsApp number");
   if (!profile.address && !profile.mapsUrl) gaps.push("the address or Google Maps link");
   if (!profile.hours) gaps.push("opening hours");
@@ -326,20 +351,34 @@ export function journeySteps(business, { staff = [], linkedApps = [], upcoming =
   const steps = [
     {
       id: "accounts",
+      minutes: 2,
       title: "Connect your accounts",
       detail: linkedApps.length ? `Posting on ${appNames}.` : `Choose ${business.name}'s own Instagram, Facebook and other accounts.`,
       done: linkedApps.length > 0,
       action: "accounts",
     },
     {
+      id: "google",
+      minutes: 1,
+      title: `Put ${business.name} on Google Maps`,
+      detail: business.google?.accountId
+        ? `Connected${business.google.name ? `: ${business.google.name}` : ""}.`
+        : `${capitalize(type.words.people)} nearby find you on Google, and your address, phone and hours fill in by themselves. Optional.`,
+      done: Boolean(business.google?.accountId),
+      optional: true,
+      action: "google",
+    },
+    {
       id: "contact",
-      title: "Add how customers reach you",
+      minutes: 2,
+      title: `Add how ${type.words.people} reach you`,
       detail: contact.length ? `Add ${contact.join(", ")}. Posts, replies and pages use them instead of guessing.` : "Phone, address and hours are in.",
       done: contact.length === 0,
       action: "profile",
     },
     {
       id: "people",
+      minutes: 2,
       title: "Add the people who post for you",
       detail: staff.length ? staff.map((person) => person.name).join(", ") : "Like the head chef or the store manager, posting in their own voice. Optional.",
       done: staff.length > 0,
@@ -348,16 +387,19 @@ export function journeySteps(business, { staff = [], linkedApps = [], upcoming =
     },
     {
       id: "posts",
+      minutes: 3,
       title: "Plan this week's posts",
       detail: upcoming
         ? `${upcoming} post${upcoming === 1 ? "" : "s"} in the next 7 days.`
-        : `Nothing planned for the next 7 days. Write a post for ${linkedApps.length ? appNames : "its accounts"} in Publishing; your people's posts show up here too. ${type.uses.posts}.`,
+        : `Nothing planned for the next 7 days. Write your first post about ${type.words.thing}: the AI drafts it in your voice.`,
       done: upcoming > 0,
-      // Posts are written in Publishing; the calendar arranges them.
-      action: "publish",
+      action: "posts",
     },
   ];
-  return steps.map((step) => ({ ...step, optional: Boolean(step.optional), skipped: !step.done && skipped.has(step.id) }));
+  return steps
+    // Google Business is for a place people visit; a creator sees it only if already connected.
+    .filter((step) => step.id !== "google" || type.local || step.done)
+    .map((step) => ({ ...step, optional: Boolean(step.optional), skipped: !step.done && skipped.has(step.id) }));
 }
 
 /** The first step still to do (skipped optional steps don't count), or null when all are done. */
@@ -370,7 +412,6 @@ export function comingSoon(business) {
   const type = businessType(business.type);
   return [
     { id: "avatar", label: "AI character", use: "A face and voice for the business in reels, chats and calls" },
-    { id: "google", label: "Google Business and Maps", use: type.uses.google },
     { id: "link", label: "Link page", use: type.uses.link },
     { id: "website", label: "Website", use: type.uses.website },
     { id: "whatsapp", label: "WhatsApp", use: type.uses.whatsapp },
@@ -386,11 +427,13 @@ export function businessView(business, { staff = [], linkedApps = [], upcoming =
     name: business.name,
     type: business.type,
     typeLabel: type.label,
+    words: type.words,
     oneLine: business.oneLine,
     profile: business.profile,
     timeZone: business.timeZone,
     cadence: business.cadence,
     accounts: business.accounts,
+    google: business.google?.accountId ? { name: business.google.name || "", connectedAt: business.google.connectedAt || null } : null,
     staff,
     skill: businessSkill(business),
     gaps: profileGaps(business),

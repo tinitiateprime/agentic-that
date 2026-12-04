@@ -1,4 +1,5 @@
-import { Zernio, ZernioApiError } from "@zernio/node";
+import { ZernioApiError } from "@zernio/node";
+import { workspaceZernioProfileId, zernio as zernioClient, zernioConfigured } from "./zernio-client.js";
 import { getDatabaseSql } from "../../../lib/database-document-store.js";
 import { redditDestinationLabel, requireRedditOptions, resolveRedditDestination } from "../../../services/publishing/queue-runner/shared/reddit-options.js";
 import { openSupabaseJobArtifactStream } from "./supabase-job-control.js";
@@ -19,17 +20,10 @@ function redditError(message, status = 503, extra = {}) {
 }
 
 export function redditConnectionConfiguration() {
-  return { configured: Boolean(String(process.env.ZERNIO_API_KEY || "").trim()), provider: "zernio" };
+  return { configured: zernioConfigured(), provider: "zernio" };
 }
 
-let client = null;
-function zernio() {
-  if (!redditConnectionConfiguration().configured) {
-    throw redditError("Reddit publishing is not configured. Add ZERNIO_API_KEY.");
-  }
-  client ||= new Zernio({ apiKey: process.env.ZERNIO_API_KEY.trim(), timeout: 120_000 });
-  return client;
-}
+const zernio = () => zernioClient("Reddit publishing");
 
 export function redditCallbackUrl(requestUrl) {
   const incoming = new URL(requestUrl);
@@ -43,24 +37,7 @@ export function redditCallbackUrl(requestUrl) {
 
 // --- Zernio profile per workspace -------------------------------------------
 
-async function workspaceProfileId(workspaceId) {
-  const sql = await getDatabaseSql();
-  const [existing] = await sql`SELECT profile_id FROM public.publishing_zernio_profiles WHERE workspace_id = ${String(workspaceId)}`;
-  if (existing) return existing.profile_id;
-  // The idempotency key makes concurrent first connections share one profile.
-  const { data } = await zernio().profiles.createProfile({
-    body: { name: `AgenticThat ${workspaceId}`.slice(0, 100), description: "Managed by AgenticThat publishing" },
-    headers: { "Idempotency-Key": `agenticthat-profile-${workspaceId}` },
-  });
-  const profileId = data?.profile?._id;
-  if (!profileId) throw redditError("Zernio did not create a publishing profile for this workspace.", 502);
-  await sql`
-    INSERT INTO public.publishing_zernio_profiles (workspace_id, profile_id)
-    VALUES (${String(workspaceId)}, ${profileId})
-    ON CONFLICT (workspace_id) DO NOTHING`;
-  const [stored] = await sql`SELECT profile_id FROM public.publishing_zernio_profiles WHERE workspace_id = ${String(workspaceId)}`;
-  return stored.profile_id;
-}
+const workspaceProfileId = (workspaceId) => workspaceZernioProfileId(workspaceId, "Reddit publishing");
 
 async function connectionRow(workspaceId, accountId) {
   const sql = await getDatabaseSql();

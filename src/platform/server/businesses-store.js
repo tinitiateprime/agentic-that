@@ -88,10 +88,16 @@ function checkAccounts(accounts, choices) {
 function upcomingOf(business, businesses, posts, now = Date.now()) {
   const ownership = postOwnership(business, businesses);
   const until = now + UPCOMING_DAYS * 86_400_000;
-  return posts.filter((post) => {
-    const time = Date.parse(post.at || "");
-    return Number.isFinite(time) && time >= now && time <= until && ownsPost(ownership, post);
-  });
+  const inWeek = (at) => {
+    const time = Date.parse(at || "");
+    return Number.isFinite(time) && time >= now && time <= until;
+  };
+  // Google updates are scheduled at Zernio, so they're kept on the persona itself.
+  const google = (business.googlePosts || [])
+    .filter((post) => post.status === "scheduled" && inWeek(post.scheduledFor))
+    .map((post) => ({ id: `google:${post.id}`, source: "google", at: post.scheduledFor, app: "googlebusiness", appLabel: "Google", text: post.text }));
+  return [...posts.filter((post) => inWeek(post.at) && ownsPost(ownership, post)), ...google]
+    .sort((left, right) => String(left.at).localeCompare(String(right.at)));
 }
 
 function viewWith(business, { businesses, personas, calendarPosts }) {
@@ -190,6 +196,16 @@ export async function deleteBusiness(principal, businessId) {
   return { ok: true };
 }
 
+/** A persona as stored (for the Google Business code). */
+export async function readBusinessRecord(workspaceId, businessId) {
+  return findBusiness(await storeFor(workspaceId).read(), businessId);
+}
+
+/** Changes a persona as stored, one change at a time; returns what `change` returns. */
+export async function changeBusinessRecord(workspaceId, businessId, change) {
+  return serialized(workspaceId, () => storeFor(workspaceId).mutate((document) => change(findBusiness(document, businessId), document)));
+}
+
 /**
  * Which calendar posts belong to a persona, for the calendar inside it.
  * @returns {Promise<{ personaIds: Set<string>, accountIds: Set<string> | null }>}
@@ -240,7 +256,8 @@ async function firstAnswer(send) {
   }
 }
 
-async function geminiJson(prompt) {
+/** Asks Gemini for JSON with the server's key (also used for review replies). */
+export async function geminiJson(prompt) {
   const apiKey = String(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim();
   if (!apiKey) throw new BusinessInputError("Add GEMINI_API_KEY to the server so the AI can fill in the business, or fill it in yourself.", 503);
   const model = String(process.env.GEMINI_MODEL || "gemini-3.6-flash").trim();

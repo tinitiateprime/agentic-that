@@ -7,23 +7,34 @@ import { ArrowRight, Check, Circle, Link2, Loader2, Plus, Save, Sparkles, Trash2
 import BusinessForm, { formInput, formValues } from "./BusinessForm";
 import PersonaCalendar from "./PersonaCalendar";
 import { Monogram } from "./PersonaCreate";
+import PersonaGoogle from "./PersonaGoogle";
 import PersonasWorkspace from "./PersonasWorkspace";
+import PostComposer from "./PostComposer";
 import { businessApi, personaHref, rememberPersona } from "./persona-api";
 import personaStyles from "./personas.module.css";
 import styles from "./business.module.css";
 
-// A persona's home. Five tabs in the order people use them: Home (the next
-// step, the checklist, this week), Calendar, People, Accounts, Profile.
+// A persona's home, in four places:
+//   Today          greeting, the one next step, this week, getting set up
+//   Posts          write a post (sent from here) and the calendar
+//   <Customers>    what they say (Google reviews); named for the business ("Diners")
+//   Your business  details, Google listing, accounts, people
+// Older links (?tab=home|calendar|people|accounts|google|profile) still land in the right place.
 
-const TABS = [
-  ["home", "Home"],
-  ["calendar", "Calendar"],
-  ["people", "People"],
+const TABS = ["today", "posts", "customers", "business"];
+const PARTS = [
+  ["details", "Details"],
+  ["google", "Google"],
   ["accounts", "Accounts"],
-  ["profile", "Profile"],
+  ["people", "People"],
 ];
-const TAB_IDS = TABS.map(([id]) => id);
-const STEP_CTA = { accounts: "Connect accounts", contact: "Add contact details", people: "Add people", posts: "Write a post" };
+const OLD_TABS = {
+  home: ["today"], calendar: ["posts"], people: ["business", "people"], accounts: ["business", "accounts"],
+  google: ["business", "google"], profile: ["business", "details"],
+};
+/** Where each guided step is done. */
+const STEP_PLACE = { accounts: ["business", "accounts"], google: ["business", "google"], contact: ["business", "details"], people: ["business", "people"], posts: ["posts"] };
+const STEP_CTA = { accounts: "Connect accounts", google: "Connect Google", contact: "Add contact details", people: "Add people", posts: "Write a post" };
 const APP_ORDER = ["instagram", "facebook", "linkedin", "x", "youtube", "reddit"];
 const APP_LABELS = { linkedin: "LinkedIn", x: "X", facebook: "Facebook", instagram: "Instagram", youtube: "YouTube", reddit: "Reddit" };
 const NEW = "__new__";
@@ -31,11 +42,21 @@ const NEW = "__new__";
 const cx = (...names) => names.filter(Boolean).join(" ");
 const when = (at) => new Date(at).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 
-export default function PersonaHome({ businessId, initialTab = "home", canEdit, canInvite }) {
+function greeting() {
+  const hour = new Date().getHours();
+  return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+}
+
+function placeFrom(tab, part) {
+  if (OLD_TABS[tab]) return { tab: OLD_TABS[tab][0], part: OLD_TABS[tab][1] || part || "details" };
+  return { tab: TABS.includes(tab) ? tab : "today", part: PARTS.some(([id]) => id === part) ? part : "details" };
+}
+
+export default function PersonaHome({ businessId, initialTab = "today", initialPart = "", canEdit, canInvite, canConnect = false, googleOutcome = "", firstName = "" }) {
   const router = useRouter();
   const [home, setHome] = useState(null);
   const [all, setAll] = useState(null);
-  const [tab, setTabState] = useState(TAB_IDS.includes(initialTab) ? initialTab : "home");
+  const [place, setPlace] = useState(() => placeFrom(initialTab, initialPart));
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -54,23 +75,21 @@ export default function PersonaHome({ businessId, initialTab = "home", canEdit, 
     void load();
   }, [businessId, load]);
 
-  const setTab = (next) => {
-    setTabState(next);
-    window.history.replaceState(null, "", personaHref(businessId, next));
-    if (next === "home") void load();
+  const go = (tab, part = place.part, anchor = "") => {
+    setPlace({ tab, part });
+    const url = new URL(personaHref(businessId), window.location.origin);
+    if (tab !== "today") url.searchParams.set("tab", tab);
+    if (tab === "business") url.searchParams.set("part", part);
+    window.history.replaceState(null, "", `${url.pathname}${url.search}`);
+    if (tab === "today") void load();
+    window.scrollTo({ top: 0 });
+    if (anchor) window.setTimeout(() => document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
   };
 
-  /** Goes to where a step is done; the contact step opens the profile at its contact part. */
+  /** Goes to where a step is done (the contact step opens the profile at its contact part). */
   const openStep = (step) => {
-    // Posts are written in Publishing (the calendar only arranges them).
-    if (step.action === "publish") {
-      router.push("/publishing");
-      return;
-    }
-    setTab(step.action);
-    if (step.id === "contact") {
-      window.setTimeout(() => document.getElementById("persona-contact")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
-    }
+    const [tab, part] = STEP_PLACE[step.id] || ["today"];
+    go(tab, part, step.id === "contact" ? "persona-contact" : "");
   };
 
   const business = home?.business;
@@ -82,12 +101,15 @@ export default function PersonaHome({ businessId, initialTab = "home", canEdit, 
         {error ? (
           <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert">
             <span className={personaStyles.grow}>{error}</span>
-            <Link className={personaStyles.secondary} href="/personas">Open Personas</Link>
+            <Link className={personaStyles.secondary} href="/apps">Go to Home</Link>
           </p>
         ) : <div className={personaStyles.panel}><div className={personaStyles.empty}><Loader2 className={personaStyles.spin} size={22} />Loading…</div></div>}
       </div>
     );
   }
+
+  const peopleTitle = business.words?.peopleTitle || "Customers";
+  const tabLabels = { today: "Today", posts: "Posts", customers: peopleTitle, business: "Your business" };
 
   const changeStaff = async (ids) => {
     try {
@@ -108,138 +130,182 @@ export default function PersonaHome({ businessId, initialTab = "home", canEdit, 
             <p>{business.typeLabel}{business.profile.city ? ` · ${business.profile.city}` : ""}</p>
           </div>
         </div>
-        <label className={styles.switcher}>
-          <span className={styles.typeLabel}>Persona</span>
-          <select
-            value={business.id}
-            onChange={(event) => router.push(event.target.value === NEW ? "/personas/new" : personaHref(event.target.value))}
-          >
-            {(all?.businesses || [business]).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-            {canEdit && <option value={NEW}>+ New persona</option>}
-          </select>
-        </label>
+        {(all?.businesses?.length > 1 || canEdit) && (
+          <label className={styles.switcher}>
+            <span className={styles.typeLabel}>Business</span>
+            <select
+              value={business.id}
+              onChange={(event) => router.push(event.target.value === NEW ? "/personas/new" : personaHref(event.target.value))}
+            >
+              {(all?.businesses || [business]).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              {canEdit && <option value={NEW}>+ Add another business</option>}
+            </select>
+          </label>
+        )}
       </div>
 
       {error && <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert">{error}</p>}
 
       <nav className={styles.tabBar} role="tablist" aria-label={business.name}>
-        {TABS.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
-            {label}
-            {id === "people" && business.staff.length > 0 && <span className={styles.count}>{business.staff.length}</span>}
-          </button>
+        {TABS.map((id) => (
+          <button key={id} type="button" role="tab" aria-selected={place.tab === id} onClick={() => go(id)}>{tabLabels[id]}</button>
         ))}
       </nav>
 
-      {tab === "home" && <HomeTab business={business} upcoming={home.upcoming} canEdit={canEdit} onTab={setTab} onStep={openStep} onChanged={setHome} />}
-      {tab === "calendar" && (
-        <PersonaCalendar canEdit={canEdit} companyName={business.name} businessId={business.id} onAddPeople={() => setTab("people")} />
+      {place.tab === "today" && (
+        <TodayTab business={business} upcoming={home.upcoming} firstName={firstName} canEdit={canEdit} onStep={openStep} onGo={go} onChanged={setHome} />
       )}
-      {tab === "people" && (
+
+      {place.tab === "posts" && (
+        <div className={styles.stack}>
+          {canEdit && <PostComposer business={business} onSent={load} onOpenAccounts={() => go("business", "accounts")} />}
+          <h3 className={styles.sectionTitle}>Calendar</h3>
+          <PersonaCalendar canEdit={canEdit} companyName={business.name} businessId={business.id} onAddPeople={() => go("business", "people")} />
+        </div>
+      )}
+
+      {place.tab === "customers" && (
+        <PersonaGoogle part="reviews" business={business} canEdit={canEdit} canConnect={canConnect} onChanged={setHome} onOpenListing={() => go("business", "google")} />
+      )}
+
+      {place.tab === "business" && (
         <>
-          <PersonasWorkspace
-            canEdit={canEdit}
-            canInvite={canInvite}
-            onlyIds={staffIds}
-            inside
-            onCreated={(persona) => void changeStaff([...staffIds, persona.id])}
-          />
-          {canEdit && <PeopleElsewhere business={business} people={all?.personas || []} businesses={all?.businesses || []} onAdd={(id) => void changeStaff([...staffIds, id])} onRemove={(id) => void changeStaff(staffIds.filter((item) => item !== id))} />}
+          <nav className={styles.partBar} aria-label="Your business">
+            {PARTS.map(([id, label]) => (
+              <button key={id} type="button" aria-pressed={place.part === id} onClick={() => go("business", id)}>
+                {label}
+                {id === "people" && business.staff.length > 0 && <span className={styles.count}>{business.staff.length}</span>}
+                {id === "google" && business.google && <Check size={13} />}
+              </button>
+            ))}
+          </nav>
+          {place.part === "details" && <ProfileTab business={business} types={all?.types || []} canEdit={canEdit} onSaved={setHome} />}
+          {place.part === "google" && <PersonaGoogle part="listing" business={business} canEdit={canEdit} canConnect={canConnect} outcome={googleOutcome} onChanged={setHome} />}
+          {place.part === "accounts" && <AccountsTab business={business} accounts={all?.accounts || []} canEdit={canEdit} onSaved={setHome} />}
+          {place.part === "people" && (
+            <>
+              <p className={styles.lead} style={{ marginBottom: 14 }}>The real people who post for {business.name} in their own voice, like the head chef or the store manager. Optional.</p>
+              <PersonasWorkspace
+                canEdit={canEdit}
+                canInvite={canInvite}
+                onlyIds={staffIds}
+                inside
+                onCreated={(persona) => void changeStaff([...staffIds, persona.id])}
+              />
+              {canEdit && <PeopleElsewhere business={business} people={all?.personas || []} businesses={all?.businesses || []} onAdd={(id) => void changeStaff([...staffIds, id])} onRemove={(id) => void changeStaff(staffIds.filter((item) => item !== id))} />}
+            </>
+          )}
         </>
       )}
-      {tab === "accounts" && <AccountsTab business={business} accounts={all?.accounts || []} canEdit={canEdit} onSaved={setHome} />}
-      {tab === "profile" && <ProfileTab business={business} types={all?.types || []} canEdit={canEdit} onSaved={setHome} />}
     </div>
   );
 }
 
 // ---------------------------------------------------------------------------
 
-function HomeTab({ business, upcoming, canEdit, onTab, onStep, onChanged }) {
+function TodayTab({ business, upcoming, firstName, canEdit, onStep, onGo, onChanged }) {
   const [busy, setBusy] = useState(false);
   const next = business.next;
-  const doneCount = business.steps.filter((step) => step.done).length;
+  const steps = business.steps;
+  const doneCount = steps.filter((step) => step.done).length;
+  const stepNumber = next ? steps.findIndex((step) => step.id === next.id) + 1 : steps.length;
+  const allDone = !next;
 
   const skip = async (stepId, skipped) => {
     setBusy(true);
     try {
-      const current = business.steps.filter((step) => step.skipped).map((step) => step.id);
-      const steps = skipped ? [...current, stepId] : current.filter((id) => id !== stepId);
-      onChanged(await businessApi(`/${encodeURIComponent(business.id)}`, { method: "PATCH", body: { skippedSteps: steps } }));
+      const current = steps.filter((step) => step.skipped).map((step) => step.id);
+      const list = skipped ? [...current, stepId] : current.filter((id) => id !== stepId);
+      onChanged(await businessApi(`/${encodeURIComponent(business.id)}`, { method: "PATCH", body: { skippedSteps: list } }));
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className={styles.homeGrid}>
-      <div className={styles.homeMain}>
-        {next ? (
-          <section className={styles.nextStep}>
-            <p className={styles.kicker}>Next step · {doneCount} of {business.steps.length} done</p>
-            <h2>{next.title}</h2>
-            <p>{next.detail}</p>
-            <span className={personaStyles.actions}>
-              <button type="button" className={personaStyles.primary} onClick={() => onStep(next)}>{STEP_CTA[next.id]}<ArrowRight size={16} /></button>
-              {next.id === "posts" && <button type="button" className={personaStyles.secondary} onClick={() => onTab("calendar")}>Open the calendar</button>}
-              {next.optional && canEdit && <button type="button" className={personaStyles.ghost} disabled={busy} onClick={() => void skip(next.id, true)}>Skip for now</button>}
-            </span>
-          </section>
-        ) : (
-          <section className={styles.nextStep}>
-            <p className={styles.kicker}>All set</p>
-            <h2>{business.name} is up and running</h2>
-            <p>Posts go out on their own. Check the calendar now and then, and keep the profile up to date.</p>
-            <span className={personaStyles.actions}>
-              <button type="button" className={personaStyles.primary} onClick={() => onTab("calendar")}>Open the calendar<ArrowRight size={16} /></button>
-            </span>
-          </section>
-        )}
-
-        <h3 className={styles.sectionTitle}>This week</h3>
-        {upcoming.length ? (
-          <div className={styles.posts}>
-            {upcoming.slice(0, 8).map((post) => (
-              <div key={post.id} className={styles.post}>
-                <time dateTime={post.at}>{when(post.at)}</time>
-                <span>{post.appLabel}{post.personaId ? ` · ${business.staff.find((person) => person.id === post.personaId)?.name || ""}` : ""}</span>
-                <p>{post.text || "(being written)"}</p>
-              </div>
-            ))}
-            {upcoming.length > 8 && <button type="button" className={styles.linkButton} onClick={() => onTab("calendar")}>See all {upcoming.length} in the calendar</button>}
-          </div>
-        ) : (
-          <p className={personaStyles.notice}>Nothing planned for the next 7 days yet.</p>
-        )}
+    <div className={styles.stack}>
+      <div className={styles.greeting}>
+        <h2>{greeting()}{firstName ? `, ${firstName.charAt(0).toUpperCase()}${firstName.slice(1)}` : ""}</h2>
+        <p>{allDone ? `${business.name} is all set up. Here's the week ahead.` : `Here's ${business.name} today. ${doneCount} of ${steps.length} set-up steps done.`}</p>
       </div>
 
-      <aside className={styles.homeSide}>
-        <section className={personaStyles.panel}>
-          <div className={personaStyles.panelBody}>
-            <h3 className={styles.sideTitle}>Getting set up</h3>
-            <ol className={styles.checklist}>
-              {business.steps.map((step) => (
-                <li key={step.id}>
-                  <button type="button" className={cx(styles.checkItem, step.done && styles.done)} onClick={() => onStep(step)}>
-                    {step.done ? <Check size={16} /> : <Circle size={16} />}
-                    <span>
-                      <strong>{step.title}</strong>
-                      <small>{step.skipped ? "Skipped" : step.done ? step.detail : step.optional ? "Optional" : ""}</small>
-                    </span>
-                  </button>
-                  {step.skipped && canEdit && <button type="button" className={styles.linkButton} disabled={busy} onClick={() => void skip(step.id, false)}>Undo</button>}
-                </li>
+      <div className={styles.homeGrid}>
+        <div className={styles.homeMain}>
+          {next ? (
+            <section className={styles.nextStep}>
+              <p className={styles.kicker}>
+                Step {stepNumber} of {steps.length}
+                {next.minutes ? ` · about ${next.minutes} minute${next.minutes === 1 ? "" : "s"}` : ""}
+                {next.optional ? " · optional" : ""}
+              </p>
+              <h2>{next.title}</h2>
+              <p>{next.detail}</p>
+              <span className={personaStyles.actions}>
+                <button type="button" className={personaStyles.primary} onClick={() => onStep(next)}>{STEP_CTA[next.id]}<ArrowRight size={16} /></button>
+                {next.optional && canEdit && <button type="button" className={personaStyles.ghost} disabled={busy} onClick={() => void skip(next.id, true)}>Skip for now</button>}
+              </span>
+            </section>
+          ) : (
+            <section className={styles.nextStep}>
+              <p className={styles.kicker}>All set</p>
+              <h2>Write this week&apos;s next post</h2>
+              <p>The AI drafts it in {business.name}&apos;s voice; you change anything and send it.</p>
+              <span className={personaStyles.actions}>
+                <button type="button" className={personaStyles.primary} onClick={() => onGo("posts")}>Write a post<ArrowRight size={16} /></button>
+              </span>
+            </section>
+          )}
+
+          <h3 className={styles.sectionTitle}>This week</h3>
+          {upcoming.length ? (
+            <div className={styles.posts}>
+              {upcoming.slice(0, 8).map((post) => (
+                <div key={post.id} className={styles.post}>
+                  <time dateTime={post.at}>{when(post.at)}</time>
+                  <span>{post.appLabel}{post.personaId ? ` · ${business.staff.find((person) => person.id === post.personaId)?.name || ""}` : ""}</span>
+                  <p>{post.text || "(being written)"}</p>
+                </div>
               ))}
-            </ol>
-          </div>
-        </section>
-        <details className={styles.soon}>
-          <summary><Sparkles size={14} />Coming next for {business.name}</summary>
-          <ul>
-            {business.comingSoon.map((item) => <li key={item.id}><strong>{item.label}</strong><span>{item.use}</span></li>)}
-          </ul>
-        </details>
-      </aside>
+              {upcoming.length > 8 && <button type="button" className={styles.linkButton} onClick={() => onGo("posts")}>See all {upcoming.length} in Posts</button>}
+            </div>
+          ) : (
+            <p className={personaStyles.notice}>
+              <span className={personaStyles.grow}>Nothing planned for the next 7 days yet.</span>
+              {canEdit && <button type="button" className={personaStyles.secondary} onClick={() => onGo("posts")}><Sparkles size={14} />Write a post</button>}
+            </p>
+          )}
+        </div>
+
+        <aside className={styles.homeSide}>
+          {!allDone && (
+            <section className={personaStyles.panel}>
+              <div className={personaStyles.panelBody}>
+                <h3 className={styles.sideTitle}>Getting set up</h3>
+                <ol className={styles.checklist}>
+                  {steps.map((step) => (
+                    <li key={step.id}>
+                      <button type="button" className={cx(styles.checkItem, step.done && styles.done, next?.id === step.id && styles.current)} onClick={() => onStep(step)}>
+                        {step.done ? <Check size={16} /> : <Circle size={16} />}
+                        <span>
+                          <strong>{step.title}</strong>
+                          <small>{step.skipped ? "Skipped" : step.done ? "Done" : step.optional ? "Optional" : step.minutes ? `About ${step.minutes} min` : ""}</small>
+                        </span>
+                      </button>
+                      {step.skipped && canEdit && <button type="button" className={styles.linkButton} disabled={busy} onClick={() => void skip(step.id, false)}>Undo</button>}
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </section>
+          )}
+          <details className={styles.soon}>
+            <summary><Sparkles size={14} />Coming soon for {business.name}</summary>
+            <ul>
+              {business.comingSoon.map((item) => <li key={item.id}><strong>{item.label}</strong><span>{item.use}</span></li>)}
+            </ul>
+          </details>
+        </aside>
+      </div>
     </div>
   );
 }

@@ -24,35 +24,77 @@ for a quick check before it's created.
 
 ## The journey: a persona is the business
 
-A **persona** is the business itself: a restaurant, a clothing shop, a salon…
-A workspace can have several. Everything else lives inside a persona; the
-people who post for it (described above) are its **People**.
+AgenticThat is for creators and marketers: it should make their business and
+campaigns simple. A **persona** is the business, brand or creator itself (a
+café, a clothing label, a fitness creator…). A workspace can have several.
+Everything else lives inside it; the people who post for it (described above)
+are its **People**.
 
-1. **Personas** in the menu is one link. It opens the persona last worked on
-   (remembered in the browser), or the first. With none yet it asks one
-   question: **What's your business?**
-2. **Making one** (`/personas/new`, or the switcher's **+ New persona**): one
-   line ("Saffron Table, a South Indian restaurant in Koramangala…"); Gemini
-   works out the kind of business and drafts the profile; one short card to
-   check (name, kind, city, about, menu or products, themes, voice). People
-   who don't post for a persona yet come along. Hours, phone and links come
-   later, from its home.
-3. **Its home** (`/personas/<id>`), five tabs in the order they're used:
-   - **Home**: the one next step, a short checklist, this week's posts, and
-     what's coming next for it. The steps: connect accounts → add how
-     customers reach you → add people (optional, can be skipped) → plan this
-     week's posts (written in Publishing).
-   - **Calendar**: only this persona's posts: its people's, and posts on its
-     own accounts (with a single persona, every brand post is its own).
-   - **People**: add a person or create one from a role right here; people
-     already in the workspace can be added or moved.
-   - **Accounts**: its own Instagram, Facebook… accounts.
-   - **Profile**: everything about the business, its brand voice (what the
-     AI reads), and removing it (its people, accounts and posts stay).
+1. **Home is the persona.** Home (`/apps`) opens the persona last worked on
+   (remembered in the browser). With none yet, a first-time visitor sees one
+   question, **Tell us about your business or brand**, with three plain
+   promises. Every other tool is under **All tools** (`/apps/all`). People
+   without Publishing (messaging only) still get the tool list on Home.
+2. **Making one** (Home, or the switcher's **+ Add another business**): one
+   line → Gemini works out the kind and drafts the profile **and three sample
+   posts** in its voice → **Meet <name>**: who it is, how it sounds, and how it
+   could post this week (examples only; nothing is posted). **Looks right,
+   create it**, or **Change something**. People not yet posting for a
+   business come along.
+3. **Its home** (`/personas/<id>`), four places:
+   - **Today**: "Good evening, Jay", the one next step (step N of M, about how
+     many minutes), this week, the set-up checklist, what's coming. Steps:
+     connect accounts → put it on Google Maps (optional; only for a place
+     people visit) → add how <diners> reach you → add people (optional) →
+     plan this week's posts.
+   - **Posts**: **Write a post** (say what it's about, the AI drafts it in the
+     persona's voice, choose its accounts and Google, now or later; sent as
+     normal Publishing posts and a Google update), then the calendar.
+   - **<Diners / Shoppers / Followers…>**: what they say (Google reviews).
+   - **Your business**: Details, Google, Accounts, People.
+   Older links (`?tab=home|calendar|people|accounts|google|profile`) still work.
+
+Kinds of business and their words (`business-types.js`): restaurant (diners),
+clothing (shoppers), salon (clients), gym (members), shop, services, **creator**
+(followers) and **online brand** (customers), plus other. Creators and online
+brands get no address, hours or Google Maps step; they're reached by email,
+WhatsApp or website.
+
+The desktop helper's banners show only on screens that use it (Publishing,
+Google Sheet, Social Manager, Accounts, Activity, All tools). The helper is
+being replaced by each platform's own API (Zernio already does Reddit and
+Google Business), so new persona features use hosted APIs.
 
 A person with their own login still sees only **My calendar** and **My posts**
 (`/personas`, `/personas/manage`). For the company, `/personas/manage` and
 `/publishing/personas` lead to Personas.
+
+### Google Business Profile (Your business → Google; reviews in the customers tab)
+
+Through Zernio (`ZERNIO_API_KEY`, the same service as Reddit publishing),
+so AgenticThat needs no Google API approval of its own and keeps only the
+Zernio account id on the persona.
+
+- **Connect**: Zernio's hosted Google sign-in, where the owner picks the
+  business. It opens the whole window (Google won't sign in inside the app's
+  frame) and comes back to `/api/businesses/google/callback`, which checks a
+  state cookie and accepts only an account Zernio lists under the workspace's
+  own Zernio profile. Empty profile fields (address, phone, hours, website,
+  Maps link) are filled from Google. Needs the right to set up accounts.
+- **Details**: rating, review count, verified or not, Maps and review links,
+  and "Google has different details", where each field can be taken from Google.
+- **Map**: Google Maps' own embed of the address (no Maps API key).
+- **Reviews**: the latest 20; **Draft a reply** writes one in the persona's
+  voice (Gemini, never offering refunds or freebies); the owner edits and
+  posts it. Replies are public.
+- **Updates**: text (up to 1,500 characters), an optional button (Learn more,
+  Book, Order, Shop, Sign up), now or scheduled. Zernio schedules them; the
+  persona keeps its last 30, and scheduled ones show in Home → This week.
+- **Disconnect**: removes the account at Zernio; the Google profile stays.
+- In the guided steps, **Connect Google Business** comes after accounts and is optional.
+
+Code: `google-business-model.js` (pure), `google-business-store.js`,
+`zernio-client.js` (shared with Reddit), `PersonaGoogle.jsx`.
 
 ### The calendar
 

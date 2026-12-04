@@ -295,7 +295,7 @@ function TaskCard({ task, services, statusFor, user, access }) {
   );
 }
 
-export default function AppsExplorer({ user, access = {} }) {
+export default function AppsExplorer({ user, access = {}, active = "apps" }) {
   const [query, setQuery] = useState("");
   const { statusFor } = useProductStatus();
   const normalizedQuery = query.trim().toLowerCase();
@@ -325,7 +325,7 @@ export default function AppsExplorer({ user, access = {} }) {
   })).filter((category) => category.services.length && (normalizedQuery || !taskCategoryIds.has(category.id))), [normalizedQuery]);
 
   return (
-    <ProductShell user={user} active="apps">
+    <ProductShell user={user} active={active}>
       <main className={styles.appStoreMain}>
         {/* Outside the header: the header clips what overflows it, and this opens a menu. */}
         <CompanySwitcher user={user} variant="card" />

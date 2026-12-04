@@ -442,7 +442,7 @@ export default function WhatsAppServiceDetail({ user, service, accessLevel = "vi
   };
 
   return (
-    <ProductShell user={user} active="apps">
+    <ProductShell user={user} active="all-tools">
       <main className={styles.page}>
         <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
           <span><Link href="/apps">Store</Link><ChevronRight size={15} /><Link href="/apps#category-messaging">Messaging</Link><ChevronRight size={15} /><strong>WhatsApp Messaging</strong></span>

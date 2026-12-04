@@ -66,16 +66,20 @@ export default function BusinessForm({ values, onChange, types, showType = true 
         </Field>
       </div>
 
-      <h3 id="persona-contact" className={styles.sectionTitle}>Where and when</h3>
-      <div className={styles.twoCols}>
-        <Field label="City or area">{input("city", { placeholder: "Koramangala, Bengaluru", maxLength: 80 })}</Field>
-        <Field label="Google Maps link" hint="Open the business in Google Maps → Share → Copy link.">{input("mapsUrl", { placeholder: "https://maps.app.goo.gl/…", inputMode: "url" })}</Field>
-        <Field label="Address" wide>{input("address", { placeholder: "80 Feet Road, 4th Block, Koramangala", maxLength: 300 })}</Field>
-        <Field label="Opening hours">{input("hours", { placeholder: "Every day 11am–11pm", maxLength: 400 })}</Field>
-        <Field label="Price range">{input("priceRange", { placeholder: "₹300 for two", maxLength: 80 })}</Field>
-      </div>
+      {type?.local !== false ? (
+        <>
+          <h3 id="persona-contact" className={styles.sectionTitle}>Where and when</h3>
+          <div className={styles.twoCols}>
+            <Field label="City or area">{input("city", { placeholder: "Koramangala, Bengaluru", maxLength: 80 })}</Field>
+            <Field label="Google Maps link" hint="Open the business in Google Maps → Share → Copy link.">{input("mapsUrl", { placeholder: "https://maps.app.goo.gl/…", inputMode: "url" })}</Field>
+            <Field label="Address" wide>{input("address", { placeholder: "80 Feet Road, 4th Block, Koramangala", maxLength: 300 })}</Field>
+            <Field label="Opening hours">{input("hours", { placeholder: "Every day 11am–11pm", maxLength: 400 })}</Field>
+            <Field label="Price range">{input("priceRange", { placeholder: "₹300 for two", maxLength: 80 })}</Field>
+          </div>
+        </>
+      ) : <span id="persona-contact" />}
 
-      <h3 className={styles.sectionTitle}>How customers reach you</h3>
+      <h3 className={styles.sectionTitle}>How {type?.words?.people || "customers"} reach you</h3>
       <div className={styles.twoCols}>
         <Field label="Phone">{input("phone", { placeholder: "+91 98450 12345", inputMode: "tel" })}</Field>
         <Field label="WhatsApp">{input("whatsapp", { placeholder: "+91 98450 12345", inputMode: "tel" })}</Field>

@@ -1,4 +1,16 @@
+import crypto from "node:crypto";
 import { accessErrorResponse, assertPrincipalCapability, getCurrentPrincipal, principalHasAccess } from "@platform/server/access-control";
+import {
+  completeGoogleConnect,
+  disconnectGoogle,
+  googleOverview,
+  postGoogleUpdate,
+  replyToReview,
+  startGoogleConnect,
+  suggestReviewReply,
+  takeFromGoogle,
+} from "@platform/server/google-business-store";
+import { draftBusinessPost, postChannels, publishBusinessPost } from "@platform/server/business-posts-store";
 import {
   changeBusiness,
   createBusiness,
@@ -20,6 +32,21 @@ import {
 //   PATCH  /api/businesses/<id>            change it
 //   PUT    /api/businesses/<id>/staff      who posts for it
 //   DELETE /api/businesses/<id>            remove it (its people and posts stay)
+//
+// Google Business Profile (through Zernio):
+//   GET    /api/businesses/<id>/google                     details, rating, reviews, updates
+//   GET    /api/businesses/<id>/google/connect             → Zernio's Google sign-in (a page navigation)
+//   GET    /api/businesses/google/callback                 ← back from it
+//   POST   /api/businesses/<id>/google/fields              take these profile fields from Google
+//   POST   /api/businesses/<id>/google/reviews/<r>/suggest a reply in the persona's voice
+//   POST   /api/businesses/<id>/google/reviews/<r>/reply   post the reply (public)
+//   POST   /api/businesses/<id>/google/posts               post or schedule an update
+//   DELETE /api/businesses/<id>/google                     disconnect
+//
+// Writing a post from inside the persona:
+//   GET    /api/businesses/<id>/posts/channels             where it can post words now
+//   POST   /api/businesses/<id>/posts/draft                the AI drafts one in its voice
+//   POST   /api/businesses/<id>/posts                      send it (now or scheduled)
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -53,6 +80,61 @@ async function editor() {
   return assertPrincipalCapability(await assertPrincipalCapability(principal, "publishing.content.create"), "publishing.schedule.manage");
 }
 
+/** Connecting an outside account needs the right to set up accounts too. */
+async function connector() {
+  return assertPrincipalCapability(await editor(), "publishing.accounts.configure");
+}
+
+const GOOGLE_COOKIE = "business_google_oauth";
+const GOOGLE_COOKIE_PATH = "/api/businesses/google/callback";
+
+function cookieValue(request, key) {
+  const pair = (request.headers.get("cookie") || "").split(";").map((item) => item.trim()).find((item) => item.startsWith(`${key}=`));
+  return pair ? pair.slice(key.length + 1) : "";
+}
+
+function sameSecret(a, b) {
+  const left = Buffer.from(String(a || ""));
+  const right = Buffer.from(String(b || ""));
+  return left.length === right.length && left.length > 0 && crypto.timingSafeEqual(left, right);
+}
+
+/** Back to the persona's Google tab, saying how it went. */
+function finishGoogle(request, businessId, outcome) {
+  const url = new URL(businessId ? `/personas/${encodeURIComponent(businessId)}` : "/personas", request.url);
+  if (businessId) url.searchParams.set("tab", "google");
+  url.searchParams.set("google", outcome);
+  const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+  return new Response(null, {
+    status: 302,
+    headers: { location: url.toString(), "set-cookie": `${GOOGLE_COOKIE}=; Path=${GOOGLE_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=0${secure}`, "cache-control": "no-store" },
+  });
+}
+
+async function googleCallback(request) {
+  let pending = null;
+  try {
+    pending = JSON.parse(Buffer.from(cookieValue(request, GOOGLE_COOKIE), "base64url").toString("utf8"));
+  } catch {
+    return finishGoogle(request, "", "expired");
+  }
+  try {
+    const principal = await connector();
+    const query = new URL(request.url).searchParams;
+    if (!sameSecret(pending.state, query.get("state")) || pending.workspaceId !== principal.workspaceId || pending.userId !== principal.userId) {
+      return finishGoogle(request, pending.businessId, "expired");
+    }
+    // Zernio adds connected=googlebusiness&accountId=… on success, error=… on failure.
+    if (query.get("error")) return finishGoogle(request, pending.businessId, query.get("error") === "oauth_denied" ? "denied" : "failed");
+    if (query.get("connected") !== "googlebusiness" || !query.get("accountId")) return finishGoogle(request, pending.businessId, "failed");
+    await completeGoogleConnect(principal.workspaceId, pending.businessId, query.get("accountId"));
+    return finishGoogle(request, pending.businessId, "connected");
+  } catch (error) {
+    console.error("Google Business connection failed", { status: Number(error?.status) || 500, message: error instanceof Error ? error.message : "Unknown error" });
+    return finishGoogle(request, pending?.businessId || "", "failed");
+  }
+}
+
 const seer = (principal) => (app) => !app || principalHasAccess(principal, `publishing.${app}`, "view");
 
 /** Linking a brand account needs posting access to that app. */
@@ -65,10 +147,28 @@ function assertAccountAccess(principal, accounts) {
   }
 }
 
-export async function GET(_request, context) {
+export async function GET(request, context) {
   try {
-    const [id, extra] = await parts(context);
+    const [id, extra, more] = await parts(context);
+    if (id === "google" && extra === "callback") return googleCallback(request);
+    if (extra === "google" && more === "connect") {
+      const principal = await connector();
+      const state = crypto.randomBytes(32).toString("base64url");
+      const url = await startGoogleConnect({ workspaceId: principal.workspaceId, businessId: id, state, requestUrl: request.url });
+      const cookie = Buffer.from(JSON.stringify({ state, businessId: id, workspaceId: principal.workspaceId, userId: principal.userId })).toString("base64url");
+      const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
+      return new Response(null, {
+        status: 302,
+        headers: { location: url, "set-cookie": `${GOOGLE_COOKIE}=${cookie}; Path=${GOOGLE_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=600${secure}`, "cache-control": "no-store" },
+      });
+    }
     const principal = await viewer();
+    if (id && extra === "google" && !more) return Response.json(await googleOverview(principal.workspaceId, id));
+    if (id && extra === "posts" && more === "channels") {
+      const channels = await postChannels(principal.workspaceId, id);
+      // Only apps this person's role can post on.
+      return Response.json({ channels: channels.filter((channel) => channel.app === "google" || principalHasAccess(principal, `publishing.${channel.app}`, "operate")) });
+    }
     if (!id) return Response.json(await listBusinesses(principal.workspaceId, { canSee: seer(principal) }));
     if (!extra) return Response.json(await getBusiness(principal.workspaceId, id, { canSee: seer(principal) }));
     return Response.json({ message: "Not found." }, { status: 404 });
@@ -79,10 +179,28 @@ export async function GET(_request, context) {
 
 export async function POST(request, context) {
   try {
-    const [id] = await parts(context);
+    const [id, extra, third, reviewId, action] = await parts(context);
     const principal = await editor();
     const input = await body(request);
     if (id === "draft") return Response.json({ draft: await draftBusiness(input) });
+    if (id && extra === "posts" && third === "draft") return Response.json(await draftBusinessPost(principal.workspaceId, id, input));
+    if (id && extra === "posts" && !third) {
+      const channels = await postChannels(principal.workspaceId, id);
+      for (const chosen of Array.isArray(input.channels) ? input.channels : []) {
+        const channel = channels.find((item) => item.id === chosen);
+        if (channel && channel.app !== "google" && !principalHasAccess(principal, `publishing.${channel.app}`, "operate")) {
+          throw Object.assign(new Error(`Your role can't post on ${channel.app}.`), { status: 403 });
+        }
+      }
+      return Response.json(await publishBusinessPost(principal, id, input), { status: 201 });
+    }
+    if (id && extra === "google") {
+      if (third === "fields") return Response.json(await takeFromGoogle(principal, id, input.fields));
+      if (third === "posts") return Response.json(await postGoogleUpdate(principal, id, input), { status: 201 });
+      if (third === "reviews" && reviewId && action === "suggest") return Response.json(await suggestReviewReply(principal.workspaceId, id, input));
+      if (third === "reviews" && reviewId && action === "reply") return Response.json(await replyToReview(principal, id, reviewId, input.comment));
+      return Response.json({ message: "Not found." }, { status: 404 });
+    }
     if (id) return Response.json({ message: "Not found." }, { status: 404 });
     assertAccountAccess(principal, input.accounts);
     return Response.json(await createBusiness(principal, input), { status: 201 });
@@ -119,6 +237,7 @@ export async function PUT(request, context) {
 export async function DELETE(_request, context) {
   try {
     const [id, extra] = await parts(context);
+    if (id && extra === "google") return Response.json(await disconnectGoogle(await connector(), id));
     if (!id || extra) return Response.json({ message: "Not found." }, { status: 404 });
     const principal = await editor();
     return Response.json(await deleteBusiness(principal, id));
