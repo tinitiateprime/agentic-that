@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3, BookUser, CalendarDays, Contact, TrendingUp, ClipboardList, FileSpreadsheet, Globe2, Home, LogOut, Menu, MessageCircle, MessageCircleMore, MonitorDown, PhoneCall, PlugZap, ScanSearch, Send, Settings2, SquarePen, UserCog, Users, UsersRound, X } from "lucide-react";
+import { BarChart3, BookUser, CalendarDays, Contact, TrendingUp, ClipboardList, FileSpreadsheet, Globe2, Home, LogOut, Menu, MessageCircle, MessageCircleMore, MonitorDown, PhoneCall, PlugZap, Send, Settings2, SquarePen, UserCog, Users, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CompanionBridgeBanner, CompanionBridgePill } from "./CompanionBridge";
 import CompanionUpdateBanner from "./CompanionUpdateBanner";
@@ -38,18 +38,19 @@ const sections = [
       { id: "publishing-sheet", label: "Google Sheet", description: "Schedule posts from a sheet", href: "/publishing/sheet", icon: FileSpreadsheet, capability: "publishing.view" },
     ],
   },
-  // Personas: the company's people who post for it, and the calendar of their
-  // niche and personal posts beside the company's brand posts.
+  // Personas: the company's business personas (each with its calendar, people,
+  // accounts and profile inside it). One item for the company; a person with their
+  // own login gets their own calendar and posts.
   {
     id: "personas",
     label: "Personas",
     icon: Contact,
+    href: "/personas",
     // The company (Publishing view), or a person with their own login (only their own posts).
     anyCapability: ["publishing.view", "publishing.personas.self"],
-    children: [
-      { id: "personas-calendar", label: "Content calendar", description: "Niche, personal and brand posts", selfLabel: "My calendar", selfDescription: "Your niche and personal posts", href: "/personas", icon: CalendarDays },
-      { id: "personas-competitors", label: "Competitor analysis", description: "Coming soon", href: "/personas/competitors", icon: ScanSearch, notPersonaOnly: true },
-      { id: "personas-manage", label: "Manage personas", description: "People, accounts and schedules", selfLabel: "My posts", selfDescription: "Add your posts and photos", href: "/personas/manage", icon: UserCog },
+    selfChildren: [
+      { id: "personas-calendar", label: "My calendar", description: "Your niche and personal posts", href: "/personas", icon: CalendarDays },
+      { id: "personas-manage", label: "My posts", description: "Add your posts and photos", href: "/personas/manage", icon: UserCog },
     ],
   },
   // Websites and Phone AI are hidden for now: remove "hidden" to show them again.
@@ -116,7 +117,9 @@ export default function ProductShell({ user, active = "apps", companionBridge = 
   const visibleMore = moreChildren.filter(allowed);
   const railSections = [
     ...sections.filter((section) => !section.hidden && allowed(section)).map((section) => (
-      section.children
+      // Personas: one link for the company; its own pages for a person with their own login.
+      personaOnly && section.selfChildren ? { ...section, children: section.selfChildren }
+      : section.children
       ? { ...section, children: section.children.filter(allowed).map((child) => (personaOnly && child.selfLabel ? { ...child, label: child.selfLabel, description: child.selfDescription } : child)) }
       : section
     )),

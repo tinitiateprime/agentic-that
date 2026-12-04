@@ -1,11 +1,12 @@
 # Personas
 
-A persona is a real person who posts for the company, for example Arjun, the
-chef at Saffron Table. Each company is its own AgenticThat workspace: its brand
-accounts are on the Accounts page, and its people are its personas (they don't
-need their own AgenticThat login). Adding a persona asks for confirmation that
-it's a real person who agreed to have their accounts posted from here. Each one
-has:
+A persona is a business, for example Saffron Table, a restaurant (see
+[the journey](#the-journey-a-persona-is-the-business)). Its **people** are the
+real people who post for it, for example Arjun, its chef. (In the code and the
+API, and in older notes, a person is still called a "persona".) People don't
+need their own AgenticThat login. Adding a person asks for confirmation that
+it's a real person who agreed to have their accounts posted from here. Each
+person has:
 
 - **a skill** (`<Persona>.skill.md`): who it is, who it writes for, what it
   talks about, how it sounds and what it never says. The AI reads it before
@@ -21,11 +22,41 @@ A new persona can be described in one line ("Fitness coach for busy working
 women in India"). The Companion's AI then drafts the five answers and the plan
 for a quick check before it's created.
 
-## The Personas section
+## The journey: a persona is the business
 
-Personas has its own section in the main menu:
+A **persona** is the business itself: a restaurant, a clothing shop, a salon…
+A workspace can have several. Everything else lives inside a persona; the
+people who post for it (described above) are its **People**.
 
-- **Content calendar** (`/personas`): every post on one month or week calendar,
+1. **Personas** in the menu is one link. It opens the persona last worked on
+   (remembered in the browser), or the first. With none yet it asks one
+   question: **What's your business?**
+2. **Making one** (`/personas/new`, or the switcher's **+ New persona**): one
+   line ("Saffron Table, a South Indian restaurant in Koramangala…"); Gemini
+   works out the kind of business and drafts the profile; one short card to
+   check (name, kind, city, about, menu or products, themes, voice). People
+   who don't post for a persona yet come along. Hours, phone and links come
+   later, from its home.
+3. **Its home** (`/personas/<id>`), five tabs in the order they're used:
+   - **Home**: the one next step, a short checklist, this week's posts, and
+     what's coming next for it. The steps: connect accounts → add how
+     customers reach you → add people (optional, can be skipped) → plan this
+     week's posts (written in Publishing).
+   - **Calendar**: only this persona's posts: its people's, and posts on its
+     own accounts (with a single persona, every brand post is its own).
+   - **People**: add a person or create one from a role right here; people
+     already in the workspace can be added or moved.
+   - **Accounts**: its own Instagram, Facebook… accounts.
+   - **Profile**: everything about the business, its brand voice (what the
+     AI reads), and removing it (its people, accounts and posts stay).
+
+A person with their own login still sees only **My calendar** and **My posts**
+(`/personas`, `/personas/manage`). For the company, `/personas/manage` and
+`/publishing/personas` lead to Personas.
+
+### The calendar
+
+**Calendar** shows every post on one month or week calendar,
   in three kinds. **Niche** is a persona's posts about their work and
   expertise, **Personal** their posts about their own life, and **Brand
   building** the posts from the company's own accounts. A persona's posts start
@@ -35,9 +66,21 @@ Personas has its own section in the main menu:
   posting or posted stay put. The content mix bar shows each person's split and
   the brand's count for the period, and warns when a kind is missing. Days ahead
   with nothing planned are marked.
-- **Competitor analysis** (`/personas/competitors`): coming soon.
-- **Manage personas** (`/personas/manage`, formerly `/publishing/personas`,
-  which now redirects): each persona's skill, accounts, plan and schedule.
+
+### Code
+
+| What | Where |
+| --- | --- |
+| Personas (own document, apart from the people) | `platform.businesses.v1/<workspace>` |
+| Kinds of business and their defaults | `src/platform/personas/business-types.js` |
+| Profile, people, skill, steps, which posts are its own (pure) | `src/platform/personas/business-model.js` |
+| Storage, the AI draft, the coming week | `src/platform/server/businesses-store.js` |
+| API | `app/api/businesses/[[...path]]/route.js`; the calendar takes `?business=<id>` |
+| Pages | `PersonaStart.jsx`, `PersonaCreate.jsx`, `PersonaHome.jsx`, `BusinessForm.jsx` |
+
+The AI draft uses the server's `GEMINI_API_KEY`. Gemini sometimes takes 25 s
+for an answer it usually gives in 4, so after 8 s a second identical request
+goes out and the first answer wins, all within 27 s.
 
 ## A person's own login (optional)
 

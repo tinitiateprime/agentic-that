@@ -77,7 +77,9 @@ function movedTime(post, day) {
 // ---------------------------------------------------------------------------
 
 // `self`: a person with their own login, who sees only their own posts (no brand posts).
-export default function PersonaCalendar({ canEdit = false, self = false, companyName = "" }) {
+// `businessId`: shown inside a business persona: only its people and its own brand posts,
+// without the page header (`onAddPeople` then opens the persona's People tab).
+export default function PersonaCalendar({ canEdit = false, self = false, companyName = "", businessId = "", onAddPeople = null }) {
   const today = ymd(new Date());
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
@@ -93,13 +95,15 @@ export default function PersonaCalendar({ canEdit = false, self = false, company
 
   const load = useCallback(async () => {
     try {
-      setData(await api("/calendar"));
+      const next = await api(businessId ? `/calendar?business=${encodeURIComponent(businessId)}` : "/calendar");
+      // The server names a post's person `personaId`; this page reads `personId`.
+      setData({ ...next, posts: (next.posts || []).map((post) => ({ ...post, personId: post.personId ?? post.personaId ?? null })) });
       setError("");
     } catch (failure) {
       setError(failure.message);
       setData((current) => current || { people: [], posts: [] });
     }
-  }, []);
+  }, [businessId]);
 
   useEffect(() => {
     void load();
@@ -253,24 +257,26 @@ export default function PersonaCalendar({ canEdit = false, self = false, company
 
   if (data === null) {
     return (
-      <div className={base.shell}>
+      <div className={businessId ? undefined : base.shell}>
         <div className={base.panel}><div className={base.empty}><Loader2 className={base.spin} size={22} />Loading the calendar…</div></div>
       </div>
     );
   }
 
   return (
-    <div className={base.shell}>
-      <header className={base.header}>
-        <div>
-          <p>Personas</p>
-          <h1>{self ? "My calendar" : "Content calendar"}</h1>
-          <span>{self
-            ? "Your niche and personal posts. Label a post Niche or Personal, or drag it to another day."
-            : "Your people's niche and personal posts beside your company's brand posts. Label a post, or drag it to another day."}</span>
-        </div>
-        <a className={base.secondary} href="/personas/manage"><UserCog size={16} />{self ? "My posts" : "Manage personas"}</a>
-      </header>
+    <div className={businessId ? undefined : base.shell}>
+      {!businessId && (
+        <header className={base.header}>
+          <div>
+            <p>Personas</p>
+            <h1>{self ? "My calendar" : "Content calendar"}</h1>
+            <span>{self
+              ? "Your niche and personal posts. Label a post Niche or Personal, or drag it to another day."
+              : "Your people's niche and personal posts beside your company's brand posts. Label a post, or drag it to another day."}</span>
+          </div>
+          <a className={base.secondary} href="/personas/manage"><UserCog size={16} />{self ? "My posts" : "Manage personas"}</a>
+        </header>
+      )}
 
       {error && <p className={cx(base.message, base.bad)} role="alert">{error}</p>}
       {message && <p className={cx(base.notice, /^Moved/.test(message) ? base.good : base.warn)} role="status">{message}</p>}
@@ -284,8 +290,10 @@ export default function PersonaCalendar({ canEdit = false, self = false, company
       {people.length === 0 && !self && (
         <div className={cx(base.notice, base.warn)}>
           <AlertTriangle size={16} />
-          <span className={base.grow}>No personas yet. Add the real people who post for {companyName || "your company"}, and their posts appear here beside your brand posts.</span>
-          <a className={base.secondary} href="/personas/manage">Add a persona</a>
+          <span className={base.grow}>{businessId ? "No people yet." : "No personas yet."} Add the real people who post for {companyName || "your company"}, and their posts appear here beside your brand posts.</span>
+          {onAddPeople
+            ? <button type="button" className={base.secondary} onClick={onAddPeople}>Add people</button>
+            : <a className={base.secondary} href="/personas/manage">Add a persona</a>}
         </div>
       )}
 
@@ -383,6 +391,7 @@ export default function PersonaCalendar({ canEdit = false, self = false, company
           busy={busy}
           today={today}
           self={self}
+          onOpenPeople={onAddPeople}
           onLabel={(pillar) => label(openPost, pillar)}
           onMove={(day) => moveTo(openPost, day)}
           onClose={() => setOpenPostId(null)}
@@ -453,7 +462,7 @@ function MixBar({ people, posts, colours, companyName, period, showBrand = true 
   );
 }
 
-function PostDrawer({ post, name, colour, canEdit, busy, today, self = false, onLabel, onMove, onClose }) {
+function PostDrawer({ post, name, colour, canEdit, busy, today, self = false, onOpenPeople = null, onLabel, onMove, onClose }) {
   useEffect(() => {
     const onKey = (event) => { if (event.key === "Escape") onClose(); };
     window.addEventListener("keydown", onKey);
@@ -502,9 +511,11 @@ function PostDrawer({ post, name, colour, canEdit, busy, today, self = false, on
 
         <div className={base.actions}>
           {post.link && <a className={base.secondary} href={post.link} target="_blank" rel="noreferrer"><ExternalLink size={15} />Open the post</a>}
-          {(!self || post.source === "persona") && <a className={base.secondary} href={post.source === "persona" ? "/personas/manage" : "/publishing#schedule"}>
-            {post.source === "persona" ? (self ? "Change it in My posts" : "Change it in Manage personas") : "Change it in Publishing"}
-          </a>}
+          {post.source === "persona" && onOpenPeople
+            ? <button type="button" className={base.secondary} onClick={onOpenPeople}>Change it in People</button>
+            : (!self || post.source === "persona") && <a className={base.secondary} href={post.source === "persona" ? "/personas/manage" : "/publishing#schedule"}>
+              {post.source === "persona" ? (self ? "Change it in My posts" : "Change it in Manage personas") : "Change it in Publishing"}
+            </a>}
         </div>
       </aside>
     </div>

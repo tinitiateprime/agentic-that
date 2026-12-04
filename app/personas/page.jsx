@@ -1,23 +1,26 @@
 import ProductShell from "@platform/ProductShell";
 import PersonaCalendar from "@platform/personas/PersonaCalendar";
+import PersonaStart from "@platform/personas/PersonaStart";
 import { requirePersonasPrincipal } from "@platform/server/persona-page-access";
 
 export const metadata = {
-  title: "Content calendar - Personas - AgenticThat",
-  description: "Your personas' niche and personal posts beside your company's brand posts, on one calendar.",
+  title: "Personas - AgenticThat",
+  description: "Your business personas: their posts, people, accounts and profile.",
 };
 
 export const dynamic = "force-dynamic";
 
-// Personas → Content calendar. Organising only: it shows posts, labels them
-// and moves them to another day. Writing and posting stay in Publishing.
-// A person with their own login sees only their own posts.
-export default async function PersonaCalendarPage() {
+// Personas. The company lands on the persona it last worked on (or is asked
+// "What's your business?" when it has none). A person with their own login
+// sees only their own calendar, as before.
+export default async function PersonasPage() {
   const { principal, self, canEdit } = await requirePersonasPrincipal("/personas");
   return (
-    <ProductShell user={principal} active="personas-calendar" embedded>
+    <ProductShell user={principal} active={self ? "personas-calendar" : "personas"} embedded>
       <div style={{ minHeight: "100vh", background: "#f4f6f8" }}>
-        <PersonaCalendar canEdit={canEdit} self={self} companyName={principal.businessName || ""} />
+        {self
+          ? <PersonaCalendar canEdit={canEdit} self companyName={principal.businessName || ""} />
+          : <PersonaStart />}
       </div>
     </ProductShell>
   );
