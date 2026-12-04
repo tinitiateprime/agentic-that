@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { accessErrorResponse, assertPrincipalCapability, authorizeApiAccess, getCurrentPrincipal } from "@platform/server/access-control";
 import { phoneFrontDeskIntegrationsEnabled } from "@platform/server/phone-front-desk-store";
-import { exchangeGoogleCode, saveGoogleConnection } from "@platform/server/phone-front-desk-google";
+import { exchangeGoogleCode, publicSiteOrigin, saveGoogleConnection } from "@platform/server/phone-front-desk-google";
 import { saveSheetsConnection } from "@platform/server/publishing-sheet-store";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,7 @@ function sameSecret(a, b) {
 }
 
 function finish(request, outcome) {
-  const url = new URL("/phone-front-desk", request.url);
+  const url = new URL("/phone-front-desk", siteOrigin(request));
   url.searchParams.set("google", outcome);
   return new Response(null, {
     status: 302,
@@ -34,9 +34,14 @@ function finish(request, outcome) {
 
 const SHEETS_COOKIE = "sheets_google_oauth";
 
+/** Back on the public site (on Amplify the request URL is the internal server). */
+function siteOrigin(request) {
+  try { return publicSiteOrigin(request.url); } catch { return request.url; }
+}
+
 /** Back to Publishing → Google Sheet after connecting Google there. */
 function finishSheets(request, outcome) {
-  const url = new URL("/publishing/sheet", request.url);
+  const url = new URL("/publishing/sheet", siteOrigin(request));
   url.searchParams.set("google", outcome);
   return new Response(null, {
     status: 302,

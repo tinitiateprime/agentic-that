@@ -47,16 +47,30 @@ function requireConfiguration() {
   };
 }
 
+const isLocalHost = (hostname) => ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+
+/**
+ * The site's public address. On AWS Amplify the request URL is the internal
+ * server (https://localhost:3000), so the configured public URL wins; the
+ * request's own address is used only when running on this computer.
+ */
+export function publicSiteOrigin(requestUrl) {
+  const configured = String(process.env.PLATFORM_PUBLIC_URL || process.env.URL || "").trim();
+  let parsed = null;
+  try { parsed = configured ? new URL(configured) : null; } catch { parsed = null; }
+  if (parsed && !isLocalHost(parsed.hostname)) {
+    if (parsed.protocol !== "https:") throw connectionError("Google connections require an HTTPS public URL.");
+    return parsed.origin;
+  }
+  const incoming = new URL(requestUrl);
+  if (isLocalHost(incoming.hostname)) return incoming.origin;
+  throw connectionError("Set PLATFORM_PUBLIC_URL before connecting Google.");
+}
+
 export function googleRedirectUri(requestUrl) {
   const explicit = String(process.env.GOOGLE_OAUTH_REDIRECT_URI || "").trim();
   if (explicit) return explicit;
-  const incoming = new URL(requestUrl);
-  const local = ["localhost", "127.0.0.1"].includes(incoming.hostname);
-  const base = local ? incoming.origin : String(process.env.PLATFORM_PUBLIC_URL || process.env.URL || "").trim();
-  if (!base) throw connectionError("Set PLATFORM_PUBLIC_URL before connecting Google.");
-  const parsed = new URL(base);
-  if (!local && parsed.protocol !== "https:") throw connectionError("Google connections require an HTTPS public URL.");
-  return new URL("/api/phone-front-desk/google/callback", parsed).toString();
+  return new URL("/api/phone-front-desk/google/callback", publicSiteOrigin(requestUrl)).toString();
 }
 
 function encryptionKey() {

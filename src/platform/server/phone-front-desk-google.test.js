@@ -44,7 +44,17 @@ test("Google OAuth calendar and mail use separate least-privilege scopes and PKC
   assert.notEqual(calendar.state, mail.state);
   assert.notEqual(calendar.verifier, mail.verifier);
   assert.throws(() => createGoogleAuthorization("drive", "https://agenticthat.com"), /Choose Google Calendar or Gmail/);
-  assert.equal(googleRedirectUri("http://localhost:3000/anything"), "http://localhost:3000/api/phone-front-desk/google/callback");
+  // On AWS Amplify the request URL is the internal server: the public site address wins.
+  assert.equal(googleRedirectUri("https://localhost:3000/api/publishing-sheet/connect"), "https://agenticthat.com/api/phone-front-desk/google/callback");
+  // On this computer (no public site configured, or a localhost one), the request's own address.
+  const configured = process.env.PLATFORM_PUBLIC_URL;
+  try {
+    process.env.PLATFORM_PUBLIC_URL = "http://localhost:5173";
+    assert.equal(googleRedirectUri("http://localhost:3000/anything"), "http://localhost:3000/api/phone-front-desk/google/callback");
+  } finally {
+    process.env.PLATFORM_PUBLIC_URL = configured;
+  }
+  assert.equal(createGoogleAuthorization("sheets", "https://localhost:3000/x").url.includes(encodeURIComponent("drive.file")), true);
 }));
 
 test("Google OAuth tokens are encrypted and tampering is rejected", async () => withGoogleEnvironment(() => {
