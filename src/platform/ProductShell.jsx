@@ -202,6 +202,15 @@ export default function ProductShell({ user, active = "apps", companionBridge, e
 
   const moreOpen = panelSection?.id === "more";
 
+  // The bar across the top (like Google's): the company you're in on the
+  // left, your account on the right. On phones both stay in the slide-out menu.
+  const topBar = (
+    <header className={styles.topBar} onClickCapture={onNavigate ? openInFrame : undefined}>
+      <CompanySwitcher user={user} variant="bar" />
+      <AccountMenu user={user} initial={initial} links={visibleMore} onSignOut={signOut} hrefFor={hrefFor} />
+    </header>
+  );
+
   return (
     <div className={`${styles.productShell} ${embedded ? styles.embedded : ""}`}>
       <header className={styles.mobileHeader}>
@@ -245,6 +254,7 @@ export default function ProductShell({ user, active = "apps", companionBridge, e
             })}
           </div>
 
+          {/* Phones only: on wider screens the company and account are in the top bar. */}
           <div className={styles.railFooter}>
             {/* The company you are working in; click it to switch company (like Slack). */}
             <CompanySwitcher user={user} variant="rail" />
@@ -283,10 +293,70 @@ export default function ProductShell({ user, active = "apps", companionBridge, e
       </aside>
 
       <div className={`${styles.productContent} ${onNavigate ? styles.hostContent : ""}`}>
+        {topBar}
         {(companionBridge ?? COMPANION_SCREENS.has(active)) && <CompanionBridgeBanner />}
         {(companionBridge ?? COMPANION_SCREENS.has(active)) && <CompanionUpdateBanner />}
         {children}
       </div>
+    </div>
+  );
+}
+
+/** Your account, top right: who you're signed in as, team, desktop helper, admin and sign out. */
+function AccountMenu({ user, initial, links, onSignOut, hrefFor }) {
+  const [open, setOpen] = useState(false);
+  const wrapper = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onPointerDown = (event) => { if (wrapper.current && !wrapper.current.contains(event.target)) setOpen(false); };
+    const onKeyDown = (event) => { if (event.key === "Escape") setOpen(false); };
+    const onBlur = () => setOpen(false);
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    // A click inside the frame moves focus out of this window.
+    window.addEventListener("blur", onBlur);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [open]);
+
+  return (
+    <div className={styles.accountWrap} ref={wrapper}>
+      <button
+        type="button"
+        className={styles.accountButton}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title={user?.email ? `${user?.name || "Your account"} · ${user.email}` : "Your account"}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className={styles.accountAvatar}>{initial}</span>
+      </button>
+      {open && (
+        <div className={styles.accountMenu} role="menu" aria-label="Your account">
+          <div className={styles.accountHead}>
+            <span className={`${styles.accountAvatar} ${styles.accountAvatarLarge}`}>{initial}</span>
+            <span className={styles.accountCopy}>
+              <strong>{user?.name || "Your account"}</strong>
+              {user?.email && <small>{user.email}</small>}
+              {billingLabel(user) && <small>{billingLabel(user)}</small>}
+            </span>
+          </div>
+          {links.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Link key={item.id} role="menuitem" href={hrefFor(item)} className={styles.accountItem} onClick={() => setOpen(false)}>
+                <Icon size={17} />
+                <span><strong>{item.label}</strong><small>{item.description}</small></span>
+              </Link>
+            );
+          })}
+          <button type="button" role="menuitem" className={styles.signOut} onClick={onSignOut}><LogOut size={17} /><span>Sign out</span></button>
+        </div>
+      )}
     </div>
   );
 }
