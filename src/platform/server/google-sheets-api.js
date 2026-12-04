@@ -227,7 +227,7 @@ export async function appendRows(token, spreadsheetId, postsTitle, rows) {
 // ---------------------------------------------------------------------------
 // Media
 
-const FILE_FIELDS = "id,name,mimeType,size,modifiedTime,trashed";
+const FILE_FIELDS = "id,name,mimeType,size,modifiedTime,trashed,parents";
 
 function fileOf(item) {
   return {
@@ -237,6 +237,7 @@ function fileOf(item) {
     size: Number(item.size) || 0,
     version: String(item.modifiedTime || ""),
     trashed: Boolean(item.trashed),
+    parents: Array.isArray(item.parents) ? item.parents.map(String) : [],
   };
 }
 
@@ -277,4 +278,20 @@ export async function downloadRange(token, fileId, start, end) {
 
 export async function revokeGoogleToken(token) {
   await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: "POST", signal: AbortSignal.timeout(8_000) }).catch(() => undefined);
+}
+
+// ---------------------------------------------------------------------------
+// Drive's notices: Google posts to `address` whenever the sheet changes.
+// Needs the site's domain verified for the Google Cloud project.
+
+export async function watchFile(token, fileId, { id, address, token: channelToken, expiration }) {
+  const data = await call(token, `${DRIVE}/files/${encodeURIComponent(fileId)}/watch`, {
+    method: "POST",
+    body: { id, type: "web_hook", address, token: channelToken, expiration: String(expiration) },
+  });
+  return { resourceId: String(data.resourceId || ""), expiration: Number(data.expiration) || expiration };
+}
+
+export async function stopWatch(token, { channelId, resourceId }) {
+  await call(token, `${DRIVE}/channels/stop`, { method: "POST", body: { id: channelId, resourceId } }).catch(() => undefined);
 }

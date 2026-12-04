@@ -10,8 +10,12 @@ process.env.PERSONAS_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), "publishing-s
 process.env.CREDENTIAL_ENCRYPTION_KEY = "test-key-0123456789-abcdefghijklmnopqrstuvwxyz";
 process.env.GOOGLE_OAUTH_CLIENT_ID = "client";
 process.env.GOOGLE_OAUTH_CLIENT_SECRET = "secret";
+process.env.PLATFORM_PUBLIC_URL = "https://www.agenticthat.com";
 
-const { checkSheet, checkSheetIfDue, createPostingSheet, disconnectSheets, importRowsToSheet, saveSheetsConnection, sheetOverview, sheetTestHooks } = await import("./publishing-sheet-store.js");
+const {
+  checkSheet, checkSheetIfDue, createPostingSheet, disconnectSheets, finishSheetUpload, importRowsToSheet,
+  saveSheetsConnection, sheetHookWorkspace, sheetOverview, sheetTestHooks, startSheetUpload,
+} = await import("./publishing-sheet-store.js");
 const { SHEET_HEADERS } = await import("../sheets/sheet-model.js");
 
 let now = Date.parse("2026-12-01T00:00:00.000Z");
@@ -109,6 +113,13 @@ function fakeWorld() {
     getDriveFile: async (_token, id) => files.find((file) => file.id === id),
     downloadRange: async (_token, id, start, end) => Buffer.from(files.find((file) => file.id === id).content.slice(start, end + 1)),
     revokeGoogleToken: async () => { google.revoked = true; },
+    watches: [],
+    stopped: [],
+    watchFile: async (_token, fileId, body) => {
+      google.watches.push({ fileId, ...body });
+      return { resourceId: `res_${google.watches.length}`, expiration: body.expiration };
+    },
+    stopWatch: async (_token, watch) => { google.stopped.push(watch.channelId); },
   };
   return { publishing, google, uploads, calls, stored, labels, grid, files };
 }
@@ -161,7 +172,7 @@ test("connect, make the sheet, and a Ready row is scheduled with its status writ
   assert.equal(world.grid[1][10], "https://x.com/s/status/1");
 });
 
-test("the desktop helper's checks come at most every few minutes, and never twice at once", async (t) => {
+test("the desktop helper's backup checks come every few minutes, and never twice at once", async (t) => {
   t.after(() => { Date.now = realNow; });
   Date.now = () => now;
   const { world, principal } = await setUp("ws_sheet_2");
@@ -171,6 +182,10 @@ test("the desktop helper's checks come at most every few minutes, and never twic
   world.grid.push(row({ text: "Second post", time: "11:00" }));
   await checkSheetIfDue(principal.workspaceId);
   assert.equal(world.calls.length, 1, "too soon");
+  // Drive tells us about each change, so without one the backup check comes every 5 minutes.
+  now += 3 * 60_000;
+  await checkSheetIfDue(principal.workspaceId);
+  assert.equal(world.calls.length, 1, "Drive reports changes: the backup waits");
   now += 3 * 60_000;
   await checkSheetIfDue(principal.workspaceId);
   assert.equal(world.calls.length, 2);
@@ -256,4 +271,84 @@ test("an expired Google token is refreshed before the check", async (t) => {
   const result = await checkSheet(principal.workspaceId, { force: true });
   assert.equal(result.lastCheck.ok, true, result.lastCheck.error);
   assert.equal(refreshed, 1);
+});
+
+test("a post that went out shows Posted in the sheet on the desktop helper's next call", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_7");
+  world.grid.push(row({ date: "2026-12-09" }));
+  await checkSheet(principal.workspaceId, { force: true });
+  const reads = world.google.reads;
+  // Nothing changed: the minute call doesn't even open the sheet.
+  now += 20_000;
+  await checkSheetIfDue(principal.workspaceId);
+  assert.equal(world.google.reads, reads);
+  // Posted: the next minute call writes it straight away.
+  const [upload] = world.uploads.values();
+  Object.assign(upload, { status: "posted", postedAt: "2026-12-09T04:01:00.000Z", postUrl: "https://x.com/s/status/2" });
+  now += 20_000;
+  await checkSheetIfDue(principal.workspaceId);
+  assert.match(status(world, 2), /^Posted ✓/);
+});
+
+test("Google Drive's notices start a check, and only signed notices for this sheet count", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_8");
+  world.grid.push(row({ date: "2026-12-09" }));
+  await checkSheet(principal.workspaceId, { force: true });
+  const [watch] = world.google.watches;
+  assert.equal(watch.fileId, "sheet1");
+  assert.equal(watch.address, "https://www.agenticthat.com/api/publishing-sheet/hook");
+  assert.equal((await sheetOverview(principal.workspaceId)).live, true);
+  assert.equal(await sheetHookWorkspace({ channelId: watch.id, token: watch.token, state: "update" }), principal.workspaceId);
+  assert.equal(await sheetHookWorkspace({ channelId: watch.id, token: watch.token, state: "sync" }), "", "the first notice only says the watch started");
+  assert.equal(await sheetHookWorkspace({ channelId: watch.id, token: `${principal.workspaceId}.forged`, state: "update" }), "");
+  assert.equal(await sheetHookWorkspace({ channelId: "other", token: watch.token, state: "update" }), "");
+  // A watch near its end is renewed and the old one stopped.
+  now += 22 * 3600_000;
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.google.watches.length, 2);
+  assert.deepEqual(world.google.stopped, [watch.id]);
+});
+
+test("a photo uploaded on the Sheet page is ready at once: nothing is copied from Drive", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_9");
+  const stage = await startSheetUpload(principal, { name: "dish.jpg", mimeType: "image/jpeg", size: 6 });
+  await world.publishing.advanceParts(principal, stage.id, [{ offset: 0, byteSize: 4 }, { offset: 4, byteSize: 2 }]);
+  world.files.push({ id: "file_dish", name: "dish.jpg", mimeType: "image/jpeg", size: 6, version: "v1", content: "abcdef", parents: ["media"] });
+  assert.deepEqual(await finishSheetUpload(principal, stage.id, { driveFileId: "file_dish" }), { fileId: "file_dish", name: "dish.jpg" });
+  world.grid.push(row({ app: "Instagram", account: "Saffron Table (Instagram)", media: "dish.jpg" }));
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.deepEqual(world.stored, [], "no part was downloaded from Drive");
+  assert.equal([...world.uploads.values()][0].fileName, "stored-dish.jpg");
+  // A file outside the Media folder isn't accepted.
+  world.files.push({ id: "file_other", name: "x.jpg", size: 6, version: "v1", parents: ["elsewhere"] });
+  await assert.rejects(finishSheetUpload(principal, stage.id, { driveFileId: "file_other" }), /Media folder/);
+});
+
+test("big media is copied several parts at a time", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_10");
+  let inFlight = 0;
+  let most = 0;
+  const download = world.google.downloadRange;
+  world.google.downloadRange = async (...args) => {
+    inFlight += 1;
+    most = Math.max(most, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    inFlight -= 1;
+    return download(...args);
+  };
+  sheetTestHooks.use({ google: world.google });
+  world.files.push({ id: "file_clip", name: "clip.mp4", mimeType: "video/mp4", size: 22, version: "v1", content: "0123456789abcdefghijkl" });
+  world.grid.push(row({ app: "Instagram", account: "Saffron Table (Instagram)", media: "clip.mp4" }));
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(most, 4);
+  assert.equal(world.stored.map(([, text]) => text).join(""), "0123456789abcdefghijkl");
+  assert.equal(world.uploads.size, 1);
 });

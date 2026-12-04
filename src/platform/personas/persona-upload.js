@@ -73,7 +73,17 @@ function putPart(signedUrl, body, mimeType, onLoaded) {
  * @param {(percent: number) => void} [onProgress]
  */
 export async function uploadPersonaMedia(personaId, file, onProgress) {
-  const base = `/api/personas/${encodeURIComponent(personaId)}/uploads`;
+  return uploadStagedMedia(`/api/personas/${encodeURIComponent(personaId)}/uploads`, file, onProgress);
+}
+
+/**
+ * The same upload to any endpoint with /start, /<id>/parts/authorize and
+ * /<id>/parts/complete (Personas, the Google Sheet page).
+ * @param {string} base
+ * @param {File} file
+ * @param {(percent: number) => void} [onProgress]
+ */
+export async function uploadStagedMedia(base, file, onProgress) {
   const session = await post(`${base}/start`, { name: file.name, mimeType: file.type, size: file.size });
   const chunk = Number(session.chunkSize);
   if (!session.id || !Number.isInteger(chunk) || chunk < 1) throw new Error("The upload couldn't start. Please try again.");

@@ -1,8 +1,14 @@
 import { accessErrorResponse, assertPrincipalCapability, getCurrentPrincipal } from "@platform/server/access-control";
 import { createGoogleAuthorization, trustedSiteOrigin } from "@platform/server/phone-front-desk-google";
+import { after } from "next/server";
 import {
+  authorizeSheetUploadParts,
   browserGoogleAccess,
   checkSheet,
+  completeSheetUploadParts,
+  finishSheetUpload,
+  sheetHookWorkspace,
+  startSheetUpload,
   createPostingSheet,
   disconnectSheets,
   importRowsToSheet,
@@ -87,7 +93,26 @@ export async function GET(request, context) {
 
 export async function POST(request, context) {
   try {
-    const [first] = await parts(context);
+    const [first, second, third, fourth] = await parts(context);
+    // Google Drive: the sheet changed. Signed per workspace and watch; no login.
+    if (first === "hook") {
+      const workspaceId = await sheetHookWorkspace({
+        channelId: request.headers.get("x-goog-channel-id"),
+        token: request.headers.get("x-goog-channel-token"),
+        state: request.headers.get("x-goog-resource-state"),
+      });
+      if (workspaceId) after(() => checkSheet(workspaceId, { force: true, queue: true }).catch((error) => console.warn("Sheet check after a Drive notice failed", error?.message)));
+      return new Response(null, { status: 200 });
+    }
+    // A photo or video uploaded on the Sheet page, straight to private storage (it also goes to Drive).
+    if (first === "uploads") {
+      const principal = await editor();
+      const input = await request.json().catch(() => ({}));
+      if (second === "start") return Response.json(await startSheetUpload(principal, input), { status: 201 });
+      if (second && third === "parts" && fourth === "authorize") return Response.json(await authorizeSheetUploadParts(principal, second, input));
+      if (second && third === "parts" && fourth === "complete") return Response.json(await completeSheetUploadParts(principal, second, input));
+      if (second && third === "finish") return Response.json(await finishSheetUpload(principal, second, input));
+    }
     if (first === "check") return Response.json(await checkSheet((await viewer()).workspaceId, { force: true }));
     if (first === "create") {
       const principal = await editor();

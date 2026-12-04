@@ -33,13 +33,23 @@ Status words: `Draft`, `Scheduled for …`, `Getting the media from Drive… n%`
 
 ## When the sheet is checked
 
-- When the Sheet page opens, and on **Check now**.
-- Every 2 minutes while the desktop helper is on (its minute call to
-  `/api/personas/companion` starts a check in the background).
+- **As soon as the sheet changes:** each check keeps a Google Drive watch on
+  the sheet (`files.watch`, renewed daily). Drive posts to
+  `/api/publishing-sheet/hook`; the notice is signed per workspace and watch
+  (HMAC from `CREDENTIAL_ENCRYPTION_KEY`) and starts a check. Google needs the
+  site's domain verified for the Cloud project (Search Console, then the
+  project's Domain verification); until then the watch fails quietly, is
+  retried every 6 hours, and the regular checks carry on. Drive sometimes
+  delays notices for Sheets edits by a minute or two.
+- **As soon as a post is posted, fails or starts posting:** the desktop helper
+  calls the server every minute; each call compares the sheet's posts with
+  what their rows last showed (no Google call) and checks if any changed.
+- **Backup:** every minute (every 5 while the Drive watch is on), and while
+  media is still copying. Also when the Sheet page opens and on **Check now**.
 
-One check runs at a time per workspace (a 90-second lease in the sheet's
-document). Scheduled posts don't depend on the checks: once a row is
-scheduled, Publishing posts it at its time.
+One check runs at a time per workspace (a 90-second lease). A notice during a
+check makes it run once more when it ends. Scheduled posts don't depend on
+the checks: once a row is scheduled, Publishing posts it at its time.
 
 ## Rules
 
@@ -57,15 +67,17 @@ scheduled, Publishing posts it at its time.
 
 ## Media
 
-Files in the Media folder are copied into private storage 5 MB at a time
-(Drive range download → storage part), up to 25 seconds per check; big videos
-continue on the next checks (the Sheet page re-checks every few seconds while
-media is copying). A new version of a file (same name) is a change to the post.
+- **Uploaded on the Sheet page:** the file goes to the Media folder in Drive
+  and, side by side, straight to private storage. The stored copy is
+  remembered as that Drive file's (kept 7 days until a row uses it), so the row
+  posts with no copy from Drive.
+- **Added in Drive itself:** copied into private storage 5 MB parts, 4 at a
+  time (Drive range download → storage part), up to 20 seconds per check;
+  big videos continue on the next checks (each minute, and the Sheet page
+  re-checks every few seconds while media copies). Such files need **Allow
+  new files** first (`drive.file` access).
 
-Files someone adds in Google Drive itself aren't visible under `drive.file`
-until allowed: **Allow new files** opens Google's picker on the Media folder.
-Files uploaded on the Sheet page go straight into the Media folder and are
-visible at once.
+A new version of a file (same name) is a change to the post.
 
 ## Setup (Google Cloud, same OAuth client as Phone AI)
 

@@ -7,6 +7,7 @@
 
 import { AlertTriangle, CheckCircle2, ExternalLink, FileSpreadsheet, FolderOpen, ImagePlus, Loader2, RefreshCw, Upload, Unplug } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { uploadStagedMedia } from "../personas/persona-upload";
 import styles from "./sheet.module.css";
 
 const API = "/api/publishing-sheet";
@@ -50,12 +51,18 @@ async function uploadToDrive({ token, mediaFolderId }, file, onProgress) {
   });
   const location = start.headers.get("location");
   if (!start.ok || !location) throw new Error(`Google Drive didn't accept ${file.name}.`);
-  await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", location, true);
     xhr.setRequestHeader("content-type", file.type || "application/octet-stream");
     xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100)); };
-    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`${file.name} didn't finish uploading (${xhr.status}).`)));
+    xhr.onload = () => {
+      if (xhr.status < 200 || xhr.status >= 300) {
+        reject(new Error(`${file.name} didn't finish uploading (${xhr.status}).`));
+        return;
+      }
+      try { resolve(JSON.parse(xhr.responseText || "{}").id || ""); } catch { resolve(""); }
+    };
     xhr.onerror = () => reject(new Error(`The connection dropped while uploading ${file.name}.`));
     xhr.send(file);
   });
@@ -203,8 +210,22 @@ export default function SheetWorkspace({ canEdit }) {
     if (!list.length) return;
     const access = await request("/access");
     for (const [index, file] of list.entries()) {
-      setUpload({ name: file.name, index: index + 1, total: list.length, percent: 0 });
-      await uploadToDrive(access, file, (percent) => setUpload({ name: file.name, index: index + 1, total: list.length, percent }));
+      // Into the Media folder in Drive and, side by side, into AgenticThat's storage: ready to post at once.
+      const progress = { drive: 0, store: 0 };
+      const show = () => setUpload({ name: file.name, index: index + 1, total: list.length, percent: Math.round((progress.drive + progress.store) / 2) });
+      show();
+      const [driveFileId, stagedId] = await Promise.all([
+        uploadToDrive(access, file, (percent) => { progress.drive = percent; show(); }),
+        uploadStagedMedia(`${API}/uploads`, file, (percent) => { progress.store = percent; show(); }).catch(() => ""),
+      ]);
+      // If the second copy didn't make it, the next check copies the file from Drive instead.
+      if (driveFileId && stagedId) {
+        await request(`/uploads/${encodeURIComponent(stagedId)}/finish`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ driveFileId }),
+        }).catch(() => undefined);
+      }
     }
     setUpload(null);
     setNote({ tone: "good", text: `${list.length === 1 ? `${list[0].name} is` : `${list.length} files are`} in the Media folder. Write ${list.length === 1 ? "its name" : "their names"} in the Media column.` });
@@ -309,7 +330,7 @@ export default function SheetWorkspace({ canEdit }) {
                 <h2><FileSpreadsheet size={20} /> {sheet.title}</h2>
                 <small>
                   {overview.checking || busy === "check" ? "Checking now…" : `Checked ${ago(lastCheck?.at)}`}
-                  {" · "}checks every {overview.autoCheckMinutes} minutes while the desktop helper is on · times in {lastCheck?.timeZone || sheet.timeZone}
+                  {" · "}{overview.live ? "updates as soon as the sheet changes" : `checks every ${overview.autoCheckMinutes === 1 ? "minute" : `${overview.autoCheckMinutes} minutes`} while the desktop helper is on`} · times in {lastCheck?.timeZone || sheet.timeZone}
                 </small>
               </div>
               <div className={styles.actions}>

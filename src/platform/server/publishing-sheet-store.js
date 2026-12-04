@@ -3,11 +3,13 @@
 // any new photos and videos from its Media folder into private storage,
 // schedules every Ready row in Publishing, and writes each row's status back.
 //
-// Checks run when the Sheet page opens, when someone presses Check now, and
-// every few minutes while the desktop helper is on (its regular call to the
-// server starts one). One check runs at a time per workspace.
+// Checks run when the Sheet page opens, when someone presses Check now, as
+// soon as Google Drive says the sheet changed (a watch on the file), as soon
+// as one of its posts is posted or fails, and every minute or few while the
+// desktop helper is on (its regular call to the server starts them). One
+// check runs at a time per workspace; a change during a check runs one more.
 
-import { createHash } from "node:crypto";
+import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { DurableDocumentStore } from "../../../lib/durable-document-store.ts";
 import {
@@ -26,7 +28,7 @@ import {
 } from "../sheets/sheet-model.js";
 import { mediaKindOf, validTimeZone } from "../../../services/publishing/queue-runner/shared/personas.js";
 import * as sheetsApi from "./google-sheets-api.js";
-import { decryptGoogleToken, encryptGoogleToken, googleConnectionConfiguration, refreshGoogleGrant } from "./phone-front-desk-google.js";
+import { decryptGoogleToken, encryptGoogleToken, googleConnectionConfiguration, publicSiteOrigin, refreshGoogleGrant } from "./phone-front-desk-google.js";
 import { finishStagedMedia } from "./publishing-staged-media.js";
 import {
   advanceCentralStagedUploadParts,
@@ -37,16 +39,26 @@ import {
   publishingWorkspaceSnapshot,
   updateCentralUpload,
 } from "./publishing-central-store.js";
-import { storeSupabaseJobArtifactPart } from "./supabase-job-control.js";
+import { authorizeSupabaseJobArtifactPartUploads, storeSupabaseJobArtifactPart, verifySupabaseJobArtifactPartUploads } from "./supabase-job-control.js";
 import { labelSheetUploads } from "./personas-store.js";
 
 const DOCUMENT_PREFIX = "platform.publishing-sheet.v1";
 /** A check holds the workspace's sheet for at most this long. */
 const LEASE_MS = 90_000;
-/** Automatic checks (from the desktop helper) at most this often. */
-export const AUTO_CHECK_MS = 2 * 60_000;
+/** Automatic checks (from the desktop helper) at most this often… */
+export const AUTO_CHECK_MS = 60_000;
+/** …or this often while Google Drive tells us about each change. */
+export const WATCHED_CHECK_MS = 5 * 60_000;
+/** Drive watches on a file last at most a day; renewed when this much is left. */
+const WATCH_MS = 24 * 60 * 60_000;
+const WATCH_RENEW_MS = 3 * 60 * 60_000;
+const WATCH_RETRY_MS = 6 * 60 * 60_000;
+/** Media parts copied from Drive at the same time. */
+const PARALLEL_PARTS = 4;
+/** Copies of media no row uses yet (uploaded on the Sheet page, say) are kept this long. */
+const MEDIA_KEEP_MS = 7 * 24 * 60 * 60_000;
 /** Time a check may spend copying media; big videos continue on the next check. */
-const MEDIA_BUDGET_MS = 25_000;
+const MEDIA_BUDGET_MS = 20_000;
 const MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_PROBLEMS = 60;
 
@@ -61,6 +73,8 @@ let publishing = {
   getStage: getCentralStagedUpload,
   storePart: storeSupabaseJobArtifactPart,
   advanceParts: advanceCentralStagedUploadParts,
+  authorizeParts: authorizeSupabaseJobArtifactPartUploads,
+  verifyParts: verifySupabaseJobArtifactPartUploads,
   finishStaged: finishStagedMedia,
   labelUploads: labelSheetUploads,
 };
@@ -77,7 +91,7 @@ export const sheetTestHooks = {
 };
 
 function emptyDocument() {
-  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null };
+  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null, again: false, watch: null };
 }
 
 function coerceDocument(value) {
@@ -93,6 +107,8 @@ function coerceDocument(value) {
     lastCheck: document.lastCheck && typeof document.lastCheck === "object" ? document.lastCheck : null,
     lease: typeof document.lease === "string" ? document.lease : null,
     lastAttemptAt: typeof document.lastAttemptAt === "string" ? document.lastAttemptAt : null,
+    again: document.again === true,
+    watch: document.watch && typeof document.watch === "object" ? document.watch : null,
   };
 }
 
@@ -169,6 +185,9 @@ export async function saveSheetsConnection(principal, grant) {
 /** Forgets Google and the sheet. Posts already scheduled stay in Publishing. */
 export async function disconnectSheets(principal) {
   const document = await storeFor(principal.workspaceId).read();
+  if (document.watch?.channelId && document.watch?.resourceId) {
+    try { await google.stopWatch(await accessToken(principal.workspaceId), document.watch); } catch { /* it expires within a day anyway */ }
+  }
   if (document.google?.refreshToken) {
     try { await google.revokeGoogleToken(decryptGoogleToken(document.google.refreshToken)); } catch { /* already gone */ }
   }
@@ -194,7 +213,9 @@ export async function sheetOverview(workspaceId) {
     } : null,
     lastCheck: document.lastCheck,
     checking: Boolean(document.lease && Date.parse(document.lease) > clock()),
-    autoCheckMinutes: AUTO_CHECK_MS / 60_000,
+    // Google Drive tells AgenticThat about each change to the sheet.
+    live: watchActive(document),
+    autoCheckMinutes: (watchActive(document) ? WATCHED_CHECK_MS : AUTO_CHECK_MS) / 60_000,
   };
 }
 
@@ -331,24 +352,29 @@ async function copyMedia(workspaceId, principal, token, file, deadline) {
   const save = () => store.mutate((current) => { current.media[file.id] = { ...entry }; });
   let offset = stage.offset;
   while (offset < file.size && clock() < deadline) {
-    const end = Math.min(file.size, offset + stage.chunkSize) - 1;
-    const bytes = await google.downloadRange(token, file.id, offset, end);
-    if (bytes.length !== end - offset + 1) throw new Error("Drive sent part of the file with the wrong size.");
-    const part = await publishing.storePart(bytes, {
-      workspaceId,
-      fileName: stage.fileName,
-      mimeType: file.mimeType || stage.mimeType || "application/octet-stream",
-      index: offset / stage.chunkSize,
-      offset,
-    });
-    const advanced = await publishing.advanceParts(principal, stage.id, [part]);
+    // A few parts at once: each is downloaded from Drive and stored side by side, then recorded in order.
+    const starts = [];
+    for (let start = offset; start < file.size && starts.length < PARALLEL_PARTS; start += stage.chunkSize) starts.push(start);
+    const parts = await Promise.all(starts.map(async (start) => {
+      const end = Math.min(file.size, start + stage.chunkSize) - 1;
+      const bytes = await google.downloadRange(token, file.id, start, end);
+      if (bytes.length !== end - start + 1) throw new Error("Drive sent part of the file with the wrong size.");
+      return publishing.storePart(bytes, {
+        workspaceId,
+        fileName: stage.fileName,
+        mimeType: file.mimeType || stage.mimeType || "application/octet-stream",
+        index: start / stage.chunkSize,
+        offset: start,
+      });
+    }));
+    const advanced = await publishing.advanceParts(principal, stage.id, parts);
     offset = Number(advanced.offset);
     entry = { ...entry, offset };
     await save();
   }
   if (offset < file.size) return false;
   const record = mediaRecord(await publishing.finishStaged(principal, stage.id));
-  entry = { ...entry, offset, record, stageId: null, doneAt: iso(clock()) };
+  entry = { ...entry, offset, record, stageId: null, doneAt: iso(clock()), keepUntil: iso(clock() + MEDIA_KEEP_MS) };
   await save();
   return true;
 }
@@ -379,14 +405,19 @@ async function runActions(principal, actions) {
   return results;
 }
 
-async function takeLease(workspaceId, { force }) {
+async function takeLease(workspaceId, { force, queue }) {
   const startedAt = clock();
   return storeFor(workspaceId).mutate((document) => {
     if (!document.google || !document.sheet) return false;
-    if (document.lease && Date.parse(document.lease) > startedAt) return false;
+    if (document.lease && Date.parse(document.lease) > startedAt) {
+      // The sheet changed during a check: that check runs once more when it ends.
+      if (queue) document.again = true;
+      return false;
+    }
     if (!force && document.lastAttemptAt && Date.parse(document.lastAttemptAt) > startedAt - AUTO_CHECK_MS) return false;
     document.lease = iso(startedAt + LEASE_MS);
     document.lastAttemptAt = iso(startedAt);
+    document.again = false;
     return true;
   });
 }
@@ -396,8 +427,20 @@ async function takeLease(workspaceId, { force }) {
  * (the Sheet page and Check now); a check already running is never doubled.
  * Returns the overview, with `ran` saying whether this call checked.
  */
-export async function checkSheet(workspaceId, { force = false } = {}) {
-  if (!(await takeLease(workspaceId, { force }))) return { ...(await sheetOverview(workspaceId)), ran: false };
+export async function checkSheet(workspaceId, { force = false, queue = false } = {}) {
+  for (let round = 0; round < 3; round += 1) {
+    const ran = await checkOnce(workspaceId, { force, queue });
+    if (!ran) return { ...(await sheetOverview(workspaceId)), ran: round > 0 };
+    const document = await storeFor(workspaceId).read();
+    // Another change came in during the check, or big media is still copying from a change: go again.
+    if (!document.again && !(queue && round === 0 && document.lastCheck?.mediaWaiting)) break;
+    force = true;
+  }
+  return { ...(await sheetOverview(workspaceId)), ran: true };
+}
+
+async function checkOnce(workspaceId, { force, queue }) {
+  if (!(await takeLease(workspaceId, { force, queue }))) return false;
   const startedAt = clock();
   const store = storeFor(workspaceId);
   let lastCheck;
@@ -413,19 +456,100 @@ export async function checkSheet(workspaceId, { force = false } = {}) {
     else document.lastCheck = { ...document.lastCheck, at: lastCheck.at, ok: false, error: lastCheck.error };
     document.lease = null;
   });
-  return { ...(await sheetOverview(workspaceId)), ran: true };
+  return true;
 }
 
-/** For the desktop helper's regular call: checks at most every few minutes, never throws. */
+function watchActive(document) {
+  return Boolean(document.watch?.channelId && Date.parse(document.watch.expiresAt) > clock());
+}
+
+/**
+ * For the desktop helper's call every minute; never throws. Checks when one
+ * of the sheet's posts was posted, failed or started posting (so its status
+ * shows at once), while media is still copying, or when the last check is
+ * older than a minute (five while Drive reports each change).
+ */
 export async function checkSheetIfDue(workspaceId) {
   try {
     const document = await storeFor(workspaceId).read();
     if (!document.google || !document.sheet || document.google.problem) return;
-    if (document.lastAttemptAt && Date.parse(document.lastAttemptAt) > clock() - AUTO_CHECK_MS) return;
-    await checkSheet(workspaceId);
+    const every = watchActive(document) ? WATCHED_CHECK_MS : AUTO_CHECK_MS;
+    let due = !document.lastAttemptAt || Date.parse(document.lastAttemptAt) <= clock() - every || document.lastCheck?.mediaWaiting > 0;
+    if (!due) {
+      const { uploads } = await publishing.snapshot(workspaceId);
+      const statuses = new Map(uploads.map((upload) => [upload.id, upload.status]));
+      due = Object.values(document.rows).some((record) => record.uploadId && !record.posted && (statuses.get(record.uploadId) || "gone") !== (record.seen || "queued"));
+    }
+    if (due) await checkSheet(workspaceId, { force: true });
   } catch (error) {
     console.warn("Automatic sheet check failed", message(error, ""));
   }
+}
+
+// ---------------------------------------------------------------------------
+// Google Drive's notice that the sheet changed
+
+function hookKey() {
+  return createHash("sha256").update(`publishing-sheet-hook:${String(process.env.CREDENTIAL_ENCRYPTION_KEY || "")}`).digest();
+}
+
+function hookSignature(workspaceId, channelId) {
+  return createHmac("sha256", hookKey()).update(`${workspaceId}\n${channelId}`).digest("base64url");
+}
+
+/** Where Google sends its notices, or "" when this server isn't public (a local copy). */
+function hookAddress() {
+  try {
+    const origin = publicSiteOrigin("http://localhost/");
+    return new URL(origin).hostname === "localhost" ? "" : `${origin}/api/publishing-sheet/hook`;
+  } catch {
+    return "";
+  }
+}
+
+/** Starts (or renews) Drive's watch on the sheet. Failing is fine: the regular checks still run. */
+async function ensureWatch(workspaceId, token, document) {
+  const address = hookAddress();
+  if (!address) return;
+  const watch = document.watch;
+  if (watch?.channelId && Date.parse(watch.expiresAt) - clock() > WATCH_RENEW_MS) return;
+  if (watch?.failedAt && clock() - Date.parse(watch.failedAt) < WATCH_RETRY_MS) return;
+  const channelId = randomUUID();
+  try {
+    const started = await google.watchFile(token, document.sheet.spreadsheetId, {
+      id: channelId,
+      address,
+      token: `${workspaceId}.${hookSignature(workspaceId, channelId)}`,
+      expiration: clock() + WATCH_MS,
+    });
+    await storeFor(workspaceId).mutate((current) => {
+      current.watch = { channelId, resourceId: started.resourceId, expiresAt: iso(Number(started.expiration) || clock() + WATCH_MS), startedAt: iso(clock()) };
+    });
+    if (watch?.channelId && watch.resourceId) await google.stopWatch(token, watch).catch(() => undefined);
+  } catch (error) {
+    await storeFor(workspaceId).mutate((current) => {
+      current.watch = { ...(current.watch?.channelId && Date.parse(current.watch.expiresAt) > clock() ? current.watch : {}), failedAt: iso(clock()), error: message(error, "") };
+    });
+  }
+}
+
+/**
+ * Google Drive's notice that the sheet changed (headers X-Goog-Channel-ID,
+ * -Token and -Resource-State). Returns the workspace to check, or "" for a
+ * notice that isn't ours or needs nothing.
+ */
+export async function sheetHookWorkspace({ channelId, token, state }) {
+  const text = String(token || "");
+  const dot = text.lastIndexOf(".");
+  if (dot < 1 || !channelId) return "";
+  const workspaceId = text.slice(0, dot);
+  const expected = Buffer.from(hookSignature(workspaceId, String(channelId)));
+  const given = Buffer.from(text.slice(dot + 1));
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return "";
+  const document = await storeFor(workspaceId).read();
+  if (!document.sheet || document.watch?.channelId !== String(channelId)) return "";
+  // "sync" only says the watch started.
+  return state === "sync" ? "" : workspaceId;
 }
 
 async function runCheck(workspaceId, startedAt) {
@@ -489,6 +613,8 @@ async function runCheck(workspaceId, startedAt) {
   const uploadsById = new Map(after.uploads.map((upload) => [upload.id, upload]));
   for (const record of Object.values(applied.rows)) {
     const upload = uploadsById.get(record.uploadId);
+    // What the post was when its row was last written, so a new status gets written at once.
+    if (record.uploadId) record.seen = upload?.status || "gone";
     if (upload?.status === "posted" && !record.posted) record.posted = { at: upload.postedAt || upload.updatedAt || iso(clock()), link: upload.postUrl || "" };
     else if (record.posted && upload?.postUrl && !record.posted.link) record.posted.link = upload.postUrl;
   }
@@ -537,8 +663,11 @@ async function runCheck(workspaceId, startedAt) {
   const used = new Set(parsed.rows.map((row) => row.media?.fileId).filter(Boolean));
   await store.mutate((latest) => {
     latest.rows = applied.rows;
-    for (const fileId of Object.keys(latest.media)) if (!used.has(fileId)) delete latest.media[fileId];
+    for (const [fileId, entry] of Object.entries(latest.media)) {
+      if (!used.has(fileId) && !(entry.keepUntil && Date.parse(entry.keepUntil) > clock())) delete latest.media[fileId];
+    }
   });
+  await ensureWatch(workspaceId, token, await store.read());
 
   const counts = sheetCounts(statuses);
   return {
@@ -555,4 +684,65 @@ async function runCheck(workspaceId, startedAt) {
       ? "The sheet looks empty, so no posts were cancelled. To cancel posts, untick Ready on their rows."
       : writeProblem || (parsed.truncated ? `Only the first ${MAX_SHEET_ROWS} rows are read.` : ""),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Photos and videos uploaded on the Sheet page go to the Media folder in
+// Drive and, at the same time, straight to private storage, so the sheet
+// can post them without copying them from Drive.
+
+function partsOf(stage, input) {
+  const parts = (Array.isArray(input?.parts) ? input.parts : []).map((part) => ({
+    index: Number(part?.index), offset: Number(part?.offset), byteSize: Number(part?.byteSize),
+  }));
+  if (parts.length < 1 || parts.length > 8) throw new SheetInputError("The upload batch is invalid.");
+  for (const part of parts) {
+    const expected = Math.min(stage.chunkSize, stage.size - part.offset);
+    if (!Number.isInteger(part.offset) || part.offset < 0 || part.offset % stage.chunkSize !== 0 || part.index !== part.offset / stage.chunkSize || part.byteSize !== expected) {
+      throw new SheetInputError("The upload parts don't match the upload.");
+    }
+  }
+  return parts;
+}
+
+export async function startSheetUpload(principal, input = {}) {
+  const size = Number(input.size);
+  if (!Number.isInteger(size) || size < 1 || size > MAX_MEDIA_BYTES) throw new SheetInputError("The file is empty or larger than 2 GB.");
+  const name = String(input.name || "").replace(/[\\/]/g, "").slice(0, 200);
+  if (!mediaKindOf(name)) throw new SheetInputError("Choose a photo (JPG, PNG or WebP) or a video (MP4, MOV or WebM).");
+  return publishing.createStage(principal, { originalName: name, mimeType: String(input.mimeType || ""), size });
+}
+
+export async function authorizeSheetUploadParts(principal, stagedUploadId, input) {
+  const stage = await publishing.getStage(principal.workspaceId, String(stagedUploadId));
+  const parts = partsOf(stage, input);
+  return publishing.authorizeParts(parts.map((part) => ({ workspaceId: principal.workspaceId, fileName: stage.fileName, mimeType: stage.mimeType, ...part })));
+}
+
+export async function completeSheetUploadParts(principal, stagedUploadId, input) {
+  const stage = await publishing.getStage(principal.workspaceId, String(stagedUploadId));
+  const parts = partsOf(stage, input).filter((part) => part.offset >= stage.offset);
+  if (!parts.length) return { offset: stage.offset };
+  if (parts[0].offset !== stage.offset) throw new SheetInputError("The upload parts arrived out of order.");
+  const verified = await publishing.verifyParts(parts.map((part) => ({ workspaceId: principal.workspaceId, fileName: stage.fileName, ...part })));
+  return publishing.advanceParts(principal, stage.id, verified);
+}
+
+/** Both copies are in: remember the stored one as that Drive file's, so no copy is needed. */
+export async function finishSheetUpload(principal, stagedUploadId, { driveFileId } = {}) {
+  const document = await storeFor(principal.workspaceId).read();
+  if (!document.sheet) throw new SheetInputError("Make the posting sheet first.", 409);
+  const token = await accessToken(principal.workspaceId);
+  const file = await google.getDriveFile(token, String(driveFileId || ""));
+  if (!file?.id || !file.parents?.includes(document.sheet.mediaFolderId)) throw new SheetInputError("That file isn't in the sheet's Media folder.");
+  const stage = await publishing.getStage(principal.workspaceId, String(stagedUploadId));
+  if (stage.size !== file.size) throw new SheetInputError("The two copies of the file don't match. It will be copied from Drive instead.");
+  const record = mediaRecord(await publishing.finishStaged(principal, stage.id));
+  await storeFor(principal.workspaceId).mutate((current) => {
+    current.media[file.id] = {
+      version: file.version, name: file.name, size: file.size, stageId: null, offset: file.size,
+      record, doneAt: iso(clock()), keepUntil: iso(clock() + MEDIA_KEEP_MS),
+    };
+  });
+  return { fileId: file.id, name: file.name };
 }
