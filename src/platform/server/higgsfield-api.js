@@ -49,9 +49,16 @@ async function call(path, { method = "GET", body, idempotencyKey, timeout = 25_0
   }
   const data = await response.json().catch(() => ({}));
   if (response.ok) return data;
-  const reason = String(data?.detail?.message || data?.detail || data?.message || data?.error || "").slice(0, 200);
-  if (response.status === 401 || response.status === 403) throw new HiggsfieldError("The Higgsfield API key was refused. Check the key ID and secret.", 401);
-  if (response.status === 402) throw new HiggsfieldError("The Higgsfield account is out of credits.", 402);
+  const found = data?.detail?.message || data?.detail || data?.message || data?.error || "";
+  const reason = (typeof found === "string" ? found : JSON.stringify(found)).slice(0, 200);
+  // Higgsfield's own words, so a refusal can be understood.
+  const said = reason ? ` Higgsfield said: “${reason}” (${response.status}).` : ` (Higgsfield answered ${response.status}.)`;
+  if (response.status === 402 || /credit|balance|insufficient|payment|subscription|plan/i.test(reason)) {
+    throw new HiggsfieldError(`The Higgsfield account has no API credits for this.${said}`, 402);
+  }
+  if (response.status === 401 || response.status === 403) {
+    throw new HiggsfieldError(`Higgsfield refused the API key. It needs the key ID and the secret together, as ID:SECRET.${said}`, 401);
+  }
   if (response.status === 429) {
     const seconds = Number(response.headers.get("retry-after"));
     throw new HiggsfieldError("Higgsfield is busy with other pictures. Trying again shortly.", 429, Number.isFinite(seconds) ? seconds * 1000 : 30_000);
