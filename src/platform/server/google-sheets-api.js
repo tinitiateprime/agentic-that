@@ -1,0 +1,279 @@
+// Google Sheets and Drive calls for posting from a sheet. The access is the
+// narrow "drive.file" kind: AgenticThat sees only the sheet and folders it
+// made, files uploaded through it, and files the person allows in Google's
+// file picker — never the rest of their Drive.
+
+import { KINDS, MEDIA_FOLDER_NAME, SHEET_APPS, SHEET_COLUMNS, columnLetter, instructionRows } from "../sheets/sheet-model.js";
+import { APP_LABELS } from "../../../services/publishing/queue-runner/shared/personas.js";
+
+const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
+const DRIVE = "https://www.googleapis.com/drive/v3";
+const FOLDER_TYPE = "application/vnd.google-apps.folder";
+export const POSTS_SHEET_ID = 101;
+export const HELP_SHEET_ID = 102;
+export const LISTS_SHEET_ID = 103;
+const LIST_ROWS = 500;
+
+function googleError(message, status) {
+  return Object.assign(new Error(message), { status });
+}
+
+/** One call to Google, with errors a person can act on. */
+async function call(token, url, { method = "GET", body, headers = {}, raw = false, timeout = 20_000 } = {}) {
+  let response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers: { authorization: `Bearer ${token}`, ...(body !== undefined ? { "content-type": "application/json" } : {}), ...headers },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      signal: AbortSignal.timeout(timeout),
+    });
+  } catch {
+    throw googleError("Google didn't answer in time. It will be tried again on the next check.", 503);
+  }
+  if (raw && response.ok) return response;
+  const data = await response.json().catch(() => ({}));
+  if (response.ok) return data;
+  const reason = String(data?.error?.message || "").slice(0, 200);
+  if (response.status === 401) throw googleError("Google access expired or was removed. Connect Google again on the Sheet page.", 401);
+  if (response.status === 403 && /has not been used|is disabled/i.test(reason)) throw googleError("The Google Sheets or Drive API isn't turned on for AgenticThat's Google project.", 503);
+  if (response.status === 403 && /rate|quota/i.test(reason)) throw googleError("Google asked AgenticThat to slow down. It will check again shortly.", 429);
+  if (response.status === 403 || response.status === 404) throw googleError("AgenticThat can't open this file in Google Drive. It may have been deleted, or it wasn't made or allowed through AgenticThat.", 404);
+  if (response.status === 429) throw googleError("Google asked AgenticThat to slow down. It will check again shortly.", 429);
+  throw googleError(`Google couldn't do that${reason ? `: ${reason}` : ""}.`, response.status >= 500 ? 503 : 400);
+}
+
+const quote = (title) => `'${String(title).replace(/'/g, "''")}'`;
+const text = (value) => ({ userEnteredValue: { stringValue: String(value) } });
+const column = (key) => SHEET_COLUMNS.findIndex((item) => item.key === key);
+
+// ---------------------------------------------------------------------------
+// Making the posting sheet
+
+async function createFolder(token, name, parentId) {
+  return call(token, `${DRIVE}/files?fields=id,webViewLink`, {
+    method: "POST",
+    body: { name, mimeType: FOLDER_TYPE, ...(parentId ? { parents: [parentId] } : {}) },
+  });
+}
+
+/** The Lists tab: the Account and App dropdowns read from it. */
+function listValues(accountLabels, apps) {
+  const accounts = [...accountLabels].sort((a, b) => a.localeCompare(b));
+  const appNames = apps.map((app) => APP_LABELS[app]);
+  const rows = [["Accounts", "Apps", "Kinds"]];
+  for (let index = 0; index < Math.max(accounts.length, appNames.length, KINDS.length); index += 1) {
+    rows.push([accounts[index] || "", appNames[index] || "", KINDS[index] || ""]);
+  }
+  return rows;
+}
+
+function formatRequests() {
+  const all = (key, extra = {}) => ({ sheetId: POSTS_SHEET_ID, startRowIndex: 1, startColumnIndex: column(key), endColumnIndex: column(key) + 1, ...extra });
+  const rule = (key, condition, strict = false) => ({ setDataValidation: { range: all(key), rule: { condition, strict, showCustomUi: true } } });
+  const statusColor = (startsWith, red, green, blue) => ({
+    addConditionalFormatRule: {
+      index: 0,
+      rule: {
+        ranges: [all("status")],
+        booleanRule: { condition: { type: "TEXT_STARTS_WITH", values: [{ userEnteredValue: startsWith }] }, format: { backgroundColor: { red, green, blue } } },
+      },
+    },
+  });
+  return [
+    ...SHEET_COLUMNS.map((item, index) => ({
+      updateDimensionProperties: { range: { sheetId: POSTS_SHEET_ID, dimension: "COLUMNS", startIndex: index, endIndex: index + 1 }, properties: { pixelSize: item.width }, fields: "pixelSize" },
+    })),
+    { updateDimensionProperties: { range: { sheetId: POSTS_SHEET_ID, dimension: "COLUMNS", startIndex: column("rowId"), endIndex: column("rowId") + 1 }, properties: { hiddenByUser: true }, fields: "hiddenByUser" } },
+    { repeatCell: { range: all("date"), cell: { userEnteredFormat: { numberFormat: { type: "DATE", pattern: "yyyy-mm-dd" } } }, fields: "userEnteredFormat.numberFormat" } },
+    { repeatCell: { range: all("time"), cell: { userEnteredFormat: { numberFormat: { type: "TIME", pattern: "hh:mm" } } }, fields: "userEnteredFormat.numberFormat" } },
+    { repeatCell: { range: all("text"), cell: { userEnteredFormat: { wrapStrategy: "WRAP", verticalAlignment: "TOP" } }, fields: "userEnteredFormat(wrapStrategy,verticalAlignment)" } },
+    { repeatCell: { range: all("status"), cell: { userEnteredFormat: { wrapStrategy: "WRAP", textFormat: { foregroundColor: { red: 0.2, green: 0.2, blue: 0.2 } } } }, fields: "userEnteredFormat(wrapStrategy,textFormat)" } },
+    rule("date", { type: "DATE_IS_VALID" }),
+    rule("app", { type: "ONE_OF_RANGE", values: [{ userEnteredValue: `=Lists!$B$2:$B$${LIST_ROWS}` }] }),
+    rule("account", { type: "ONE_OF_RANGE", values: [{ userEnteredValue: `=Lists!$A$2:$A$${LIST_ROWS}` }] }),
+    rule("kind", { type: "ONE_OF_LIST", values: KINDS.map((kind) => ({ userEnteredValue: kind })) }),
+    rule("ready", { type: "BOOLEAN" }, true),
+    {
+      addProtectedRange: {
+        protectedRange: {
+          range: { sheetId: POSTS_SHEET_ID, startRowIndex: 0, startColumnIndex: column("status"), endColumnIndex: column("rowId") + 1 },
+          description: "AgenticThat fills these columns. Typing here can confuse the schedule.",
+          warningOnly: true,
+        },
+      },
+    },
+    {
+      addProtectedRange: {
+        protectedRange: { range: { sheetId: POSTS_SHEET_ID, startRowIndex: 0, endRowIndex: 1 }, description: "AgenticThat finds the columns by these headings.", warningOnly: true },
+      },
+    },
+    statusColor("Posted", 0.85, 0.95, 0.86),
+    statusColor("Scheduled", 0.87, 0.92, 1),
+    statusColor("Problem", 1, 0.89, 0.87),
+    statusColor("Failed", 1, 0.89, 0.87),
+    statusColor("Removed", 1, 0.95, 0.85),
+    statusColor("Draft", 0.95, 0.95, 0.95),
+  ];
+}
+
+/**
+ * Makes "AgenticThat – <company>" in the person's Drive with the posting
+ * sheet and a Media folder inside it.
+ */
+export async function createPostingSheet(token, { companyName, timeZone, accountLabels = [], apps = SHEET_APPS }) {
+  const name = String(companyName || "My company").replace(/\s+/g, " ").trim().slice(0, 80) || "My company";
+  const folder = await createFolder(token, `AgenticThat – ${name}`);
+  const media = await createFolder(token, MEDIA_FOLDER_NAME, folder.id);
+  const lists = listValues(accountLabels, apps);
+  const spreadsheet = await call(token, SHEETS, {
+    method: "POST",
+    body: {
+      properties: { title: `${name} – Posts`, timeZone },
+      sheets: [
+        {
+          properties: { sheetId: POSTS_SHEET_ID, title: "Posts", index: 0, gridProperties: { rowCount: 1000, columnCount: SHEET_COLUMNS.length, frozenRowCount: 1 }, tabColorStyle: { rgbColor: { red: 0.2, green: 0.45, blue: 0.95 } } },
+          data: [{
+            startRow: 0,
+            startColumn: 0,
+            rowData: [{ values: SHEET_COLUMNS.map((item) => ({ ...text(item.header), userEnteredFormat: { textFormat: { bold: true }, backgroundColor: { red: 0.93, green: 0.95, blue: 1 } } })) }],
+          }],
+        },
+        {
+          properties: { sheetId: HELP_SHEET_ID, title: "How it works", index: 1, gridProperties: { rowCount: 30, columnCount: 1 } },
+          data: [{ startRow: 0, startColumn: 0, rowData: instructionRows(timeZone).map(([line], index) => ({ values: [{ ...text(line), ...(index === 0 ? { userEnteredFormat: { textFormat: { bold: true, fontSize: 13 } } } : {}) }] })) }],
+        },
+        {
+          properties: { sheetId: LISTS_SHEET_ID, title: "Lists", index: 2, hidden: true, gridProperties: { rowCount: LIST_ROWS, columnCount: 3 } },
+          data: [{ startRow: 0, startColumn: 0, rowData: lists.map((row) => ({ values: row.map(text) })) }],
+        },
+      ],
+    },
+  });
+  await call(token, `${SHEETS}/${spreadsheet.spreadsheetId}:batchUpdate`, {
+    method: "POST",
+    body: { requests: [...formatRequests(), { updateDimensionProperties: { range: { sheetId: HELP_SHEET_ID, dimension: "COLUMNS", startIndex: 0, endIndex: 1 }, properties: { pixelSize: 900 }, fields: "pixelSize" } }] },
+  });
+  // Into the company's folder, beside Media.
+  try {
+    const { parents = [] } = await call(token, `${DRIVE}/files/${spreadsheet.spreadsheetId}?fields=parents`);
+    const remove = parents.length ? `&removeParents=${encodeURIComponent(parents.join(","))}` : "";
+    await call(token, `${DRIVE}/files/${spreadsheet.spreadsheetId}?addParents=${encodeURIComponent(folder.id)}${remove}&fields=id`, { method: "PATCH", body: {} });
+  } catch {
+    // The sheet still works where it is (My Drive); only the tidy folder is missed.
+  }
+  return {
+    spreadsheetId: spreadsheet.spreadsheetId,
+    url: spreadsheet.spreadsheetUrl,
+    title: spreadsheet.properties?.title || `${name} – Posts`,
+    timeZone,
+    postsSheetId: POSTS_SHEET_ID,
+    folderId: folder.id,
+    folderUrl: folder.webViewLink || `https://drive.google.com/drive/folders/${folder.id}`,
+    mediaFolderId: media.id,
+    mediaFolderUrl: media.webViewLink || `https://drive.google.com/drive/folders/${media.id}`,
+  };
+}
+
+/** Rewrites the dropdown lists when the workspace's accounts change. */
+export async function writeLists(token, spreadsheetId, { accountLabels = [], apps = SHEET_APPS }) {
+  const rows = listValues(accountLabels, apps);
+  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:C${LIST_ROWS}`)}:clear`, { method: "POST", body: {} });
+  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:C${rows.length}`)}?valueInputOption=RAW`, { method: "PUT", body: { values: rows } });
+}
+
+// ---------------------------------------------------------------------------
+// Reading and writing rows
+
+/** The sheet's time zone and the Posts tab's grid (header first). */
+export async function readPostingSheet(token, spreadsheetId, postsSheetId = POSTS_SHEET_ID) {
+  const meta = await call(token, `${SHEETS}/${spreadsheetId}?fields=properties(title,timeZone),sheets(properties(sheetId,title))`);
+  const posts = (meta.sheets || []).find((sheet) => sheet.properties?.sheetId === postsSheetId) || (meta.sheets || [])[0];
+  if (!posts) throw googleError("The sheet has no tabs.", 409);
+  const range = `${quote(posts.properties.title)}!A1:${columnLetter(Math.max(SHEET_COLUMNS.length + 8, 20) - 1)}`;
+  const data = await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(range)}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&majorDimension=ROWS`);
+  return {
+    title: meta.properties?.title || "",
+    timeZone: meta.properties?.timeZone || "UTC",
+    postsTitle: posts.properties.title,
+    values: Array.isArray(data.values) ? data.values : [],
+  };
+}
+
+/** Writes cells: [{ row, column (index), value }]. */
+export async function writeCells(token, spreadsheetId, postsTitle, cells) {
+  for (let start = 0; start < cells.length; start += 500) {
+    const data = cells.slice(start, start + 500).map((cell) => ({
+      range: `${quote(postsTitle)}!${columnLetter(cell.column)}${cell.row}`,
+      values: [[cell.value]],
+    }));
+    await call(token, `${SHEETS}/${spreadsheetId}/values:batchUpdate`, {
+      method: "POST",
+      body: { valueInputOption: "USER_ENTERED", data },
+    });
+  }
+}
+
+/** Adds rows under the last filled row of the Posts tab. */
+export async function appendRows(token, spreadsheetId, postsTitle, rows) {
+  const range = `${quote(postsTitle)}!A1:${columnLetter(SHEET_COLUMNS.length - 1)}1`;
+  return call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+    method: "POST",
+    body: { values: rows },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Media
+
+const FILE_FIELDS = "id,name,mimeType,size,modifiedTime,trashed";
+
+function fileOf(item) {
+  return {
+    id: String(item.id),
+    name: String(item.name || ""),
+    mimeType: String(item.mimeType || ""),
+    size: Number(item.size) || 0,
+    version: String(item.modifiedTime || ""),
+    trashed: Boolean(item.trashed),
+  };
+}
+
+/** The files in the Media folder that AgenticThat may open. */
+export async function listMediaFiles(token, folderId) {
+  const files = [];
+  let pageToken = "";
+  for (let page = 0; page < 10; page += 1) {
+    const url = new URL(`${DRIVE}/files`);
+    url.searchParams.set("q", `'${folderId}' in parents and trashed = false`);
+    url.searchParams.set("fields", `nextPageToken,files(${FILE_FIELDS})`);
+    url.searchParams.set("pageSize", "1000");
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+    const data = await call(token, url.toString());
+    files.push(...(data.files || []).map(fileOf));
+    pageToken = String(data.nextPageToken || "");
+    if (!pageToken) break;
+  }
+  return files;
+}
+
+export async function getDriveFile(token, fileId) {
+  return fileOf(await call(token, `${DRIVE}/files/${encodeURIComponent(fileId)}?fields=${FILE_FIELDS}`));
+}
+
+/** Bytes start..end (inclusive) of a Drive file. */
+export async function downloadRange(token, fileId, start, end) {
+  const response = await call(token, `${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media`, {
+    raw: true,
+    headers: { range: `bytes=${start}-${end}` },
+    timeout: 60_000,
+  });
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // A server that ignores Range sends the whole file: keep only the part asked for.
+  if (response.status === 200 && bytes.length > end - start + 1) return bytes.subarray(start, end + 1);
+  return bytes;
+}
+
+export async function revokeGoogleToken(token) {
+  await fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: "POST", signal: AbortSignal.timeout(8_000) }).catch(() => undefined);
+}

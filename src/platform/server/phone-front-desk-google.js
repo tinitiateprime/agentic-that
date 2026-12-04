@@ -13,6 +13,8 @@ const SCOPES = {
     "https://www.googleapis.com/auth/calendar.events.freebusy",
   ],
   mail: ["openid", "email", "https://www.googleapis.com/auth/gmail.send"],
+  // Publishing → Google Sheet: only the sheet and folders AgenticThat makes, and files the person picks.
+  sheets: ["openid", "email", "https://www.googleapis.com/auth/drive.file"],
 };
 
 function connectionError(message, status = 503) {
@@ -85,6 +87,12 @@ export function decryptGoogleToken(value) {
 }
 
 function validKind(kind) {
+  if (kind !== "calendar" && kind !== "mail" && kind !== "sheets") throw connectionError("Choose Google Calendar or Gmail.", 400);
+  return kind;
+}
+
+/** Calendar and Gmail connections are saved in their own table; Sheets keeps its own. */
+function tableKind(kind) {
   if (kind !== "calendar" && kind !== "mail") throw connectionError("Choose Google Calendar or Gmail.", 400);
   return kind;
 }
@@ -167,7 +175,7 @@ async function googleCalendarListWithToken(token) {
 }
 
 export async function saveGoogleConnection(workspaceId, kind, grant) {
-  validKind(kind);
+  tableKind(kind);
   const sql = await getPlatformSql();
   const calendars = kind === "calendar" ? await googleCalendarListWithToken(grant.accessToken) : [];
   const selected = calendars.find((item) => item.primary) || calendars[0];
@@ -194,7 +202,7 @@ export async function saveGoogleConnection(workspaceId, kind, grant) {
 }
 
 async function connectionRow(workspaceId, kind) {
-  validKind(kind);
+  tableKind(kind);
   const sql = await getPlatformSql();
   const [row] = await sql`
     SELECT * FROM ai_phone_front_desk_google_connections

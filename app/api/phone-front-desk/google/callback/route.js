@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
-import { accessErrorResponse, assertPrincipalCapability, authorizeApiAccess } from "@platform/server/access-control";
+import { accessErrorResponse, assertPrincipalCapability, authorizeApiAccess, getCurrentPrincipal } from "@platform/server/access-control";
 import { phoneFrontDeskIntegrationsEnabled } from "@platform/server/phone-front-desk-store";
 import { exchangeGoogleCode, saveGoogleConnection } from "@platform/server/phone-front-desk-google";
+import { saveSheetsConnection } from "@platform/server/publishing-sheet-store";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -31,7 +32,54 @@ function finish(request, outcome) {
   });
 }
 
+const SHEETS_COOKIE = "sheets_google_oauth";
+
+/** Back to Publishing → Google Sheet after connecting Google there. */
+function finishSheets(request, outcome) {
+  const url = new URL("/publishing/sheet", request.url);
+  url.searchParams.set("google", outcome);
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: url.toString(),
+      "set-cookie": `${SHEETS_COOKIE}=; Path=/api/phone-front-desk/google/callback; HttpOnly; SameSite=Lax; Max-Age=0${new URL(request.url).protocol === "https:" ? "; Secure" : ""}`,
+      "cache-control": "no-store",
+    },
+  });
+}
+
+/** Publishing → Google Sheet shares this Google callback address; its own cookie marks it. */
+async function sheetsCallback(request, raw) {
+  try {
+    const actor = await assertPrincipalCapability(
+      await assertPrincipalCapability(await assertPrincipalCapability(await getCurrentPrincipal(), "publishing.view"), "publishing.content.create"),
+      "publishing.schedule.manage",
+    );
+    let pending;
+    try { pending = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")); }
+    catch { return finishSheets(request, "expired"); }
+    const query = new URL(request.url).searchParams;
+    if (!sameSecret(pending.state, query.get("state")) || pending.workspaceId !== actor.workspaceId || pending.userId !== actor.userId) {
+      return finishSheets(request, "expired");
+    }
+    if (query.get("error")) return finishSheets(request, "denied");
+    const grant = await exchangeGoogleCode("sheets", query.get("code"), pending.verifier, request.url);
+    await saveSheetsConnection(actor, grant);
+    return finishSheets(request, "connected");
+  } catch (error) {
+    try { return accessErrorResponse(error); } catch {
+      console.error("Google Sheet connection failed", { status: Number(error?.status) || 500, message: error instanceof Error ? error.message : "Unknown error" });
+      return finishSheets(request, "failed");
+    }
+  }
+}
+
 export async function GET(request) {
+  // Only when this sign-in was started from the Sheet page (its state matches).
+  const sheets = cookieValue(request, SHEETS_COOKIE);
+  let sheetsState = "";
+  try { sheetsState = JSON.parse(Buffer.from(sheets, "base64url").toString("utf8")).state; } catch { sheetsState = ""; }
+  if (sheets && sameSecret(sheetsState, new URL(request.url).searchParams.get("state"))) return sheetsCallback(request, sheets);
   try {
     const actor = await assertPrincipalCapability(await authorizeApiAccess("messaging.ai-phone-front-desk", "configure"), "messaging.configure");
     if (!phoneFrontDeskIntegrationsEnabled()) return finish(request, "disabled");

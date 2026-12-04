@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+process.env.DATA_STORE = "json";
+process.env.PUBLISHING_SHEET_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), "publishing-sheet-"));
+process.env.PERSONAS_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), "publishing-sheet-personas-"));
+process.env.CREDENTIAL_ENCRYPTION_KEY = "test-key-0123456789-abcdefghijklmnopqrstuvwxyz";
+process.env.GOOGLE_OAUTH_CLIENT_ID = "client";
+process.env.GOOGLE_OAUTH_CLIENT_SECRET = "secret";
+
+const { checkSheet, checkSheetIfDue, createPostingSheet, disconnectSheets, importRowsToSheet, saveSheetsConnection, sheetOverview, sheetTestHooks } = await import("./publishing-sheet-store.js");
+const { SHEET_HEADERS } = await import("../sheets/sheet-model.js");
+
+let now = Date.parse("2026-12-01T00:00:00.000Z");
+const realNow = Date.now;
+
+function fakeWorld() {
+  const accounts = [
+    { id: "acc_x", platform: "x", displayName: "Saffron Table", enabled: true },
+    { id: "acc_ig", platform: "instagram", displayName: "Saffron Table", enabled: true },
+  ];
+  const uploads = new Map();
+  const calls = [];
+  const stages = new Map();
+  const stored = [];
+  const labels = [];
+  let next = 1;
+  const publishing = {
+    snapshot: async () => ({ accounts, uploads: [...uploads.values()].map((upload) => ({ ...upload })) }),
+    createUploads: async (principal, inputs) => inputs.map((input) => {
+      calls.push(["create", input.sourceSubmissionId]);
+      const existing = [...uploads.values()].find((upload) => upload.sourceSubmissionId === input.sourceSubmissionId);
+      if (existing) return existing;
+      if (input.scheduledAt && Date.parse(input.scheduledAt) <= now) throw new Error("Scheduled publishing time must be in the future.");
+      const upload = { id: `up_${next++}`, ...input, platform: accounts.find((item) => item.id === input.accountId).platform, status: "queued", statusDetail: "queued", createdByUserId: principal.userId, createdByName: principal.name };
+      uploads.set(upload.id, upload);
+      return upload;
+    }),
+    updateUpload: async (_principal, id, input) => {
+      calls.push(["update", id]);
+      Object.assign(uploads.get(id), input);
+      return uploads.get(id);
+    },
+    deleteUpload: async (_principal, id) => {
+      calls.push(["delete", id]);
+      if (!uploads.delete(id)) throw new Error("Post not found.");
+      return { ok: true };
+    },
+    createStage: async (_principal, input) => {
+      const stage = { id: `stage_${stages.size + 1}`, fileName: `stored-${input.originalName}`, chunkSize: 4, offset: 0, size: input.size, mimeType: input.mimeType, originalName: input.originalName, parts: [] };
+      stages.set(stage.id, stage);
+      return stage;
+    },
+    getStage: async (_workspaceId, id) => {
+      if (!stages.has(id)) throw new Error("Upload session was not found.");
+      return stages.get(id);
+    },
+    storePart: async (bytes, part) => {
+      stored.push([part.index, Buffer.from(bytes).toString()]);
+      return { ...part, byteSize: bytes.length };
+    },
+    advanceParts: async (_principal, id, parts) => {
+      const stage = stages.get(id);
+      for (const part of parts) {
+        assert.equal(part.offset, stage.offset, "parts arrive in order");
+        stage.offset += part.byteSize;
+      }
+      return { offset: stage.offset };
+    },
+    finishStaged: async (_principal, id) => {
+      const stage = stages.get(id);
+      assert.equal(stage.offset, stage.size);
+      return { originalName: stage.originalName, fileName: stage.fileName, mimeType: stage.mimeType, size: stage.size, artifact: { fileName: stage.fileName } };
+    },
+    labelUploads: async (_workspaceId, kinds) => { labels.push(kinds); },
+  };
+  const grid = [SHEET_HEADERS.slice()];
+  const files = [];
+  const google = {
+    grid,
+    files,
+    reads: 0,
+    beforeSecondRead: null,
+    refresh: async () => ({ accessToken: "fresh-token", refreshToken: "", expiresIn: 3600 }),
+    createPostingSheet: async (_token, input) => {
+      google.created = input;
+      return { spreadsheetId: "sheet1", url: "https://docs.google.com/spreadsheets/d/sheet1", title: "Saffron – Posts", timeZone: input.timeZone, postsSheetId: 101, folderId: "folder", folderUrl: "https://drive.google.com/drive/folders/folder", mediaFolderId: "media", mediaFolderUrl: "https://drive.google.com/drive/folders/media" };
+    },
+    writeLists: async (_token, _id, lists) => { google.lists = lists; },
+    readPostingSheet: async () => {
+      google.reads += 1;
+      if (google.reads % 2 === 0 && google.beforeSecondRead) {
+        google.beforeSecondRead();
+        google.beforeSecondRead = null;
+      }
+      return { title: "Saffron – Posts", timeZone: "Asia/Kolkata", postsTitle: "Posts", values: grid.map((row) => row.slice()) };
+    },
+    writeCells: async (_token, _id, _title, cells) => {
+      for (const cell of cells) {
+        while (grid.length < cell.row) grid.push([]);
+        grid[cell.row - 1][cell.column] = cell.value;
+      }
+    },
+    appendRows: async (_token, _id, _title, rows) => { grid.push(...rows); },
+    listMediaFiles: async () => files,
+    getDriveFile: async (_token, id) => files.find((file) => file.id === id),
+    downloadRange: async (_token, id, start, end) => Buffer.from(files.find((file) => file.id === id).content.slice(start, end + 1)),
+    revokeGoogleToken: async () => { google.revoked = true; },
+  };
+  return { publishing, google, uploads, calls, stored, labels, grid, files };
+}
+
+// Date, Time, App, Account, Post text, Media, Title, Kind, Ready, Status, Post link, Row ID
+const row = (fields = {}) => {
+  const values = { date: "2026-12-05", time: "09:30", app: "X", account: "Saffron Table (X)", text: "Biryani Friday", media: "", title: "", kind: "", ready: true, ...fields };
+  return [values.date, values.time, values.app, values.account, values.text, values.media, values.title, values.kind, values.ready, "", "", ""];
+};
+const status = (world, number) => world.grid[number - 1][9];
+
+async function setUp(workspaceId) {
+  const world = fakeWorld();
+  sheetTestHooks.use({ publishing: world.publishing, google: world.google, now: () => now });
+  const principal = { workspaceId, userId: "user_owner", name: "Owner" };
+  await saveSheetsConnection(principal, { email: "owner@example.com", accessToken: "token", refreshToken: "refresh", expiresIn: 3600 });
+  await createPostingSheet(principal, { companyName: "Saffron", timeZone: "Asia/Kolkata" });
+  return { world, principal };
+}
+
+test("connect, make the sheet, and a Ready row is scheduled with its status written back", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_1");
+  assert.equal(world.google.created.timeZone, "Asia/Kolkata");
+  assert.deepEqual(world.google.created.accountLabels, ["Saffron Table (X)", "Saffron Table (Instagram)"]);
+  world.grid.push(row(), row({ ready: false, text: "Not yet" }));
+
+  const result = await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(result.ran, true);
+  assert.equal(result.lastCheck.ok, true, result.lastCheck.error);
+  assert.deepEqual(world.calls.map(([type]) => type), ["create"]);
+  const [upload] = world.uploads.values();
+  assert.equal(upload.scheduledAt, "2026-12-05T04:00:00.000Z");
+  assert.equal(upload.createdByUserId, "user_owner");
+  assert.equal(status(world, 2), "Scheduled for Sat 05 Dec 2026, 9:30 AM");
+  assert.match(world.grid[1][11], /^r[a-f0-9]{10}$/, "the row got its id");
+  assert.equal(status(world, 3), "Draft: tick Ready to schedule it.");
+  assert.deepEqual(result.lastCheck.counts, { scheduled: 1, posted: 0, problems: 0, drafts: 1, failed: 0, waiting: 0 });
+
+  // Checking again changes nothing.
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.calls.length, 1);
+
+  // Posted: the status and link follow.
+  Object.assign(upload, { status: "posted", postedAt: "2026-12-05T04:01:00.000Z", postUrl: "https://x.com/s/status/1" });
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(status(world, 2), "Posted ✓ Sat 05 Dec 2026, 9:31 AM");
+  assert.equal(world.grid[1][10], "https://x.com/s/status/1");
+});
+
+test("the desktop helper's checks come at most every few minutes, and never twice at once", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_2");
+  world.grid.push(row());
+  await checkSheetIfDue(principal.workspaceId);
+  assert.equal(world.calls.length, 1);
+  world.grid.push(row({ text: "Second post", time: "11:00" }));
+  await checkSheetIfDue(principal.workspaceId);
+  assert.equal(world.calls.length, 1, "too soon");
+  now += 3 * 60_000;
+  await checkSheetIfDue(principal.workspaceId);
+  assert.equal(world.calls.length, 2);
+  // A check that is still running holds the sheet: another one doesn't start.
+  let release;
+  const read = world.google.readPostingSheet;
+  world.google.readPostingSheet = async (...args) => { await new Promise((resolve) => { release = resolve; }); return read(...args); };
+  sheetTestHooks.use({ google: world.google });
+  const first = checkSheet(principal.workspaceId, { force: true });
+  for (let wait = 0; !release && wait < 400; wait += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.ok(release, "the first check reached the sheet");
+  assert.equal((await checkSheet(principal.workspaceId, { force: true })).ran, false);
+  assert.equal((await sheetOverview(principal.workspaceId)).checking, true);
+  world.google.readPostingSheet = read;
+  release();
+  assert.equal((await first).ran, true);
+  assert.equal((await sheetOverview(principal.workspaceId)).checking, false);
+});
+
+test("a photo in the Media folder is copied in parts, then posted with the row", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_3");
+  world.files.push({ id: "file_menu", name: "Menu.JPG", mimeType: "image/jpeg", size: 10, version: "2026-11-30T00:00:00Z", content: "0123456789" });
+  world.grid.push(row({ app: "Instagram", account: "Saffron Table (Instagram)", media: "menu.jpg", kind: "Niche" }), row({ app: "Instagram", account: "Saffron Table (Instagram)", media: "missing.jpg", text: "Other" }));
+  const result = await checkSheet(principal.workspaceId, { force: true });
+  assert.deepEqual(world.stored, [[0, "0123"], [1, "4567"], [2, "89"]]);
+  const [upload] = world.uploads.values();
+  assert.equal(upload.postFormat, "image");
+  assert.equal(upload.fileName, "stored-Menu.JPG");
+  assert.match(status(world, 3), /^Problem: "missing.jpg" isn't in the Media folder/);
+  assert.deepEqual(world.labels, [{ [upload.id]: "niche" }]);
+  assert.equal(result.lastCheck.problems[0].row, 3);
+  // The copy is kept: checking again doesn't download it again.
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.stored.length, 3);
+});
+
+test("statuses aren't written into rows that moved during the check", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_4");
+  world.grid.push(row());
+  world.google.beforeSecondRead = () => world.grid.splice(1, 0, row({ text: "Inserted above" }));
+  const result = await checkSheet(principal.workspaceId, { force: true });
+  assert.match(result.lastCheck.warning, /changed while it was being checked/);
+  assert.equal(world.grid[1][9], "", "nothing was written");
+  // Next time it settles: the inserted row is scheduled too, each row has its own status.
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.uploads.size, 2);
+  assert.match(status(world, 2), /^Scheduled/);
+  assert.match(status(world, 3), /^Scheduled/);
+});
+
+test("Excel rows are added unticked; disconnecting forgets Google but leaves scheduled posts", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_5");
+  const { added } = await importRowsToSheet(principal, [["Date", "Time", "App", "Account", "Caption"], ["2026-12-07", "10:00", "X", "Saffron Table", "From Excel"]]);
+  assert.equal(added, 1);
+  assert.equal(world.grid[1][4], "From Excel");
+  assert.equal(world.grid[1][8], false);
+  world.grid[1][8] = true;
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.uploads.size, 1);
+  const overview = await disconnectSheets(principal);
+  assert.equal(world.google.revoked, true);
+  assert.equal(overview.google, null);
+  assert.equal(overview.sheet, null);
+  assert.equal(world.uploads.size, 1);
+  assert.equal((await sheetOverview(principal.workspaceId)).google, null);
+});
+
+test("an expired Google token is refreshed before the check", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_6");
+  now += 2 * 3600_000;
+  let refreshed = 0;
+  world.google.refresh = async () => { refreshed += 1; return { accessToken: "fresh", refreshToken: "", expiresIn: 3600 }; };
+  sheetTestHooks.use({ google: world.google });
+  world.grid.push(row({ date: "2026-12-09" }));
+  const result = await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(result.lastCheck.ok, true, result.lastCheck.error);
+  assert.equal(refreshed, 1);
+});

@@ -1,6 +1,8 @@
 import { accessErrorResponse, assertPrincipalCapability, getCurrentPrincipal, principalHasAccess, principalHasCapability } from "@platform/server/access-control";
 import { PERSONA_ROLE_ID, PERSONA_SELF_CAPABILITY } from "@platform/access-catalog";
+import { after } from "next/server";
 import { publishingMediaResponse } from "@platform/server/publishing-media-response";
+import { checkSheetIfDue } from "@platform/server/publishing-sheet-store";
 import { cancelWorkspaceInvitation, inviteWorkspaceMember, resendWorkspaceInvitation } from "@platform/server/workspace-team-store";
 import {
   addPersonaMedia,
@@ -149,6 +151,8 @@ export async function GET(request, context) {
       const device = await companion(request);
       // A stored photo or video, for the AI to look at when it rewrites a caption.
       if (second && third === "media" && fourth) return publishingMediaResponse(request, await personaMediaRecord(device.workspaceId, second, fourth));
+      // The desktop helper calls this every minute: the Google Sheet gets checked every few minutes from it.
+      after(() => checkSheetIfDue(device.workspaceId));
       return Response.json(await companionPersonaState(device.workspaceId));
     }
     const { principal, own } = await caller();

@@ -58,6 +58,10 @@ PHONE_FRONT_DESK_FOLLOW_UP_ENABLED=true
 GOOGLE_OAUTH_CLIENT_ID=<google-oauth-web-client-id>
 GOOGLE_OAUTH_CLIENT_SECRET=<google-oauth-web-client-secret>
 
+# Publishing → Google Sheet (same OAuth client; optional file picker)
+GOOGLE_PICKER_API_KEY=<browser-api-key-restricted-to-picker-api>
+GOOGLE_CLOUD_PROJECT_NUMBER=<google-cloud-project-number>
+
 # WhatsApp using the Meta Cloud API
 WA_PROVIDER=meta
 META_API_VERSION=v25.0

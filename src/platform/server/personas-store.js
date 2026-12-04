@@ -474,6 +474,25 @@ export async function setCompanyPostPillar(principal, uploadId, pillar) {
   return { ok: true };
 }
 
+/**
+ * The Kind column of the Google Sheet: `kinds` maps each sheet post to
+ * "niche", "personal" or "brand". Niche and personal stick to posts on a
+ * persona's account; brand (the company's own) clears a label.
+ */
+export async function labelSheetUploads(workspaceId, kinds = {}) {
+  const state = await publishingState(workspaceId);
+  await serialized(workspaceId, () => storeFor(workspaceId).mutate((document) => {
+    const personaAccounts = new Set(document.personas.flatMap((persona) => Object.values(persona.accounts || {}).map((link) => link?.accountId).filter(Boolean)));
+    document.uploadPillars ||= {};
+    for (const [uploadId, kind] of Object.entries(kinds)) {
+      const upload = state.uploadsById.get(uploadId);
+      if (!upload) continue;
+      if (kind === "brand") delete document.uploadPillars[uploadId];
+      else if (PERSON_PILLARS.includes(kind) && personaAccounts.has(upload.accountId)) document.uploadPillars[uploadId] = kind;
+    }
+  }));
+}
+
 /** Moves a post made in Publishing (a brand post, say) to a new time. */
 export async function moveCompanyPost(principal, uploadId, scheduledAt) {
   const state = await publishingState(principal.workspaceId);

@@ -1,0 +1,113 @@
+import { accessErrorResponse, assertPrincipalCapability, getCurrentPrincipal } from "@platform/server/access-control";
+import { createGoogleAuthorization } from "@platform/server/phone-front-desk-google";
+import {
+  browserGoogleAccess,
+  checkSheet,
+  createPostingSheet,
+  disconnectSheets,
+  importRowsToSheet,
+  sheetOverview,
+} from "@platform/server/publishing-sheet-store";
+import { parseCsv, parseXlsx } from "@platform/social-analytics/parse-export";
+
+// Publishing → Google Sheet. Anyone with Publishing access sees the sheet's
+// state and can check it now; connecting Google, making the sheet, adding
+// rows from Excel and disconnecting need writing and scheduling rights.
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+const SHEETS_OAUTH_COOKIE = "sheets_google_oauth";
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
+
+function fail(error) {
+  try {
+    return accessErrorResponse(error);
+  } catch {
+    const status = Number(error?.status) || 500;
+    if (status >= 500) console.error("Sheet request failed", error);
+    return Response.json({ message: error instanceof Error ? error.message : "The sheet request failed." }, { status: status >= 500 && status !== 503 ? 500 : status });
+  }
+}
+
+async function viewer() {
+  return assertPrincipalCapability(await getCurrentPrincipal(), "publishing.view");
+}
+
+async function editor() {
+  const principal = await viewer();
+  return assertPrincipalCapability(await assertPrincipalCapability(principal, "publishing.content.create"), "publishing.schedule.manage");
+}
+
+async function parts(context) {
+  const params = await context.params;
+  return (params?.path || []).map((value) => decodeURIComponent(String(value)));
+}
+
+/** Rows of an uploaded Excel or CSV file. */
+async function gridOf(file) {
+  if (!file || typeof file.arrayBuffer !== "function") throw Object.assign(new Error("Choose an Excel (.xlsx) or CSV file."), { status: 400 });
+  if (file.size > MAX_IMPORT_BYTES) throw Object.assign(new Error("The file is larger than 5 MB."), { status: 400 });
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const name = String(file.name || "").toLowerCase();
+  if (name.endsWith(".csv")) return parseCsv(new TextDecoder("utf-8").decode(bytes).replace(/^\uFEFF/, ""));
+  if (!name.endsWith(".xlsx") || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw Object.assign(new Error("Choose an Excel (.xlsx) or CSV file. Old .xls files: save as .xlsx first."), { status: 400 });
+  const sheets = await parseXlsx(bytes);
+  return sheets.find((rows) => rows.length > 1) || [];
+}
+
+export async function GET(request, context) {
+  try {
+    const [first] = await parts(context);
+    if (!first) return Response.json(await sheetOverview((await viewer()).workspaceId));
+    if (first === "connect") {
+      // Opened in the whole window (Google's sign-in can't show in a frame).
+      const principal = await editor();
+      const authorization = createGoogleAuthorization("sheets", request.url);
+      const cookie = Buffer.from(JSON.stringify({ state: authorization.state, verifier: authorization.verifier, workspaceId: principal.workspaceId, userId: principal.userId })).toString("base64url");
+      return new Response(null, {
+        status: 302,
+        headers: {
+          location: authorization.url,
+          // The Google callback address is shared with Phone AI; this cookie marks a Sheet connection.
+          "set-cookie": `${SHEETS_OAUTH_COOKIE}=${cookie}; Path=/api/phone-front-desk/google/callback; HttpOnly; SameSite=Lax; Max-Age=600${new URL(request.url).protocol === "https:" ? "; Secure" : ""}`,
+          "cache-control": "no-store",
+        },
+      });
+    }
+    if (first === "access") return Response.json(await browserGoogleAccess((await editor()).workspaceId), { headers: { "cache-control": "no-store" } });
+    return Response.json({ message: "Not found." }, { status: 404 });
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function POST(request, context) {
+  try {
+    const [first] = await parts(context);
+    if (first === "check") return Response.json(await checkSheet((await viewer()).workspaceId, { force: true }));
+    if (first === "create") {
+      const principal = await editor();
+      const input = await request.json().catch(() => ({}));
+      return Response.json(await createPostingSheet(principal, { companyName: principal.businessName || principal.name, timeZone: input.timeZone }), { status: 201 });
+    }
+    if (first === "import") {
+      const principal = await editor();
+      const form = await request.formData();
+      const result = await importRowsToSheet(principal, await gridOf(form.get("file")));
+      return Response.json({ ...result, ...(await checkSheet(principal.workspaceId, { force: true })) });
+    }
+    return Response.json({ message: "Not found." }, { status: 404 });
+  } catch (error) {
+    return fail(error);
+  }
+}
+
+export async function DELETE() {
+  try {
+    return Response.json(await disconnectSheets(await editor()));
+  } catch (error) {
+    return fail(error);
+  }
+}

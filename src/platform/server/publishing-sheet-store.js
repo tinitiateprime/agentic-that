@@ -1,0 +1,557 @@
+// Posting from a Google Sheet, per workspace: the Google connection, the
+// posting sheet, and what each check found. A check reads the sheet, copies
+// any new photos and videos from its Media folder into private storage,
+// schedules every Ready row in Publishing, and writes each row's status back.
+//
+// Checks run when the Sheet page opens, when someone presses Check now, and
+// every few minutes while the desktop helper is on (its regular call to the
+// server starts one). One check runs at a time per workspace.
+
+import { createHash } from "node:crypto";
+import path from "node:path";
+import { DurableDocumentStore } from "../../../lib/durable-document-store.ts";
+import {
+  accountLabels,
+  applySheetResults,
+  driveFileId,
+  planSheet,
+  readSheetRows,
+  rowStatus,
+  rowsFromExcel,
+  sheetCounts,
+  SHEET_APPS,
+  MAX_SHEET_ROWS,
+  SheetInputError,
+} from "../sheets/sheet-model.js";
+import { mediaKindOf, validTimeZone } from "../../../services/publishing/queue-runner/shared/personas.js";
+import * as sheetsApi from "./google-sheets-api.js";
+import { decryptGoogleToken, encryptGoogleToken, googleConnectionConfiguration, refreshGoogleGrant } from "./phone-front-desk-google.js";
+import { finishStagedMedia } from "./publishing-staged-media.js";
+import {
+  advanceCentralStagedUploadParts,
+  createCentralStagedUpload,
+  createCentralUploads,
+  deleteCentralUpload,
+  getCentralStagedUpload,
+  publishingWorkspaceSnapshot,
+  updateCentralUpload,
+} from "./publishing-central-store.js";
+import { storeSupabaseJobArtifactPart } from "./supabase-job-control.js";
+import { labelSheetUploads } from "./personas-store.js";
+
+const DOCUMENT_PREFIX = "platform.publishing-sheet.v1";
+/** A check holds the workspace's sheet for at most this long. */
+const LEASE_MS = 90_000;
+/** Automatic checks (from the desktop helper) at most this often. */
+export const AUTO_CHECK_MS = 2 * 60_000;
+/** Time a check may spend copying media; big videos continue on the next check. */
+const MEDIA_BUDGET_MS = 25_000;
+const MAX_MEDIA_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_PROBLEMS = 60;
+
+const stores = new Map();
+
+let publishing = {
+  snapshot: publishingWorkspaceSnapshot,
+  createUploads: createCentralUploads,
+  updateUpload: updateCentralUpload,
+  deleteUpload: deleteCentralUpload,
+  createStage: createCentralStagedUpload,
+  getStage: getCentralStagedUpload,
+  storePart: storeSupabaseJobArtifactPart,
+  advanceParts: advanceCentralStagedUploadParts,
+  finishStaged: finishStagedMedia,
+  labelUploads: labelSheetUploads,
+};
+let google = { ...sheetsApi, refresh: refreshGoogleGrant };
+let clock = () => Date.now();
+
+export const sheetTestHooks = {
+  use({ publishing: fakePublishing, google: fakeGoogle, now } = {}) {
+    if (fakePublishing) publishing = { ...publishing, ...fakePublishing };
+    if (fakeGoogle) google = { ...google, ...fakeGoogle };
+    if (now) clock = now;
+    stores.clear();
+  },
+};
+
+function emptyDocument() {
+  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null };
+}
+
+function coerceDocument(value) {
+  const document = value && typeof value === "object" ? value : {};
+  const object = (item) => (item && typeof item === "object" && !Array.isArray(item) ? item : {});
+  return {
+    version: 1,
+    google: document.google && typeof document.google === "object" ? document.google : null,
+    sheet: document.sheet && typeof document.sheet === "object" && document.sheet.spreadsheetId ? document.sheet : null,
+    rows: object(document.rows),
+    media: object(document.media),
+    accountsKey: String(document.accountsKey || ""),
+    lastCheck: document.lastCheck && typeof document.lastCheck === "object" ? document.lastCheck : null,
+    lease: typeof document.lease === "string" ? document.lease : null,
+    lastAttemptAt: typeof document.lastAttemptAt === "string" ? document.lastAttemptAt : null,
+  };
+}
+
+function storeFor(workspaceId) {
+  if (!workspaceId) throw new SheetInputError("A workspace is required.");
+  if (!stores.has(workspaceId)) {
+    const directory = process.env.PUBLISHING_SHEET_DATA_DIR?.trim() || path.join(process.cwd(), "data", "publishing-sheet");
+    const file = path.join(directory, `${createHash("sha256").update(workspaceId).digest("hex")}.json`);
+    stores.set(workspaceId, new DurableDocumentStore(`${DOCUMENT_PREFIX}/${workspaceId}`, file, emptyDocument, coerceDocument));
+  }
+  return stores.get(workspaceId);
+}
+
+const iso = (timestamp) => new Date(timestamp).toISOString();
+const message = (error, fallback) => (error instanceof Error && error.message ? error.message : fallback);
+
+/** Posts from the sheet are made as the person who connected Google. */
+function sheetPrincipal(workspaceId, document) {
+  return { workspaceId, userId: document.google.userId, name: "Google Sheet", email: "" };
+}
+
+// ---------------------------------------------------------------------------
+// The Google connection
+
+export function pickerSettings() {
+  const apiKey = String(process.env.GOOGLE_PICKER_API_KEY || "").trim();
+  const appId = String(process.env.GOOGLE_CLOUD_PROJECT_NUMBER || "").trim();
+  return apiKey && /^\d{6,20}$/.test(appId) ? { apiKey, appId } : null;
+}
+
+async function accessToken(workspaceId) {
+  const store = storeFor(workspaceId);
+  const document = await store.read();
+  if (!document.google) throw new SheetInputError("Connect Google first.", 409);
+  if (document.google.accessToken && Date.parse(document.google.expiresAt) > clock() + 60_000) {
+    return decryptGoogleToken(document.google.accessToken);
+  }
+  let refreshed;
+  try {
+    refreshed = await google.refresh(decryptGoogleToken(document.google.refreshToken));
+  } catch (error) {
+    await store.mutate((current) => {
+      if (current.google) current.google.problem = "Google access expired or was removed. Connect Google again.";
+    });
+    throw Object.assign(new Error("Google access expired or was removed. Connect Google again on the Sheet page."), { status: 401, cause: error });
+  }
+  await store.mutate((current) => {
+    if (!current.google) return;
+    current.google.accessToken = encryptGoogleToken(refreshed.accessToken);
+    if (refreshed.refreshToken) current.google.refreshToken = encryptGoogleToken(refreshed.refreshToken);
+    current.google.expiresAt = iso(clock() + refreshed.expiresIn * 1000);
+    current.google.problem = "";
+  });
+  return refreshed.accessToken;
+}
+
+/** Saves the Google account someone just connected. A different Google account can't reach the old sheet. */
+export async function saveSheetsConnection(principal, grant) {
+  await storeFor(principal.workspaceId).mutate((document) => {
+    const changedAccount = document.google && document.google.email !== grant.email;
+    document.google = {
+      email: grant.email,
+      userId: principal.userId,
+      connectedAt: iso(clock()),
+      refreshToken: encryptGoogleToken(grant.refreshToken),
+      accessToken: encryptGoogleToken(grant.accessToken),
+      expiresAt: iso(clock() + grant.expiresIn * 1000),
+      problem: "",
+    };
+    if (changedAccount) Object.assign(document, { sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null });
+  });
+}
+
+/** Forgets Google and the sheet. Posts already scheduled stay in Publishing. */
+export async function disconnectSheets(principal) {
+  const document = await storeFor(principal.workspaceId).read();
+  if (document.google?.refreshToken) {
+    try { await google.revokeGoogleToken(decryptGoogleToken(document.google.refreshToken)); } catch { /* already gone */ }
+  }
+  await storeFor(principal.workspaceId).mutate((current) => Object.assign(current, emptyDocument()));
+  return sheetOverview(principal.workspaceId);
+}
+
+/** What the Sheet page shows. */
+export async function sheetOverview(workspaceId) {
+  const document = await storeFor(workspaceId).read();
+  const sheet = document.sheet;
+  return {
+    configured: googleConnectionConfiguration().configured,
+    picker: Boolean(pickerSettings()),
+    google: document.google ? { email: document.google.email, connectedAt: document.google.connectedAt, problem: document.google.problem || "" } : null,
+    sheet: sheet ? {
+      url: sheet.url,
+      title: sheet.title,
+      timeZone: sheet.timeZone,
+      folderUrl: sheet.folderUrl,
+      mediaFolderUrl: sheet.mediaFolderUrl,
+      createdAt: sheet.createdAt,
+    } : null,
+    lastCheck: document.lastCheck,
+    checking: Boolean(document.lease && Date.parse(document.lease) > clock()),
+    autoCheckMinutes: AUTO_CHECK_MS / 60_000,
+  };
+}
+
+/** A short-lived Google token for the file picker and uploads into the Media folder. */
+export async function browserGoogleAccess(workspaceId) {
+  const document = await storeFor(workspaceId).read();
+  if (!document.sheet) throw new SheetInputError("Make the posting sheet first.", 409);
+  const token = await accessToken(workspaceId);
+  return { token, mediaFolderId: document.sheet.mediaFolderId, picker: pickerSettings() };
+}
+
+// ---------------------------------------------------------------------------
+// Making the sheet
+
+function accountsKeyOf(labels) {
+  return createHash("sha256").update(JSON.stringify([[...labels.values()].sort(), SHEET_APPS])).digest("hex").slice(0, 16);
+}
+
+export async function createPostingSheet(principal, { companyName, timeZone }) {
+  const store = storeFor(principal.workspaceId);
+  const document = await store.read();
+  if (!document.google) throw new SheetInputError("Connect Google first.", 409);
+  if (document.sheet) throw new SheetInputError("This workspace already has a posting sheet.", 409);
+  const zone = validTimeZone(timeZone);
+  const token = await accessToken(principal.workspaceId);
+  const { accounts } = await publishing.snapshot(principal.workspaceId);
+  const labels = accountLabels(accounts);
+  const apps = SHEET_APPS.filter((app) => accounts.some((account) => account.platform === app));
+  const sheet = await google.createPostingSheet(token, { companyName, timeZone: zone, accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS });
+  await store.mutate((current) => {
+    current.sheet = { ...sheet, createdAt: iso(clock()), createdByUserId: principal.userId };
+    current.rows = {};
+    current.media = {};
+    current.accountsKey = accountsKeyOf(labels);
+    current.lastCheck = null;
+  });
+  return sheetOverview(principal.workspaceId);
+}
+
+/** Adds the posts from an Excel or CSV file to the sheet, with Ready unticked. */
+export async function importRowsToSheet(principal, grid) {
+  const rows = rowsFromExcel(grid);
+  const document = await storeFor(principal.workspaceId).read();
+  if (!document.sheet) throw new SheetInputError("Make the posting sheet first.", 409);
+  const token = await accessToken(principal.workspaceId);
+  const { postsTitle } = await google.readPostingSheet(token, document.sheet.spreadsheetId, document.sheet.postsSheetId);
+  await google.appendRows(token, document.sheet.spreadsheetId, postsTitle, rows);
+  return { added: rows.length };
+}
+
+// ---------------------------------------------------------------------------
+// Media: the Media column names a file in the Media folder (or a Drive link).
+
+function mediaRecord(media) {
+  if (/\.hei[cf]$/i.test(media.originalName) || /^image\/hei[cf]/i.test(media.mimeType)) {
+    throw new SheetInputError("iPhone HEIC photos can't be posted. Save it as JPG first.");
+  }
+  const kind = mediaKindOf(media.originalName);
+  if (!kind) throw new SheetInputError("Use a photo (JPG, PNG or WebP) or a video (MP4, MOV or WebM).");
+  return {
+    name: String(media.originalName).slice(0, 200),
+    kind,
+    fileName: media.fileName,
+    mimeType: media.mimeType,
+    extension: path.extname(media.fileName || media.originalName).toLowerCase(),
+    size: media.size,
+    artifact: media.artifact,
+  };
+}
+
+/** Which Drive file each row's Media means; rows that can't be posted get a problem. */
+async function matchMedia(token, document, rows, isLocked) {
+  const wanted = rows.filter((row) => row.ready && !row.problem && row.mediaName && !isLocked(row));
+  if (!wanted.length) return [];
+  const folderFiles = wanted.some((row) => !driveFileId(row.mediaName))
+    ? await google.listMediaFiles(token, document.sheet.mediaFolderId)
+    : [];
+  const linked = new Map();
+  const files = new Map();
+  const hint = pickerSettings() ? ' (or, if you added it in Google Drive, press "Allow new files" on the Sheet page)' : " (upload it on the Sheet page)";
+  for (const row of wanted) {
+    const linkId = driveFileId(row.mediaName);
+    let file;
+    if (linkId) {
+      if (!linked.has(linkId)) linked.set(linkId, await google.getDriveFile(token, linkId).catch(() => null));
+      file = linked.get(linkId);
+      if (!file || file.trashed) {
+        row.media = { problem: "AgenticThat can't open that Drive link. Put the file in the Media folder and write its name instead." };
+        continue;
+      }
+    } else {
+      const name = row.mediaName.toLowerCase();
+      file = folderFiles.filter((item) => item.name.toLowerCase() === name).sort((a, b) => b.version.localeCompare(a.version))[0];
+      if (!file) {
+        row.media = { problem: `"${row.mediaName}" isn't in the Media folder${hint}.` };
+        continue;
+      }
+    }
+    if (!mediaKindOf(file.name)) {
+      row.media = { problem: `"${file.name}" isn't a photo (JPG, PNG, WebP) or video (MP4, MOV, WebM).` };
+      continue;
+    }
+    if (file.size > MAX_MEDIA_BYTES) {
+      row.media = { problem: `"${file.name}" is larger than 2 GB.` };
+      continue;
+    }
+    const cached = document.media[file.id];
+    if (cached?.record && cached.version === file.version) {
+      row.media = { fileId: file.id, version: file.version, record: cached.record };
+    } else if (cached?.error && cached.version === file.version) {
+      row.media = { problem: `"${file.name}" couldn't be copied from Drive: ${cached.error}` };
+    } else {
+      row.media = { fileId: file.id, version: file.version, percent: cached?.version === file.version && file.size ? (cached.offset / file.size) * 100 : 0 };
+      files.set(file.id, file);
+    }
+  }
+  return [...files.values()];
+}
+
+/** Copies one Drive file into private storage, a part at a time, until done or out of time. */
+async function copyMedia(workspaceId, principal, token, file, deadline) {
+  const store = storeFor(workspaceId);
+  let entry = (await store.read()).media[file.id];
+  if (!entry || entry.version !== file.version || entry.error) {
+    entry = { version: file.version, name: file.name, size: file.size, stageId: null, offset: 0, startedAt: iso(clock()) };
+  }
+  let stage = null;
+  if (entry.stageId) stage = await publishing.getStage(workspaceId, entry.stageId).catch(() => null);
+  if (!stage) {
+    const created = await publishing.createStage(principal, { originalName: file.name, mimeType: file.mimeType, size: file.size });
+    stage = { id: created.id, fileName: created.fileName, chunkSize: created.chunkSize, offset: 0, size: file.size, mimeType: file.mimeType };
+    entry = { ...entry, stageId: created.id, offset: 0 };
+  }
+  const save = () => store.mutate((current) => { current.media[file.id] = { ...entry }; });
+  let offset = stage.offset;
+  while (offset < file.size && clock() < deadline) {
+    const end = Math.min(file.size, offset + stage.chunkSize) - 1;
+    const bytes = await google.downloadRange(token, file.id, offset, end);
+    if (bytes.length !== end - offset + 1) throw new Error("Drive sent part of the file with the wrong size.");
+    const part = await publishing.storePart(bytes, {
+      workspaceId,
+      fileName: stage.fileName,
+      mimeType: file.mimeType || stage.mimeType || "application/octet-stream",
+      index: offset / stage.chunkSize,
+      offset,
+    });
+    const advanced = await publishing.advanceParts(principal, stage.id, [part]);
+    offset = Number(advanced.offset);
+    entry = { ...entry, offset };
+    await save();
+  }
+  if (offset < file.size) return false;
+  const record = mediaRecord(await publishing.finishStaged(principal, stage.id));
+  entry = { ...entry, offset, record, stageId: null, doneAt: iso(clock()) };
+  await save();
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// A check
+
+async function runActions(principal, actions) {
+  const results = [];
+  for (const action of actions) {
+    try {
+      if (action.type === "delete") {
+        await publishing.deleteUpload(principal, action.uploadId).catch((error) => {
+          if (!/not found|no longer/i.test(error?.message || "")) throw error;
+        });
+        results.push({ type: "delete", rowId: action.rowId, gone: Boolean(action.gone) });
+      } else if (action.type === "update") {
+        await publishing.updateUpload(principal, action.uploadId, action.input);
+        results.push({ type: "update", rowId: action.rowId, fingerprint: action.fingerprint });
+      } else if (action.type === "create") {
+        const [upload] = await publishing.createUploads(principal, [action.input]);
+        results.push({ type: "create", rowId: action.rowId, uploadId: upload.id, attempt: action.attempt, fingerprint: action.fingerprint });
+      }
+    } catch (error) {
+      results.push({ type: action.type, rowId: action.rowId, error: message(error, "Publishing refused it.") });
+    }
+  }
+  return results;
+}
+
+async function takeLease(workspaceId, { force }) {
+  const startedAt = clock();
+  return storeFor(workspaceId).mutate((document) => {
+    if (!document.google || !document.sheet) return false;
+    if (document.lease && Date.parse(document.lease) > startedAt) return false;
+    if (!force && document.lastAttemptAt && Date.parse(document.lastAttemptAt) > startedAt - AUTO_CHECK_MS) return false;
+    document.lease = iso(startedAt + LEASE_MS);
+    document.lastAttemptAt = iso(startedAt);
+    return true;
+  });
+}
+
+/**
+ * Checks the workspace's sheet now. `force` skips the every-few-minutes limit
+ * (the Sheet page and Check now); a check already running is never doubled.
+ * Returns the overview, with `ran` saying whether this call checked.
+ */
+export async function checkSheet(workspaceId, { force = false } = {}) {
+  if (!(await takeLease(workspaceId, { force }))) return { ...(await sheetOverview(workspaceId)), ran: false };
+  const startedAt = clock();
+  const store = storeFor(workspaceId);
+  let lastCheck;
+  try {
+    lastCheck = await runCheck(workspaceId, startedAt);
+  } catch (error) {
+    const status = Number(error?.status) || 500;
+    if (status >= 500 && status !== 503) console.error("Sheet check failed", { workspaceId, message: message(error, "") });
+    lastCheck = { at: iso(startedAt), ok: false, error: message(error, "The sheet couldn't be checked."), durationMs: clock() - startedAt };
+  }
+  await store.mutate((document) => {
+    if (lastCheck.ok || !document.lastCheck?.ok) document.lastCheck = lastCheck;
+    else document.lastCheck = { ...document.lastCheck, at: lastCheck.at, ok: false, error: lastCheck.error };
+    document.lease = null;
+  });
+  return { ...(await sheetOverview(workspaceId)), ran: true };
+}
+
+/** For the desktop helper's regular call: checks at most every few minutes, never throws. */
+export async function checkSheetIfDue(workspaceId) {
+  try {
+    const document = await storeFor(workspaceId).read();
+    if (!document.google || !document.sheet || document.google.problem) return;
+    if (document.lastAttemptAt && Date.parse(document.lastAttemptAt) > clock() - AUTO_CHECK_MS) return;
+    await checkSheet(workspaceId);
+  } catch (error) {
+    console.warn("Automatic sheet check failed", message(error, ""));
+  }
+}
+
+async function runCheck(workspaceId, startedAt) {
+  const store = storeFor(workspaceId);
+  const token = await accessToken(workspaceId);
+  const document = await store.read();
+  const principal = sheetPrincipal(workspaceId, document);
+  const { spreadsheetId, postsSheetId, mediaFolderId } = document.sheet;
+  const read = await google.readPostingSheet(token, spreadsheetId, postsSheetId);
+  const snapshot = await publishing.snapshot(workspaceId);
+
+  // New or renamed accounts: refresh the Account and App dropdowns.
+  const labels = accountLabels(snapshot.accounts);
+  const accountsKey = accountsKeyOf(labels);
+  if (accountsKey !== document.accountsKey) {
+    const apps = SHEET_APPS.filter((app) => snapshot.accounts.some((account) => account.platform === app));
+    await google.writeLists(token, spreadsheetId, { accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS })
+      .then(() => store.mutate((current) => { current.accountsKey = accountsKey; }))
+      .catch((error) => console.warn("Sheet dropdowns couldn't be refreshed", message(error, "")));
+  }
+
+  const parsed = readSheetRows(read.values, { accounts: snapshot.accounts, timeZone: read.timeZone, now: clock() });
+  if (parsed.problem) return { at: iso(startedAt), ok: false, error: parsed.problem, durationMs: clock() - startedAt };
+
+  // Media: match names to Drive files, then copy new ones (big videos carry on next check).
+  const uploadsBefore = new Map(snapshot.uploads.map((upload) => [upload.id, upload]));
+  const isLocked = (row) => {
+    const record = document.rows[row.rowId];
+    return Boolean(record?.posted) || ["processing", "posted"].includes(uploadsBefore.get(record?.uploadId)?.status);
+  };
+  const toCopy = await matchMedia(token, document, parsed.rows, isLocked);
+  const deadline = startedAt + MEDIA_BUDGET_MS;
+  for (const file of toCopy) {
+    if (clock() >= deadline) break;
+    try {
+      await copyMedia(workspaceId, principal, token, file, deadline);
+    } catch (error) {
+      const reason = message(error, "Drive didn't send it.");
+      await store.mutate((current) => {
+        current.media[file.id] = { ...(current.media[file.id] || {}), version: file.version, name: file.name, error: reason, stageId: null };
+      });
+    }
+  }
+  if (toCopy.length) {
+    const fresh = await store.read();
+    for (const row of parsed.rows) {
+      const entry = row.media?.fileId ? fresh.media[row.media.fileId] : null;
+      if (!entry || entry.version !== row.media.version) continue;
+      if (entry.record) row.media = { fileId: row.media.fileId, version: entry.version, record: entry.record };
+      else if (entry.error) row.media = { problem: `"${entry.name}" couldn't be copied from Drive: ${entry.error}` };
+      else row.media.percent = entry.size ? (entry.offset / entry.size) * 100 : 0;
+    }
+  }
+
+  // Schedule, change or cancel posts.
+  const current = await store.read();
+  const plan = planSheet(parsed.rows, { state: current, uploadsById: uploadsBefore, now: clock(), spreadsheetId });
+  const results = plan.actions.length ? await runActions(principal, plan.actions) : [];
+  const applied = applySheetResults(current, results, { goneRowIds: plan.goneRowIds });
+  const after = plan.actions.length ? await publishing.snapshot(workspaceId) : snapshot;
+  const uploadsById = new Map(after.uploads.map((upload) => [upload.id, upload]));
+  for (const record of Object.values(applied.rows)) {
+    const upload = uploadsById.get(record.uploadId);
+    if (upload?.status === "posted" && !record.posted) record.posted = { at: upload.postedAt || upload.updatedAt || iso(clock()), link: upload.postUrl || "" };
+    else if (record.posted && upload?.postUrl && !record.posted.link) record.posted.link = upload.postUrl;
+  }
+
+  // Each row's Status, Post link and Row ID.
+  const columns = parsed.columns;
+  const cells = [];
+  const statuses = [];
+  const problems = [];
+  for (const row of parsed.rows) {
+    const record = applied.rows[row.rowId];
+    const shown = row.rowId
+      ? rowStatus(row, { record, upload: uploadsById.get(record?.uploadId), note: plan.notes.get(row.rowId), error: applied.errors.get(row.rowId), timeZone: read.timeZone })
+      : { status: "", link: "" };
+    statuses.push(shown);
+    if (shown.status.startsWith("Problem") || shown.status.startsWith("Failed") || shown.status.startsWith("Removed")) {
+      if (problems.length < MAX_PROBLEMS) problems.push({ row: row.number, message: shown.status });
+    }
+    if (plan.guarded) continue;
+    if (shown.status !== row.written.status) cells.push({ row: row.number, column: columns.status, value: shown.status });
+    if (shown.link !== row.written.link) cells.push({ row: row.number, column: columns.link, value: shown.link });
+    if (row.rowId !== row.written.rowId) cells.push({ row: row.number, column: columns.rowId, value: row.rowId });
+  }
+  let writeProblem = "";
+  if (cells.length) {
+    // Rows moved while checking (someone sorted or inserted rows): write next time instead of into the wrong row.
+    const again = await google.readPostingSheet(token, spreadsheetId, postsSheetId);
+    const filled = (cellsOfRow) => JSON.stringify((Array.isArray(cellsOfRow) ? cellsOfRow : [])
+      .map((value, index) => (index === columns.status || index === columns.link ? "" : value ?? ""))
+      .map((value) => String(value).trim()));
+    const targets = new Set(cells.map((cell) => cell.row));
+    const moved = [...targets].some((number) => filled(read.values[number - 1]) !== filled(again.values[number - 1]));
+    if (moved) writeProblem = "The sheet changed while it was being checked; statuses update on the next check.";
+    else await google.writeCells(token, spreadsheetId, read.postsTitle, cells);
+  }
+
+  // Kind sorts sheet posts on the Personas calendar (niche or personal on a persona's account).
+  const kinds = {};
+  for (const row of parsed.rows) {
+    const uploadId = applied.rows[row.rowId]?.uploadId;
+    if (uploadId && row.kind) kinds[uploadId] = row.kind;
+  }
+  if (Object.keys(kinds).length) await publishing.labelUploads(workspaceId, kinds).catch((error) => console.warn("Sheet kinds couldn't be saved", message(error, "")));
+
+  // Remember the rows; forget copies of media no row uses any more.
+  const used = new Set(parsed.rows.map((row) => row.media?.fileId).filter(Boolean));
+  await store.mutate((latest) => {
+    latest.rows = applied.rows;
+    for (const fileId of Object.keys(latest.media)) if (!used.has(fileId)) delete latest.media[fileId];
+  });
+
+  const counts = sheetCounts(statuses);
+  return {
+    at: iso(startedAt),
+    ok: true,
+    durationMs: clock() - startedAt,
+    timeZone: read.timeZone,
+    rows: parsed.rows.filter((row) => !row.empty).length,
+    counts,
+    problems,
+    changes: { scheduled: results.filter((item) => item.type === "create" && !item.error).length, changed: results.filter((item) => item.type === "update" && !item.error).length, cancelled: results.filter((item) => item.type === "delete" && !item.error).length },
+    mediaWaiting: parsed.rows.filter((row) => row.media && !row.media.record && !row.media.problem).length,
+    warning: plan.guarded
+      ? "The sheet looks empty, so no posts were cancelled. To cancel posts, untick Ready on their rows."
+      : writeProblem || (parsed.truncated ? `Only the first ${MAX_SHEET_ROWS} rows are read.` : ""),
+  };
+}

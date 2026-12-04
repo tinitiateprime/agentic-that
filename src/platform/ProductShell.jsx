@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3, BookUser, CalendarDays, Contact, TrendingUp, ClipboardList, Globe2, Home, LogOut, Menu, MessageCircle, MessageCircleMore, MonitorDown, PhoneCall, PlugZap, ScanSearch, Send, Settings2, SquarePen, UserCog, Users, UsersRound, X } from "lucide-react";
+import { BarChart3, BookUser, CalendarDays, Contact, TrendingUp, ClipboardList, FileSpreadsheet, Globe2, Home, LogOut, Menu, MessageCircle, MessageCircleMore, MonitorDown, PhoneCall, PlugZap, ScanSearch, Send, Settings2, SquarePen, UserCog, Users, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CompanionBridgeBanner, CompanionBridgePill } from "./CompanionBridge";
 import CompanionUpdateBanner from "./CompanionUpdateBanner";
@@ -27,8 +27,17 @@ const sections = [
       { id: "telegram", label: "Telegram", description: "Chats, groups, channels", href: "/console", icon: MessageCircle },
     ],
   },
-  // Publishing: writing posts (yourself or with AI), posting and scheduling.
-  { id: "publishing", label: "Publishing", icon: SquarePen, href: "/publishing", notPersonaOnly: true },
+  // Publishing: writing posts (yourself or with AI), posting and scheduling, or from a Google Sheet.
+  {
+    id: "publish",
+    label: "Publishing",
+    icon: SquarePen,
+    notPersonaOnly: true,
+    children: [
+      { id: "publishing", label: "Posts", description: "Write, post and schedule", href: "/publishing", icon: SquarePen },
+      { id: "publishing-sheet", label: "Google Sheet", description: "Schedule posts from a sheet", href: "/publishing/sheet", icon: FileSpreadsheet, capability: "publishing.view" },
+    ],
+  },
   // Personas: the company's people who post for it, and the calendar of their
   // niche and personal posts beside the company's brand posts.
   {
