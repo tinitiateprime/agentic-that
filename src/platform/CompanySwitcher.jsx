@@ -41,8 +41,9 @@ export function CompanyTile({ id, name, size = 38 }) {
 
 /**
  * The companies this account belongs to, and switching between them.
- * variant "rail": the company tile in the sidebar, just above More.
- * variant "card": the company card on Home.
+ * variant "bar": the company picker on the left of the top bar (like Google Cloud's project picker).
+ * variant "rail": the company tile in the phone menu, just above More.
+ * variant "card": a company card on a page.
  */
 export default function CompanySwitcher({ user, variant = "rail" }) {
   const [workspaces, setWorkspaces] = useState(null);
@@ -110,7 +111,7 @@ export default function CompanySwitcher({ user, variant = "rail" }) {
   }
 
   const menu = open && (
-    <div className={`${styles.companyMenu} ${variant === "card" ? styles.companyMenuBelow : ""}`} role="menu" id={listId} aria-label="Your companies" onKeyDown={onMenuKeyDown}>
+    <div className={`${styles.companyMenu} ${variant === "card" ? styles.companyMenuBelow : ""} ${variant === "bar" ? styles.companyMenuBar : ""}`} role="menu" id={listId} aria-label="Your companies" onKeyDown={onMenuKeyDown}>
       <p className={styles.companyMenuTitle}>Your companies{list.length > 1 ? ` · ${list.length}` : ""}</p>
       {list.map((workspace) => (
         <button
@@ -144,6 +145,28 @@ export default function CompanySwitcher({ user, variant = "rail" }) {
       </div>
     </div>
   );
+
+  if (variant === "bar") {
+    return (
+      <div className={styles.companyBarWrap} ref={wrapper}>
+        <button
+          type="button"
+          className={styles.companyBarButton}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          title={others ? "Switch company" : current.name}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <CompanyTile id={current.id} name={current.name} size={28} />
+          <span className={styles.companyBarName}>{current.name}</span>
+          {others > 0 && <span className={styles.companyBarCount}>{others + 1} companies</span>}
+          <ChevronDown size={16} className={open ? styles.companyChevronOpen : ""} />
+        </button>
+        {menu}
+      </div>
+    );
+  }
 
   if (variant === "card") {
     return (
