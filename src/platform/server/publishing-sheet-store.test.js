@@ -91,9 +91,10 @@ function fakeWorld() {
     refresh: async () => ({ accessToken: "fresh-token", refreshToken: "", expiresIn: 3600 }),
     createPostingSheet: async (_token, input) => {
       google.created = input;
-      return { spreadsheetId: "sheet1", url: "https://docs.google.com/spreadsheets/d/sheet1", title: "Saffron – Posts", timeZone: input.timeZone, postsSheetId: 101, folderId: "folder", folderUrl: "https://drive.google.com/drive/folders/folder", mediaFolderId: "media", mediaFolderUrl: "https://drive.google.com/drive/folders/media" };
+      return { spreadsheetId: "sheet1", url: "https://docs.google.com/spreadsheets/d/sheet1", title: "Saffron – Posts", timeZone: input.timeZone, postsSheetId: 101, folderId: "folder", folderUrl: "https://drive.google.com/drive/folders/folder", mediaFolderId: "media", mediaFolderUrl: "https://drive.google.com/drive/folders/media", lookVersion: google.makeOldSheet ? undefined : 2 };
     },
     writeLists: async (_token, _id, lists) => { google.lists = lists; },
+    refreshSheetLook: async () => { google.lookRefreshed = (google.lookRefreshed || 0) + 1; },
     readPostingSheet: async () => {
       google.reads += 1;
       if (google.reads % 2 === 0 && google.beforeSecondRead) {
@@ -351,4 +352,39 @@ test("big media is copied several parts at a time", async (t) => {
   assert.equal(most, 4);
   assert.equal(world.stored.map(([, text]) => text).join(""), "0123456789abcdefghijkl");
   assert.equal(world.uploads.size, 1);
+});
+
+test("the Media dropdown lists the folder's photos and videos, newest first", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_11");
+  world.files.push(
+    { id: "a", name: "old.jpg", size: 1, version: "2026-11-01T00:00:00Z" },
+    { id: "b", name: "new.mp4", size: 1, version: "2026-12-01T00:00:00Z" },
+    { id: "c", name: "notes.txt", size: 1, version: "2026-12-02T00:00:00Z" },
+  );
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.deepEqual(world.google.lists.mediaNames, ["new.mp4", "old.jpg"]);
+  // Unchanged: the lists aren't rewritten.
+  world.google.lists = null;
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.google.lists, null);
+  world.files.push({ id: "d", name: "today.png", size: 1, version: "2026-12-04T00:00:00Z" });
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.deepEqual(world.google.lists.mediaNames, ["today.png", "new.mp4", "old.jpg"]);
+  assert.equal(world.google.lookRefreshed, undefined, "a new sheet already has the current look");
+});
+
+test("an older sheet gets the new dropdowns and colours once", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const world = fakeWorld();
+  world.google.makeOldSheet = true;
+  sheetTestHooks.use({ publishing: world.publishing, google: world.google, now: () => now });
+  const principal = { workspaceId: "ws_sheet_12", userId: "user_owner", name: "Owner" };
+  await saveSheetsConnection(principal, { email: "owner@example.com", accessToken: "token", refreshToken: "refresh", expiresIn: 3600 });
+  await createPostingSheet(principal, { companyName: "Saffron", timeZone: "Asia/Kolkata" });
+  await checkSheet(principal.workspaceId, { force: true });
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.google.lookRefreshed, 1);
 });

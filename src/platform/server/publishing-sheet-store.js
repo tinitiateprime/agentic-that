@@ -230,8 +230,21 @@ export async function browserGoogleAccess(workspaceId) {
 // ---------------------------------------------------------------------------
 // Making the sheet
 
-function accountsKeyOf(labels) {
-  return createHash("sha256").update(JSON.stringify([[...labels.values()].sort(), SHEET_APPS])).digest("hex").slice(0, 16);
+/** What the dropdown lists hold; when it changes, they're rewritten. */
+function accountsKeyOf(labels, mediaNames = []) {
+  return createHash("sha256").update(JSON.stringify([[...labels.values()].sort(), SHEET_APPS, mediaNames, sheetsApi.SHEET_LOOK_VERSION])).digest("hex").slice(0, 16);
+}
+
+/** The Media folder's photos and videos for the Media dropdown, newest first, each name once. */
+function mediaNamesOf(files) {
+  const names = [];
+  const seen = new Set();
+  for (const file of [...files].sort((a, b) => b.version.localeCompare(a.version))) {
+    if (!mediaKindOf(file.name) || seen.has(file.name.toLowerCase())) continue;
+    seen.add(file.name.toLowerCase());
+    names.push(file.name);
+  }
+  return names;
 }
 
 export async function createPostingSheet(principal, { companyName, timeZone, language }) {
@@ -287,12 +300,9 @@ function mediaRecord(media) {
 }
 
 /** Which Drive file each row's Media means; rows that can't be posted get a problem. */
-async function matchMedia(token, document, rows, isLocked) {
+async function matchMedia(token, document, rows, isLocked, folderFiles) {
   const wanted = rows.filter((row) => row.ready && !row.problem && row.mediaName && !isLocked(row));
   if (!wanted.length) return [];
-  const folderFiles = wanted.some((row) => !driveFileId(row.mediaName))
-    ? await google.listMediaFiles(token, document.sheet.mediaFolderId)
-    : [];
   const linked = new Map();
   const files = new Map();
   const hint = pickerSettings() ? ' (or, if you added it in Google Drive, press "Allow new files" on the Sheet page)' : " (upload it on the Sheet page)";
@@ -561,12 +571,21 @@ async function runCheck(workspaceId, startedAt) {
   const read = await google.readPostingSheet(token, spreadsheetId, postsSheetId);
   const snapshot = await publishing.snapshot(workspaceId);
 
-  // New or renamed accounts: refresh the Account and App dropdowns.
+  // An older sheet gets the current dropdowns, hints and row colours.
+  if ((document.sheet.lookVersion || 1) < sheetsApi.SHEET_LOOK_VERSION) {
+    await google.refreshSheetLook(token, spreadsheetId)
+      .then(() => store.mutate((current) => { if (current.sheet) current.sheet.lookVersion = sheetsApi.SHEET_LOOK_VERSION; }))
+      .catch((error) => console.warn("The sheet's look couldn't be refreshed", message(error, "")));
+  }
+
+  // New or renamed accounts, or new files in the Media folder: refresh the dropdowns.
+  const folderFiles = await google.listMediaFiles(token, mediaFolderId);
+  const mediaNames = mediaNamesOf(folderFiles);
   const labels = accountLabels(snapshot.accounts);
-  const accountsKey = accountsKeyOf(labels);
+  const accountsKey = accountsKeyOf(labels, mediaNames);
   if (accountsKey !== document.accountsKey) {
     const apps = SHEET_APPS.filter((app) => snapshot.accounts.some((account) => account.platform === app));
-    await google.writeLists(token, spreadsheetId, { accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS })
+    await google.writeLists(token, spreadsheetId, { accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS, mediaNames })
       .then(() => store.mutate((current) => { current.accountsKey = accountsKey; }))
       .catch((error) => console.warn("Sheet dropdowns couldn't be refreshed", message(error, "")));
   }
@@ -580,7 +599,7 @@ async function runCheck(workspaceId, startedAt) {
     const record = document.rows[row.rowId];
     return Boolean(record?.posted) || ["processing", "posted"].includes(uploadsBefore.get(record?.uploadId)?.status);
   };
-  const toCopy = await matchMedia(token, document, parsed.rows, isLocked);
+  const toCopy = await matchMedia(token, document, parsed.rows, isLocked, folderFiles);
   const deadline = startedAt + MEDIA_BUDGET_MS;
   for (const file of toCopy) {
     if (clock() >= deadline) break;

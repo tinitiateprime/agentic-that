@@ -410,11 +410,11 @@ export default function SheetWorkspace({ canEdit }) {
           <section className={styles.card}>
             <h2>How the sheet works</h2>
             <ul className={styles.how}>
-              <li><strong>One row, one post.</strong> Date (2026-12-25), Time (09:30), App, Account (pick from the list), Post text. Empty Date and Time posts as soon as possible.</li>
-              <li><strong>Media</strong> is one photo or video from the Media folder. Instagram and YouTube need one. YouTube videos and Reddit posts use Title.</li>
+              <li><strong>One row, one post.</strong> Date (double-click for a calendar), Time, App and Account (dropdowns), Post text. Empty Date and Time posts as soon as possible.</li>
+              <li><strong>Media</strong> is one photo or video: pick it from the dropdown of the Media folder's files. Instagram and YouTube need one. YouTube videos and Reddit posts use Title.</li>
               <li><strong>Kind</strong> (Brand, Niche or Personal) is optional and sorts the post on the Personas content calendar.</li>
               <li><strong>Ready</strong> schedules the row. Untick it, or delete the row, to cancel. Edit the row to change the post.</li>
-              <li><strong>Status and Post link</strong> are filled in by AgenticThat: Scheduled, Posted ✓, Failed or Problem, with what to fix.</li>
+              <li><strong>Status and Post link</strong> are filled in by AgenticThat: Scheduled, Posted ✓, Failed or Problem, with what to fix. The row turns yellow (waiting), blue (scheduled), green (posted) or red (needs fixing).</li>
               <li>Posting needs the desktop helper running on a computer, as with every scheduled post.</li>
             </ul>
             <div className={styles.footer}>

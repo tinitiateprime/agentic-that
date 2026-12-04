@@ -514,13 +514,13 @@ export function instructionRows(timeZone) {
   return [
     ["How to post from this sheet"],
     [""],
-    ["1. One row is one post. Fill Date, Time, App, Account and Post text."],
+    ["1. One row is one post. Fill Date (double-click for a calendar), Time, App, Account and Post text. Time, App, Account, Media and Kind have dropdowns."],
     [`2. Times are in ${timeZone} (this sheet's time zone: File → Settings). Leave Date and Time empty to post as soon as possible.`],
-    [`3. Photos and videos: put the file in the "${MEDIA_FOLDER_NAME}" folder next to this sheet and write its full name in Media (like menu.jpg). Files you add in Google Drive need "Allow new files" on AgenticThat's Sheet page once.`],
+    [`3. Photos and videos: upload them on AgenticThat's Sheet page (they go into the "${MEDIA_FOLDER_NAME}" folder next to this sheet), then pick the file in Media. Files you add in Google Drive yourself need "Allow new files" on the Sheet page once.`],
     ["4. Instagram and YouTube need a photo or video. YouTube videos and Reddit posts use Title."],
     ["5. Kind (optional): Brand, Niche or Personal. It sorts the post on the Personas content calendar."],
     ["6. Tick Ready when a row is done. AgenticThat checks the sheet every few minutes and schedules every Ready row."],
-    ["7. AgenticThat fills Status and Post link. Don't type in those columns."],
+    ["7. AgenticThat fills Status and Post link, and colours the row: yellow waiting, blue scheduled, green posted, red needs fixing. Don't type in those columns."],
     ["8. To change a scheduled post, edit its row. To cancel it, untick Ready or delete the row."],
     ["9. A posted row doesn't change. To post it again, copy it to a new row."],
   ];

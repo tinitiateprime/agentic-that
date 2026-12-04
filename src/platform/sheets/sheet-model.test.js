@@ -271,3 +271,18 @@ test("the sheet reads dates the person's way", () => {
   assert.equal(sheetLocale("<script>"), "");
   assert.equal(sheetLocale(""), "");
 });
+
+test("the Time dropdown has every quarter hour, and the Lists tab holds every dropdown", async () => {
+  const { TIME_CHOICES, listValues } = await import("../server/google-sheets-api.js");
+  assert.equal(TIME_CHOICES.length, 96);
+  assert.deepEqual(TIME_CHOICES.slice(0, 2), ["12:00 AM", "12:15 AM"]);
+  assert.equal(TIME_CHOICES[38], "9:30 AM");
+  assert.equal(TIME_CHOICES[95], "11:45 PM");
+  const rows = listValues(["B (X)", "A (Instagram)"], ["instagram", "x"], ["menu.jpg"]);
+  assert.deepEqual(rows[0], ["Accounts", "Apps", "Kinds", "Media", "Times"]);
+  assert.deepEqual(rows[1], ["A (Instagram)", "Instagram", "Brand", "menu.jpg", "12:00 AM"]);
+  assert.equal(rows.length, 97);
+  // Times picked from the list are read back as times.
+  const { rows: read } = readSheetRows([SHEET_HEADERS, row({ time: "2:45 PM" })], { accounts, timeZone: "UTC", now: NOW, newId: ids });
+  assert.equal(read[0].time, "14:45");
+});

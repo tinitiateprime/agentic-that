@@ -4,7 +4,7 @@
 // file picker — never the rest of their Drive.
 
 import { KINDS, MEDIA_FOLDER_NAME, SHEET_APPS, SHEET_COLUMNS, columnLetter, instructionRows } from "../sheets/sheet-model.js";
-import { APP_LABELS } from "../../../services/publishing/queue-runner/shared/personas.js";
+import { APP_LABELS, displayTime } from "../../../services/publishing/queue-runner/shared/personas.js";
 
 const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
 const DRIVE = "https://www.googleapis.com/drive/v3";
@@ -57,43 +57,45 @@ async function createFolder(token, name, parentId) {
   });
 }
 
-/** The Lists tab: the Account and App dropdowns read from it. */
-function listValues(accountLabels, apps) {
+/** Times every 15 minutes, for the Time dropdown ("9:00 AM" … "11:45 PM"). Any other time can be typed. */
+export const TIME_CHOICES = Array.from({ length: 96 }, (_, index) => {
+  const minutes = index * 15;
+  return displayTime(`${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`);
+});
+
+/** The look of the sheet: raise it when lookRequests changes, and existing sheets get the new look on their next check. */
+export const SHEET_LOOK_VERSION = 2;
+const LIST_COLUMNS = 5;
+
+/** The Lists tab (hidden): the Account, App, Kind, Media and Time dropdowns read from it. */
+export function listValues(accountLabels, apps, mediaNames = []) {
   const accounts = [...accountLabels].sort((a, b) => a.localeCompare(b));
   const appNames = apps.map((app) => APP_LABELS[app]);
-  const rows = [["Accounts", "Apps", "Kinds"]];
-  for (let index = 0; index < Math.max(accounts.length, appNames.length, KINDS.length); index += 1) {
-    rows.push([accounts[index] || "", appNames[index] || "", KINDS[index] || ""]);
+  const media = mediaNames.slice(0, LIST_ROWS - 1);
+  const rows = [["Accounts", "Apps", "Kinds", "Media", "Times"]];
+  const count = Math.max(accounts.length, appNames.length, KINDS.length, media.length, TIME_CHOICES.length);
+  for (let index = 0; index < count; index += 1) {
+    rows.push([accounts[index] || "", appNames[index] || "", KINDS[index] || "", media[index] || "", TIME_CHOICES[index] || ""]);
   }
   return rows;
 }
 
-function formatRequests() {
-  const all = (key, extra = {}) => ({ sheetId: POSTS_SHEET_ID, startRowIndex: 1, startColumnIndex: column(key), endColumnIndex: column(key) + 1, ...extra });
-  const rule = (key, condition, strict = false) => ({ setDataValidation: { range: all(key), rule: { condition, strict, showCustomUi: true } } });
-  const statusColor = (startsWith, red, green, blue) => ({
-    addConditionalFormatRule: {
-      index: 0,
-      rule: {
-        ranges: [all("status")],
-        booleanRule: { condition: { type: "TEXT_STARTS_WITH", values: [{ userEnteredValue: startsWith }] }, format: { backgroundColor: { red, green, blue } } },
-      },
-    },
-  });
+const rgb = (red, green, blue) => ({ red, green, blue });
+const LOOK = {
+  posted: rgb(0.85, 0.95, 0.86),
+  scheduled: rgb(0.87, 0.92, 1),
+  problem: rgb(1, 0.89, 0.87),
+  ready: rgb(1, 0.97, 0.82),
+  missing: rgb(1, 0.78, 0.76),
+};
+
+/** Made once with the sheet: column widths, the hidden Row ID, the protected columns. */
+function layoutRequests() {
   return [
     ...SHEET_COLUMNS.map((item, index) => ({
       updateDimensionProperties: { range: { sheetId: POSTS_SHEET_ID, dimension: "COLUMNS", startIndex: index, endIndex: index + 1 }, properties: { pixelSize: item.width }, fields: "pixelSize" },
     })),
     { updateDimensionProperties: { range: { sheetId: POSTS_SHEET_ID, dimension: "COLUMNS", startIndex: column("rowId"), endIndex: column("rowId") + 1 }, properties: { hiddenByUser: true }, fields: "hiddenByUser" } },
-    { repeatCell: { range: all("date"), cell: { userEnteredFormat: { numberFormat: { type: "DATE", pattern: "yyyy-mm-dd" } } }, fields: "userEnteredFormat.numberFormat" } },
-    { repeatCell: { range: all("time"), cell: { userEnteredFormat: { numberFormat: { type: "TIME", pattern: "hh:mm" } } }, fields: "userEnteredFormat.numberFormat" } },
-    { repeatCell: { range: all("text"), cell: { userEnteredFormat: { wrapStrategy: "WRAP", verticalAlignment: "TOP" } }, fields: "userEnteredFormat(wrapStrategy,verticalAlignment)" } },
-    { repeatCell: { range: all("status"), cell: { userEnteredFormat: { wrapStrategy: "WRAP", textFormat: { foregroundColor: { red: 0.2, green: 0.2, blue: 0.2 } } } }, fields: "userEnteredFormat(wrapStrategy,textFormat)" } },
-    rule("date", { type: "DATE_IS_VALID" }),
-    rule("app", { type: "ONE_OF_RANGE", values: [{ userEnteredValue: `=Lists!$B$2:$B$${LIST_ROWS}` }] }),
-    rule("account", { type: "ONE_OF_RANGE", values: [{ userEnteredValue: `=Lists!$A$2:$A$${LIST_ROWS}` }] }),
-    rule("kind", { type: "ONE_OF_LIST", values: KINDS.map((kind) => ({ userEnteredValue: kind })) }),
-    rule("ready", { type: "BOOLEAN" }, true),
     {
       addProtectedRange: {
         protectedRange: {
@@ -108,13 +110,86 @@ function formatRequests() {
         protectedRange: { range: { sheetId: POSTS_SHEET_ID, startRowIndex: 0, endRowIndex: 1 }, description: "AgenticThat finds the columns by these headings.", warningOnly: true },
       },
     },
-    statusColor("Posted", 0.85, 0.95, 0.86),
-    statusColor("Scheduled", 0.87, 0.92, 1),
-    statusColor("Problem", 1, 0.89, 0.87),
-    statusColor("Failed", 1, 0.89, 0.87),
-    statusColor("Removed", 1, 0.95, 0.85),
-    statusColor("Draft", 0.95, 0.95, 0.95),
   ];
+}
+
+const HINTS = {
+  date: "Double-click for a calendar. Empty Date and Time posts as soon as possible.",
+  time: "Pick a time or type one, like 14:30 or 2:30 PM.",
+  app: "Pick the app.",
+  account: "Pick the account to post from.",
+  text: "The post's text (caption).",
+  media: "Pick a photo or video from the Media folder. Upload new ones on AgenticThat's Sheet page.",
+  title: "YouTube video title. Needed for Reddit.",
+  kind: "Optional: Brand, Niche or Personal.",
+  ready: "Tick when the post is done. AgenticThat schedules it.",
+  status: "Filled in by AgenticThat.",
+  link: "Filled in by AgenticThat once it's posted.",
+};
+
+/**
+ * Dropdowns, formats, hints and colours. Applied to new sheets, and again to
+ * older sheets (after removing their colour rules) when SHEET_LOOK_VERSION rises.
+ */
+function lookRequests() {
+  const all = (key) => ({ sheetId: POSTS_SHEET_ID, startRowIndex: 1, startColumnIndex: column(key), endColumnIndex: column(key) + 1 });
+  const row = { sheetId: POSTS_SHEET_ID, startRowIndex: 1, startColumnIndex: 0, endColumnIndex: column("link") + 1 };
+  const rule = (key, condition, strict = false) => ({
+    setDataValidation: { range: all(key), rule: { condition, strict, showCustomUi: true, inputMessage: HINTS[key] } },
+  });
+  const list = (letter, rows = LIST_ROWS) => ({ type: "ONE_OF_RANGE", values: [{ userEnteredValue: `=Lists!$${letter}$2:$${letter}$${rows}` }] });
+  const letter = (key) => columnLetter(column(key));
+  const [ready, status] = [letter("ready"), letter("status")];
+  const color = (ranges, formula, backgroundColor) => ({
+    addConditionalFormatRule: {
+      // Added in reverse priority: each one goes on top.
+      index: 0,
+      rule: { ranges, booleanRule: { condition: { type: "CUSTOM_FORMULA", values: [{ userEnteredValue: formula }] }, format: { backgroundColor } } },
+    },
+  });
+  return [
+    { repeatCell: { range: all("date"), cell: { userEnteredFormat: { numberFormat: { type: "DATE", pattern: "ddd, d mmm yyyy" } } }, fields: "userEnteredFormat.numberFormat" } },
+    { repeatCell: { range: all("time"), cell: { userEnteredFormat: { numberFormat: { type: "TIME", pattern: "h:mm am/pm" } } }, fields: "userEnteredFormat.numberFormat" } },
+    { repeatCell: { range: all("text"), cell: { userEnteredFormat: { wrapStrategy: "WRAP", verticalAlignment: "TOP" } }, fields: "userEnteredFormat(wrapStrategy,verticalAlignment)" } },
+    { repeatCell: { range: all("status"), cell: { userEnteredFormat: { wrapStrategy: "WRAP", textFormat: { foregroundColor: rgb(0.2, 0.2, 0.2) } } }, fields: "userEnteredFormat(wrapStrategy,textFormat)" } },
+    // A hint on each heading, too.
+    {
+      updateCells: {
+        range: { sheetId: POSTS_SHEET_ID, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: SHEET_COLUMNS.length },
+        rows: [{ values: SHEET_COLUMNS.map((item) => ({ note: HINTS[item.key] || "" })) }],
+        fields: "note",
+      },
+    },
+    // A past date gets Google's red warning corner; a calendar opens on double-click.
+    rule("date", { type: "DATE_ON_OR_AFTER", values: [{ relativeDate: "TODAY" }] }),
+    rule("time", list("E", TIME_CHOICES.length + 1)),
+    rule("app", list("B")),
+    rule("account", list("A")),
+    rule("media", list("D")),
+    rule("kind", { type: "ONE_OF_LIST", values: KINDS.map((kind) => ({ userEnteredValue: kind })) }),
+    rule("ready", { type: "BOOLEAN" }, true),
+    // The whole row says where it stands.
+    color([row], `=AND($${ready}2=TRUE,$${status}2="")`, LOOK.ready),
+    color([row], `=LEFT($${status}2,9)="Scheduled"`, LOOK.scheduled),
+    color([row], `=OR(LEFT($${status}2,7)="Problem",LEFT($${status}2,6)="Failed",LEFT($${status}2,7)="Removed")`, LOOK.problem),
+    color([row], `=LEFT($${status}2,6)="Posted"`, LOOK.posted),
+    // Ticked but missing what every post needs.
+    color([all("account")], `=AND($${ready}2=TRUE,LEN($${letter("account")}2)=0)`, LOOK.missing),
+    color([all("text")], `=AND($${ready}2=TRUE,LEN($${letter("text")}2)=0)`, LOOK.missing),
+  ];
+}
+
+/** Gives an older sheet the current look: its colour rules are replaced; widths and protections stay. */
+export async function refreshSheetLook(token, spreadsheetId) {
+  const meta = await call(token, `${SHEETS}/${spreadsheetId}?fields=sheets(properties(sheetId,title,gridProperties(columnCount)),conditionalFormats)`);
+  const posts = (meta.sheets || []).find((sheet) => sheet.properties?.sheetId === POSTS_SHEET_ID);
+  const lists = (meta.sheets || []).find((sheet) => sheet.properties?.sheetId === LISTS_SHEET_ID);
+  if (!posts || !lists) throw googleError("The sheet's Posts or Lists tab is missing.", 409);
+  const removeColors = (posts.conditionalFormats || []).map(() => ({ deleteConditionalFormatRule: { sheetId: POSTS_SHEET_ID, index: 0 } }));
+  const widenLists = (lists.properties.gridProperties?.columnCount || 0) < LIST_COLUMNS
+    ? [{ updateSheetProperties: { properties: { sheetId: LISTS_SHEET_ID, gridProperties: { rowCount: LIST_ROWS, columnCount: LIST_COLUMNS } }, fields: "gridProperties(rowCount,columnCount)" } }]
+    : [];
+  await call(token, `${SHEETS}/${spreadsheetId}:batchUpdate`, { method: "POST", body: { requests: [...removeColors, ...widenLists, ...lookRequests()] } });
 }
 
 /**
@@ -125,7 +200,7 @@ export async function createPostingSheet(token, { companyName, timeZone, locale 
   const name = String(companyName || "My company").replace(/\s+/g, " ").trim().slice(0, 80) || "My company";
   const folder = await createFolder(token, `AgenticThat – ${name}`);
   const media = await createFolder(token, MEDIA_FOLDER_NAME, folder.id);
-  const lists = listValues(accountLabels, apps);
+  const lists = listValues(accountLabels, apps, []);
   const spreadsheet = await call(token, SHEETS, {
     method: "POST",
     body: {
@@ -145,7 +220,7 @@ export async function createPostingSheet(token, { companyName, timeZone, locale 
           data: [{ startRow: 0, startColumn: 0, rowData: instructionRows(timeZone).map(([line], index) => ({ values: [{ ...text(line), ...(index === 0 ? { userEnteredFormat: { textFormat: { bold: true, fontSize: 13 } } } : {}) }] })) }],
         },
         {
-          properties: { sheetId: LISTS_SHEET_ID, title: "Lists", index: 2, hidden: true, gridProperties: { rowCount: LIST_ROWS, columnCount: 3 } },
+          properties: { sheetId: LISTS_SHEET_ID, title: "Lists", index: 2, hidden: true, gridProperties: { rowCount: LIST_ROWS, columnCount: LIST_COLUMNS } },
           data: [{ startRow: 0, startColumn: 0, rowData: lists.map((row) => ({ values: row.map(text) })) }],
         },
       ],
@@ -153,7 +228,7 @@ export async function createPostingSheet(token, { companyName, timeZone, locale 
   });
   await call(token, `${SHEETS}/${spreadsheet.spreadsheetId}:batchUpdate`, {
     method: "POST",
-    body: { requests: [...formatRequests(), { updateDimensionProperties: { range: { sheetId: HELP_SHEET_ID, dimension: "COLUMNS", startIndex: 0, endIndex: 1 }, properties: { pixelSize: 900 }, fields: "pixelSize" } }] },
+    body: { requests: [...layoutRequests(), ...lookRequests(), { updateDimensionProperties: { range: { sheetId: HELP_SHEET_ID, dimension: "COLUMNS", startIndex: 0, endIndex: 1 }, properties: { pixelSize: 900 }, fields: "pixelSize" } }] },
   });
   // Into the company's folder, beside Media.
   try {
@@ -173,14 +248,15 @@ export async function createPostingSheet(token, { companyName, timeZone, locale 
     folderUrl: folder.webViewLink || `https://drive.google.com/drive/folders/${folder.id}`,
     mediaFolderId: media.id,
     mediaFolderUrl: media.webViewLink || `https://drive.google.com/drive/folders/${media.id}`,
+    lookVersion: SHEET_LOOK_VERSION,
   };
 }
 
-/** Rewrites the dropdown lists when the workspace's accounts change. */
-export async function writeLists(token, spreadsheetId, { accountLabels = [], apps = SHEET_APPS }) {
-  const rows = listValues(accountLabels, apps);
-  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:C${LIST_ROWS}`)}:clear`, { method: "POST", body: {} });
-  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:C${rows.length}`)}?valueInputOption=RAW`, { method: "PUT", body: { values: rows } });
+/** Rewrites the dropdown lists when the workspace's accounts or the Media folder's files change. */
+export async function writeLists(token, spreadsheetId, { accountLabels = [], apps = SHEET_APPS, mediaNames = [] }) {
+  const rows = listValues(accountLabels, apps, mediaNames);
+  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:E${LIST_ROWS}`)}:clear`, { method: "POST", body: {} });
+  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:E${rows.length}`)}?valueInputOption=RAW`, { method: "PUT", body: { values: rows } });
 }
 
 // ---------------------------------------------------------------------------
