@@ -64,7 +64,7 @@ export const TIME_CHOICES = Array.from({ length: 96 }, (_, index) => {
 });
 
 /** The look of the sheet: raise it when lookRequests changes, and existing sheets get the new look on their next check. */
-export const SHEET_LOOK_VERSION = 2;
+export const SHEET_LOOK_VERSION = 3;
 const LIST_COLUMNS = 5;
 
 /** The Lists tab (hidden): the Account, App, Kind, Media and Time dropdowns read from it. */
@@ -160,8 +160,8 @@ function lookRequests() {
         fields: "note",
       },
     },
-    // A past date gets Google's red warning corner; a calendar opens on double-click.
-    rule("date", { type: "DATE_ON_OR_AFTER", values: [{ relativeDate: "TODAY" }] }),
+    // A real date opens a calendar on double-click. (Google allows "today" only in colour rules, below.)
+    rule("date", { type: "DATE_IS_VALID" }),
     rule("time", list("E", TIME_CHOICES.length + 1)),
     rule("app", list("B")),
     rule("account", list("A")),
@@ -173,6 +173,8 @@ function lookRequests() {
     color([row], `=LEFT($${status}2,9)="Scheduled"`, LOOK.scheduled),
     color([row], `=OR(LEFT($${status}2,7)="Problem",LEFT($${status}2,6)="Failed",LEFT($${status}2,7)="Removed")`, LOOK.problem),
     color([row], `=LEFT($${status}2,6)="Posted"`, LOOK.posted),
+    // A date that has passed.
+    color([all("date")], `=AND(ISNUMBER($${letter("date")}2),$${letter("date")}2<TODAY())`, LOOK.missing),
     // Ticked but missing what every post needs.
     color([all("account")], `=AND($${ready}2=TRUE,LEN($${letter("account")}2)=0)`, LOOK.missing),
     color([all("text")], `=AND($${ready}2=TRUE,LEN($${letter("text")}2)=0)`, LOOK.missing),

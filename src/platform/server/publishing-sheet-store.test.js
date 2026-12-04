@@ -91,7 +91,7 @@ function fakeWorld() {
     refresh: async () => ({ accessToken: "fresh-token", refreshToken: "", expiresIn: 3600 }),
     createPostingSheet: async (_token, input) => {
       google.created = input;
-      return { spreadsheetId: "sheet1", url: "https://docs.google.com/spreadsheets/d/sheet1", title: "Saffron – Posts", timeZone: input.timeZone, postsSheetId: 101, folderId: "folder", folderUrl: "https://drive.google.com/drive/folders/folder", mediaFolderId: "media", mediaFolderUrl: "https://drive.google.com/drive/folders/media", lookVersion: google.makeOldSheet ? undefined : 2 };
+      return { spreadsheetId: "sheet1", url: "https://docs.google.com/spreadsheets/d/sheet1", title: "Saffron – Posts", timeZone: input.timeZone, postsSheetId: 101, folderId: "folder", folderUrl: "https://drive.google.com/drive/folders/folder", mediaFolderId: "media", mediaFolderUrl: "https://drive.google.com/drive/folders/media", lookVersion: google.makeOldSheet ? undefined : 3 };
     },
     writeLists: async (_token, _id, lists) => { google.lists = lists; },
     refreshSheetLook: async () => { google.lookRefreshed = (google.lookRefreshed || 0) + 1; },
@@ -387,4 +387,18 @@ test("an older sheet gets the new dropdowns and colours once", async (t) => {
   await checkSheet(principal.workspaceId, { force: true });
   await checkSheet(principal.workspaceId, { force: true });
   assert.equal(world.google.lookRefreshed, 1);
+});
+
+test("if Google refuses the new look, the Sheet page says so", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const world = fakeWorld();
+  world.google.makeOldSheet = true;
+  world.google.refreshSheetLook = async () => { throw new Error("Google couldn't do that: Invalid requests[9]."); };
+  sheetTestHooks.use({ publishing: world.publishing, google: world.google, now: () => now });
+  const principal = { workspaceId: "ws_sheet_13", userId: "user_owner", name: "Owner" };
+  await saveSheetsConnection(principal, { email: "owner@example.com", accessToken: "token", refreshToken: "refresh", expiresIn: 3600 });
+  await createPostingSheet(principal, { companyName: "Saffron", timeZone: "Asia/Kolkata" });
+  const result = await checkSheet(principal.workspaceId, { force: true });
+  assert.match(result.lastCheck.warning, /dropdowns and colours couldn't be updated: Google couldn't do that/);
 });

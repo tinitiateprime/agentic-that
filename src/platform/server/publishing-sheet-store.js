@@ -572,10 +572,14 @@ async function runCheck(workspaceId, startedAt) {
   const snapshot = await publishing.snapshot(workspaceId);
 
   // An older sheet gets the current dropdowns, hints and row colours.
+  const lookProblems = [];
   if ((document.sheet.lookVersion || 1) < sheetsApi.SHEET_LOOK_VERSION) {
     await google.refreshSheetLook(token, spreadsheetId)
       .then(() => store.mutate((current) => { if (current.sheet) current.sheet.lookVersion = sheetsApi.SHEET_LOOK_VERSION; }))
-      .catch((error) => console.warn("The sheet's look couldn't be refreshed", message(error, "")));
+      .catch((error) => {
+        console.warn("The sheet's look couldn't be refreshed", message(error, ""));
+        lookProblems.push(`The sheet's dropdowns and colours couldn't be updated: ${message(error, "Google refused it")}`);
+      });
   }
 
   // New or renamed accounts, or new files in the Media folder: refresh the dropdowns.
@@ -587,7 +591,10 @@ async function runCheck(workspaceId, startedAt) {
     const apps = SHEET_APPS.filter((app) => snapshot.accounts.some((account) => account.platform === app));
     await google.writeLists(token, spreadsheetId, { accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS, mediaNames })
       .then(() => store.mutate((current) => { current.accountsKey = accountsKey; }))
-      .catch((error) => console.warn("Sheet dropdowns couldn't be refreshed", message(error, "")));
+      .catch((error) => {
+        console.warn("Sheet dropdowns couldn't be refreshed", message(error, ""));
+        lookProblems.push(`The dropdown lists couldn't be updated: ${message(error, "Google refused it")}`);
+      });
   }
 
   const parsed = readSheetRows(read.values, { accounts: snapshot.accounts, timeZone: read.timeZone, now: clock() });
@@ -701,7 +708,7 @@ async function runCheck(workspaceId, startedAt) {
     mediaWaiting: parsed.rows.filter((row) => row.media && !row.media.record && !row.media.problem).length,
     warning: plan.guarded
       ? "The sheet looks empty, so no posts were cancelled. To cancel posts, untick Ready on their rows."
-      : writeProblem || (parsed.truncated ? `Only the first ${MAX_SHEET_ROWS} rows are read.` : ""),
+      : writeProblem || lookProblems[0] || (parsed.truncated ? `Only the first ${MAX_SHEET_ROWS} rows are read.` : ""),
   };
 }
 
