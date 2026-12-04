@@ -156,6 +156,32 @@ export function photoPrompt(look, scene) {
   return `Candid photo of ${person(look)}, wearing ${look.style || "everyday clothes"}. ${scene} Natural light, realistic, real-life setting, shot on a phone, no text, no watermark.`;
 }
 
+/** Gemini: one of the face options (each a little different). */
+export function geminiFacePrompt(look, index) {
+  const takes = ["", " Slight smile.", " Three-quarter angle.", " Outdoors, soft shade."];
+  return `${facePrompt(look)}${takes[index % takes.length]} A real photograph, not an illustration.`;
+}
+
+/** Gemini: a photo of the person in the reference picture. */
+export function geminiPhotoPrompt(look, scene) {
+  return `The attached photo shows one person. Make a new photo of exactly this same person: the same face, features, skin tone and hair, so anyone would recognise them. ${photoPrompt(look, scene)} A real photograph, not an illustration. Only this one person is the subject.`;
+}
+
+export const PROVIDERS = ["gemini", "higgsfield"];
+export const PROVIDER_LABELS = { gemini: "Gemini", higgsfield: "Higgsfield" };
+
+/** Pictures Gemini made are kept in private storage, named after the draft. */
+export const storedName = (draftId, tag) => `persona-draft-${draftId}-${tag}.jpg`;
+export const STORED = "stored:";
+
+/** Where the page shows a draft's picture. */
+export function imageAddress(draftId, value) {
+  if (!value) return "";
+  return String(value).startsWith(STORED)
+    ? `/api/personas/profiles/${encodeURIComponent(draftId)}/image/${encodeURIComponent(String(value).slice(STORED.length))}`
+    : value;
+}
+
 /** The persona's skill (its "brain") from the profile. */
 export function skillOfProfile(profile) {
   return skillFromAnswers(profile.name, {
@@ -199,12 +225,13 @@ export function profileText(profile) {
 //   photos    the four photos are being made
 //   review    check everything, change the words, then save
 
-export function newDraft({ description, profile, userId, now }) {
+export function newDraft({ description, profile, userId, now, provider = "higgsfield" }) {
   const stamp = new Date(now).toISOString();
   return {
     id: `profile_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
     description: text(description, 400),
     profile,
+    provider: PROVIDERS.includes(provider) ? provider : "higgsfield",
     stage: "faces",
     faces: { round: 1, requestId: "", images: [] },
     faceIndex: null,
@@ -235,7 +262,8 @@ export function editProfile(profile, input) {
 }
 
 export function draftView(draft) {
-  const photos = draft.photos.requests.map((request) => request.images[0] || "").filter(Boolean);
+  const show = (value) => imageAddress(draft.id, value);
+  const photos = draft.photos.requests.map((request) => request.images[0] || "").filter(Boolean).map(show);
   return {
     id: draft.id,
     description: draft.description,
@@ -248,8 +276,9 @@ export function draftView(draft) {
       voice: draft.profile.voice,
       look: draft.profile.look,
     },
-    faces: draft.faces.images,
-    face: draft.faceIndex !== null ? draft.faces.images[draft.faceIndex] || "" : "",
+    provider: draft.provider || "higgsfield",
+    faces: draft.faces.images.map(show),
+    face: draft.faceIndex !== null ? show(draft.faces.images[draft.faceIndex] || "") : "",
     photos,
     photosWanted: draft.photos.requests.length || PHOTO_COUNT,
     error: draft.error,

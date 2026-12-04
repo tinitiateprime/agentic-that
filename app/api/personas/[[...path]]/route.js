@@ -43,6 +43,7 @@ import { withInvitationEmail } from "../../workspace-team/invitation-email";
 import {
   chooseFace,
   discardDraft,
+  draftImage,
   editDraft,
   newFaces,
   profileDraft,
@@ -171,6 +172,11 @@ export async function GET(request, context) {
     // Making a persona from a role: the drafts, and how one is doing.
     if (first === "profiles") {
       const principal = await companyEditor();
+      // A picture Gemini made for a draft.
+      if (second && third === "image" && fourth) {
+        const bytes = await draftImage(principal.workspaceId, second, fourth);
+        return new Response(bytes, { headers: { "content-type": "image/jpeg", "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" } });
+      }
       return Response.json(second ? { draft: await profileDraft(principal.workspaceId, second) } : await profileOverview(principal.workspaceId));
     }
     const { principal, own } = await caller();

@@ -1,6 +1,6 @@
 // Making a persona from a role, per workspace: the AI writes the profile,
-// Higgsfield makes faces to pick from and then four photos of that same
-// person, and on Save the photos and a profile.txt go into the company's
+// Gemini or Higgsfield makes faces to pick from and then four photos of that
+// same person, and on Save the photos and a profile.txt go into the company's
 // Google Drive (AgenticThat – <company>/Personas/<name>/) and the persona is
 // created. Drafts are advanced by the page asking how they're doing.
 
@@ -27,15 +27,27 @@ import {
   skillOfProfile,
   cleanBio,
   bioProblem,
+  geminiFacePrompt,
+  geminiPhotoPrompt,
+  PROVIDER_LABELS,
+  PROVIDERS,
+  STORED,
+  storedName,
 } from "../personas/persona-profile-model.js";
 import { DEFAULT_CADENCE } from "../../../services/publishing/queue-runner/shared/personas.js";
 import * as higgsfield from "./higgsfield-api.js";
+import { asJpeg, generateImage, geminiImagesConfigured } from "./gemini-images.js";
+import { deleteSupabasePublishingMediaObject, readSupabasePublishingMediaObject, storeSupabaseJobArtifact } from "./supabase-job-control.js";
 import { companyDriveFile, companyDriveStatus, saveToCompanyDrive } from "./publishing-sheet-store.js";
 import { attachPersonaProfile, createPersona, personaLooks } from "./personas-store.js";
 
 const DOCUMENT_PREFIX = "platform.persona-profiles.v1";
 /** The page asks every few seconds; Higgsfield is asked at most this often per draft. */
 const CHECK_EVERY_MS = 3_000;
+/** One Gemini picture run per draft at a time; a run that died is taken over after this. */
+const GEMINI_RUN_MS = 75_000;
+/** Gemini being busy is tried again this many times before it's shown. */
+const GEMINI_TRIES = 2;
 
 const stores = new Map();
 const queues = new Map();
@@ -44,6 +56,13 @@ const lastChecked = new Map();
 let deps = {
   writeProfile: geminiJson,
   images: higgsfield,
+  gemini: { configured: geminiImagesConfigured, generate: generateImage, toJpeg: asJpeg },
+  // Gemini's pictures wait in private storage until they're saved to Drive.
+  storage: {
+    put: (workspaceId, fileName, bytes) => storeSupabaseJobArtifact(bytes, { workspaceId, fileName, originalName: fileName, mimeType: "image/jpeg" }),
+    get: (workspaceId, fileName) => readSupabasePublishingMediaObject(workspaceId, fileName),
+    remove: (workspaceId, fileName) => deleteSupabasePublishingMediaObject(workspaceId, fileName),
+  },
   drive: { status: companyDriveStatus, save: saveToCompanyDrive, file: companyDriveFile },
   personas: { create: createPersona, attach: attachPersonaProfile, looks: personaLooks },
 };
@@ -169,6 +188,8 @@ async function writeProfile(workspaceId, description, exceptDraftId) {
 }
 
 async function requestFaces(draft) {
+  // Gemini makes its pictures while the page asks how it's going.
+  if (draft.provider === "gemini") return "";
   return deps.images.generateImages({
     prompt: facePrompt(draft.profile.look),
     aspectRatio: "1:1",
@@ -183,19 +204,30 @@ async function requestFaces(draft) {
 export async function profileOverview(workspaceId) {
   const [document, drive] = await Promise.all([storeFor(workspaceId).read(), deps.drive.status(workspaceId)]);
   return {
-    ready: { ai: profileAiConfigured(), images: deps.images.higgsfieldConfigured(), drive: drive.ready, driveReason: drive.reason },
+    ready: {
+      ai: profileAiConfigured(),
+      images: deps.gemini.configured() || deps.images.higgsfieldConfigured(),
+      providers: PROVIDERS.filter((provider) => (provider === "gemini" ? deps.gemini.configured() : deps.images.higgsfieldConfigured())),
+      drive: drive.ready,
+      driveReason: drive.reason,
+    },
     drafts: document.drafts.map(draftView),
   };
 }
 
 /** Starts a persona from one line about its role. */
-export async function startProfile(principal, { description }) {
+export async function startProfile(principal, { description, provider: wanted }) {
   const role = String(description || "").trim();
   if (role.length < 3) throw new ProfileInputError("Describe the persona's role, e.g. “fitness coach for busy working women”.");
-  if (!deps.images.higgsfieldConfigured()) throw new ProfileInputError("Add the Higgsfield API key to the server first (HIGGSFIELD_API_KEY).", 503);
+  const available = PROVIDERS.filter((item) => (item === "gemini" ? deps.gemini.configured() : deps.images.higgsfieldConfigured()));
+  if (!available.length) throw new ProfileInputError("Add GEMINI_API_KEY or the Higgsfield API key to the server to make photos.", 503);
+  if (wanted && PROVIDERS.includes(wanted) && !available.includes(wanted)) {
+    throw new ProfileInputError(`${PROVIDER_LABELS[wanted]} isn't set up on the server. Choose ${PROVIDER_LABELS[available[0]]}.`, 409);
+  }
+  const provider = available.includes(wanted) ? wanted : available[0];
   const workspaceId = principal.workspaceId;
   const profile = await writeProfile(workspaceId, role, "");
-  const draft = newDraft({ description: role, profile, userId: principal.userId, now: clock() });
+  const draft = newDraft({ description: role, profile, userId: principal.userId, now: clock(), provider });
   draft.faces.requestId = await requestFaces(draft);
   await serialized(workspaceId, () => storeFor(workspaceId).mutate((document) => {
     const now = clock();
@@ -212,7 +244,123 @@ export async function profileDraft(workspaceId, draftId) {
   const key = `${workspaceId}:${draftId}`;
   if (clock() - (lastChecked.get(key) || 0) < CHECK_EVERY_MS) return draftView(draft);
   lastChecked.set(key, clock());
+  if (draft.provider === "gemini") return geminiStep(workspaceId, draftId);
   return serialized(workspaceId, () => advance(workspaceId, draftId));
+}
+
+// ---------------------------------------------------------------------------
+// Gemini: the pictures are made while the page asks, one run per draft at a time.
+
+async function loadImage(workspaceId, value) {
+  if (String(value).startsWith(STORED)) {
+    return { bytes: Buffer.from(await deps.storage.get(workspaceId, String(value).slice(STORED.length))), mimeType: "image/jpeg", extension: ".jpg" };
+  }
+  return deps.images.downloadImage(value);
+}
+
+async function geminiPicture(workspaceId, fileName, input) {
+  const picture = await deps.gemini.toJpeg(await deps.gemini.generate(input));
+  await deps.storage.put(workspaceId, fileName, picture.bytes);
+  return STORED + fileName;
+}
+
+async function geminiStep(workspaceId, draftId) {
+  let claimed = null;
+  await storeFor(workspaceId).mutate((document) => {
+    const draft = document.drafts.find((item) => item.id === draftId);
+    if (!draft || !["faces", "photos"].includes(draft.stage)) return;
+    if (draft.busyUntil && Date.parse(draft.busyUntil) > clock()) return;
+    draft.busyUntil = iso(clock() + GEMINI_RUN_MS);
+    claimed = JSON.parse(JSON.stringify(draft));
+  });
+  if (claimed?.stage === "faces") await geminiFaces(workspaceId, claimed);
+  else if (claimed?.stage === "photos") await geminiPhotos(workspaceId, claimed);
+  return draftView(findDraft(await storeFor(workspaceId).read(), draftId));
+}
+
+async function geminiFaces(workspaceId, draft) {
+  const round = draft.faces.round;
+  const results = await Promise.allSettled(Array.from({ length: FACE_COUNT }, (_, index) => geminiPicture(
+    workspaceId,
+    storedName(draft.id, `face-${round}-${index + 1}`),
+    { prompt: geminiFacePrompt(draft.profile.look, index), aspectRatio: "1:1" },
+  )));
+  const images = results.filter((result) => result.status === "fulfilled").map((result) => result.value);
+  const failures = results.filter((result) => result.status === "rejected").map((result) => result.reason);
+  await changeDraft(workspaceId, draft.id, (current) => {
+    current.busyUntil = null;
+    if (current.stage !== "faces" || current.faces.round !== round) return;
+    if (!images.length && failures.every((error) => error?.retry) && (current.tries || 0) < GEMINI_TRIES) {
+      current.tries = (current.tries || 0) + 1;
+      current.error = `${message(failures[0], "Gemini is busy.")}`;
+      return;
+    }
+    current.tries = 0;
+    current.faces.images = images;
+    current.stage = "pick";
+    current.error = images.length ? "" : `${message(failures[0], "Gemini couldn't make the faces.")} Ask for new faces.`;
+  });
+}
+
+async function geminiPhotos(workspaceId, draft) {
+  const round = draft.photos.round;
+  let face;
+  try {
+    face = await loadImage(workspaceId, draft.faces.images[draft.faceIndex]);
+  } catch {
+    await changeDraft(workspaceId, draft.id, (current) => {
+      current.busyUntil = null;
+      current.stage = "pick";
+      current.error = "The chosen face couldn't be read back. Pick it again, or ask for new faces.";
+    });
+    return;
+  }
+  const outcomes = await Promise.all(draft.photos.requests.map(async (request, index) => {
+    if (request.done) return { request };
+    try {
+      const image = await geminiPicture(workspaceId, storedName(draft.id, `photo-${round}-${index + 1}`), {
+        prompt: geminiPhotoPrompt(draft.profile.look, request.scene),
+        aspectRatio: "3:4",
+        reference: face,
+      });
+      return { request: { ...request, done: true, images: [image] } };
+    } catch (error) {
+      return { request, error };
+    }
+  }));
+  await changeDraft(workspaceId, draft.id, (current) => {
+    current.busyUntil = null;
+    if (current.stage !== "photos" || current.photos.round !== round) return;
+    const failed = outcomes.filter((outcome) => outcome.error);
+    const tryAgain = failed.length > 0 && failed.every((outcome) => outcome.error.retry) && (current.tries || 0) < GEMINI_TRIES;
+    current.tries = tryAgain ? (current.tries || 0) + 1 : 0;
+    current.photos.requests = outcomes.map((outcome) => (outcome.error && !tryAgain ? { ...outcome.request, done: true, images: [] } : outcome.request));
+    const requests = current.photos.requests;
+    if (requests.every((request) => request.done)) {
+      current.stage = "review";
+      const made = requests.filter((request) => request.images.length).length;
+      const why = failed[0] ? ` (${message(failed[0].error, "Gemini refused")})` : "";
+      current.error = made === 0 ? `The photos couldn't be made${why}. Press Make new photos.`
+        : made < requests.length ? `${requests.length - made} photo${requests.length - made === 1 ? "" : "s"} couldn't be made${why}. Press Make new photos for a fresh set, or save these.` : "";
+    } else {
+      current.error = tryAgain ? message(failed[0].error, "Gemini is busy. Trying again.") : "";
+    }
+  });
+}
+
+/** A picture Gemini made for a draft, for the page to show. */
+export async function draftImage(workspaceId, draftId, fileName) {
+  const draft = findDraft(await storeFor(workspaceId).read(), draftId);
+  if (!String(fileName).startsWith(storedName(draft.id, "").replace(/\.jpg$/, ""))) throw new ProfileInputError("This picture isn't part of this draft.", 404);
+  return deps.storage.get(workspaceId, fileName);
+}
+
+/** Removes a draft's stored pictures (best effort; Drive keeps the saved ones). */
+async function forgetPictures(workspaceId, draft) {
+  const names = [...draft.faces.images, ...draft.photos.requests.flatMap((request) => request.images)]
+    .filter((value) => String(value).startsWith(STORED))
+    .map((value) => String(value).slice(STORED.length));
+  await Promise.allSettled(names.map((name) => deps.storage.remove(workspaceId, name)));
 }
 
 async function advance(workspaceId, draftId) {
@@ -273,6 +421,9 @@ async function advance(workspaceId, draftId) {
 }
 
 async function photoRequests(draft) {
+  if (draft.provider === "gemini") {
+    return draft.profile.scenes.slice(0, PHOTO_COUNT).map((scene) => ({ scene, requestId: "", done: false, images: [] }));
+  }
   return Promise.all(draft.profile.scenes.slice(0, PHOTO_COUNT).map(async (scene, index) => ({
     scene,
     requestId: await deps.images.generateImages({
@@ -297,7 +448,12 @@ export async function chooseFace(principal, draftId, index) {
     if (!url) throw new ProfileInputError("Pick one of the faces.");
     if (!["pick", "review"].includes(draft.stage)) throw new ProfileInputError("Wait until the pictures are ready.", 409);
     // The same face again: just make new photos of them.
-    if (draft.stage === "review" && draft.faceIndex === choice && draft.character?.id) return makePhotos(workspaceId, draft);
+    if (draft.stage === "review" && draft.faceIndex === choice && (draft.character?.id || draft.provider === "gemini")) return makePhotos(workspaceId, draft);
+    // Gemini uses the face itself for every photo: nothing to learn.
+    if (draft.provider === "gemini") {
+      await changeDraft(workspaceId, draftId, (current) => { current.faceIndex = choice; });
+      return makePhotos(workspaceId, findDraft(await storeFor(workspaceId).read(), draftId));
+    }
     const characterId = await deps.images.createCharacter({ name: `${draft.profile.name} ${draft.id.slice(-6)}`, imageUrls: [url] });
     await changeDraft(workspaceId, draftId, (current) => {
       current.faceIndex = choice;
@@ -317,6 +473,8 @@ async function makePhotos(workspaceId, draft) {
     current.stage = "photos";
     current.photos = { round, requests, startedAt: iso(clock()) };
     current.error = "";
+    current.tries = 0;
+    current.busyUntil = null;
   });
   return draftView(findDraft(await storeFor(workspaceId).read(), draft.id));
 }
@@ -326,7 +484,7 @@ export async function redoPhotos(principal, draftId) {
   const workspaceId = principal.workspaceId;
   return serialized(workspaceId, async () => {
     const draft = findDraft(await storeFor(workspaceId).read(), draftId);
-    if (draft.stage !== "review" || !draft.character?.id) throw new ProfileInputError("Wait until the photos are ready.", 409);
+    if (draft.stage !== "review" || (!draft.character?.id && draft.provider !== "gemini") || draft.faceIndex === null) throw new ProfileInputError("Wait until the photos are ready.", 409);
     return makePhotos(workspaceId, draft);
   });
 }
@@ -346,6 +504,8 @@ export async function newFaces(principal, draftId) {
       current.photos = { round: current.photos.round, requests: [] };
       current.stage = "faces";
       current.error = "";
+      current.tries = 0;
+      current.busyUntil = null;
     });
     return draftView(findDraft(await storeFor(workspaceId).read(), draftId));
   });
@@ -363,6 +523,8 @@ export async function editDraft(principal, draftId, input) {
 }
 
 export async function discardDraft(principal, draftId) {
+  const draft = (await storeFor(principal.workspaceId).read()).drafts.find((item) => item.id === draftId);
+  if (draft) await forgetPictures(principal.workspaceId, draft);
   await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
     document.drafts = document.drafts.filter((draft) => draft.id !== draftId);
   }));
@@ -388,7 +550,7 @@ export async function saveDraft(principal, draftId, { timeZone } = {}) {
     if (!drive.ready) throw new ProfileInputError(drive.reason, 409);
 
     const name = fileSafe(draft.profile.name);
-    const downloads = await Promise.all([face, ...photos].map((url) => deps.images.downloadImage(url)));
+    const downloads = await Promise.all([face, ...photos].map((value) => loadImage(workspaceId, value)));
     const files = downloads.map((image, index) => ({
       name: index === 0 ? `${name} - profile photo${image.extension}` : `${name} - photo ${index}${image.extension}`,
       mimeType: image.mimeType,
@@ -409,6 +571,7 @@ export async function saveDraft(principal, draftId, { timeZone } = {}) {
     await storeFor(workspaceId).mutate((document) => {
       document.drafts = document.drafts.filter((item) => item.id !== draftId);
     });
+    await forgetPictures(workspaceId, draft);
     return { persona: view, folderUrl: saved.folderUrl };
   });
 }

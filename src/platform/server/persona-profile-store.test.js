@@ -242,3 +242,99 @@ test("saving waits for Google Drive, and a taken name is refused before anything
   await discardDraft(principal, draft.id);
   assert.equal((await profileOverview(principal.workspaceId)).drafts.length, 0);
 });
+
+function geminiFakes(world, { failFirst = 0, refuse = false } = {}) {
+  const stored = new Map();
+  const made = [];
+  let failures = failFirst;
+  return {
+    stored,
+    made,
+    hooks: {
+      gemini: {
+        configured: () => true,
+        generate: async (input) => {
+          if (refuse) throw Object.assign(new Error("Gemini didn't allow this picture."), { retry: false });
+          if (failures > 0) {
+            failures -= 1;
+            throw Object.assign(new Error("Gemini is busy. Trying again shortly."), { retry: true });
+          }
+          made.push(input);
+          return { bytes: Buffer.from(`png:${made.length}`), mimeType: "image/png" };
+        },
+        toJpeg: async (picture) => ({ bytes: Buffer.from(`jpg:${picture.bytes}`), mimeType: "image/jpeg" }),
+      },
+      storage: {
+        put: async (workspaceId, name, bytes) => { stored.set(name, bytes); },
+        get: async (workspaceId, name) => {
+          if (!stored.has(name)) throw new Error("missing");
+          return stored.get(name);
+        },
+        remove: async (workspaceId, name) => { stored.delete(name); },
+      },
+    },
+  };
+}
+
+test("with Gemini: faces, then photos of the chosen face, stored privately, then saved to Drive", async () => {
+  const world = fakeWorld();
+  const gemini = geminiFakes(world);
+  profileTestHooks.use(gemini.hooks, () => now);
+  const principal = { workspaceId: "ws_profile_g1", userId: "user_1" };
+  const { draftImage } = await import("./persona-profile-store.js");
+
+  let draft = await startProfile(principal, { description: "Career counsellor", provider: "gemini" });
+  assert.equal(draft.provider, "gemini");
+  assert.equal(draft.stage, "faces");
+  assert.equal(world.calls.generate.length, 0, "Higgsfield isn't used");
+
+  later();
+  draft = await profileDraft(principal.workspaceId, draft.id);
+  assert.equal(draft.stage, "pick");
+  assert.equal(draft.faces.length, 4);
+  assert.match(draft.faces[0], new RegExp(`^/api/personas/profiles/${draft.id}/image/persona-draft-${draft.id}-face-1-1\.jpg$`));
+
+  draft = await chooseFace(principal, draft.id, 1);
+  assert.equal(draft.stage, "photos", "no face learning with Gemini");
+  later();
+  draft = await profileDraft(principal.workspaceId, draft.id);
+  assert.equal(draft.stage, "review");
+  assert.equal(draft.photos.length, 4);
+  const photoCalls = gemini.made.slice(4);
+  assert.ok(photoCalls.every((call) => call.aspectRatio === "3:4" && String(call.reference.bytes) === "jpg:png:2"), "every photo uses the chosen face");
+  assert.match(photoCalls[0].prompt, /exactly this same person/);
+
+  const picture = await draftImage(principal.workspaceId, draft.id, `persona-draft-${draft.id}-photo-1-1.jpg`);
+  assert.ok(picture.length > 0);
+  await assert.rejects(draftImage(principal.workspaceId, draft.id, "persona-draft-other-face-1-1.jpg"), /isn't part of this draft/);
+
+  await saveDraft(principal, draft.id, { timeZone: "Asia/Kolkata" });
+  assert.equal(String(world.calls.saved[0].files[0].bytes), "jpg:png:2");
+  assert.equal(world.calls.saved[0].files[0].name, "Riya Sharma - profile photo.jpg");
+  assert.equal(gemini.stored.size, 0, "stored pictures are removed once they're in Drive");
+});
+
+test("with Gemini: busy is tried again, a refusal is shown", async () => {
+  const world = fakeWorld();
+  const busy = geminiFakes(world, { failFirst: 4 });
+  profileTestHooks.use(busy.hooks, () => now);
+  const principal = { workspaceId: "ws_profile_g2", userId: "user_1" };
+  let draft = await startProfile(principal, { description: "Chef" });
+  assert.equal(draft.provider, "gemini", "Gemini is the default when it's set up");
+  later();
+  draft = await profileDraft(principal.workspaceId, draft.id);
+  assert.equal(draft.stage, "faces");
+  assert.match(draft.error, /busy/);
+  later();
+  draft = await profileDraft(principal.workspaceId, draft.id);
+  assert.equal(draft.stage, "pick");
+  assert.equal(draft.error, "");
+
+  const refused = geminiFakes(world, { refuse: true });
+  profileTestHooks.use(refused.hooks, () => now);
+  const other = await startProfile({ workspaceId: "ws_profile_g3", userId: "user_1" }, { description: "Chef" });
+  later();
+  const after = await profileDraft("ws_profile_g3", other.id);
+  assert.equal(after.stage, "pick");
+  assert.match(after.error, /didn't allow this picture\. Ask for new faces\./);
+});

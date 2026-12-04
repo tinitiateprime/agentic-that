@@ -1,7 +1,7 @@
 "use client";
 
 // Personas → Create from a role. One line about the role in; the AI writes the
-// profile, Higgsfield makes faces to pick from and four photos of that same
+// profile, Gemini or Higgsfield makes faces to pick from and four photos of that same
 // person; on Save they go to the company's Google Drive and the persona is made.
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -33,6 +33,7 @@ function browserTimeZone() {
 
 const WORKING = {
   faces: "Making 4 faces to pick from. About a minute…",
+  // Gemini uses the chosen face directly; Higgsfield learns it first.
   learning: "Learning this face, so every photo is the same person. This takes a few minutes; you can leave this page and come back.",
   photos: "Making 4 photos of them…",
 };
@@ -41,6 +42,7 @@ export default function PersonaProfileMaker({ onCancel, onCreated }) {
   const [overview, setOverview] = useState(null);
   const [draft, setDraft] = useState(null);
   const [description, setDescription] = useState("");
+  const [provider, setProvider] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
 
@@ -82,6 +84,9 @@ export default function PersonaProfileMaker({ onCancel, onCreated }) {
   }, [draftId, working]);
 
   const ready = overview?.ready;
+  const providers = ready?.providers || [];
+  const chosen = providers.includes(provider) ? provider : providers[0] || "";
+  const start = () => act("start", () => api("", { method: "POST", body: { description, provider: chosen } }));
   const blocked = ready && (!ready.ai || !ready.images);
 
   return (
@@ -95,7 +100,7 @@ export default function PersonaProfileMaker({ onCancel, onCreated }) {
       </div>
       <div className={cx(styles.panelBody, styles.form)}>
         {error && <p className={cx(styles.message, styles.bad)} role="alert">{error}</p>}
-        {ready && !ready.images && <p className={cx(styles.notice, styles.warn)}><AlertTriangle size={16} /><span>Add the Higgsfield API key to the server (HIGGSFIELD_API_KEY) to make photos.</span></p>}
+        {ready && !ready.images && <p className={cx(styles.notice, styles.warn)}><AlertTriangle size={16} /><span>Add GEMINI_API_KEY or the Higgsfield API key (HIGGSFIELD_API_KEY) to the server to make photos.</span></p>}
         {ready && !ready.ai && <p className={cx(styles.notice, styles.warn)}><AlertTriangle size={16} /><span>Add GEMINI_API_KEY to the server so the AI can write the profile.</span></p>}
         {ready && !ready.drive && <p className={styles.notice}><AlertTriangle size={16} /><span>{ready.driveReason} You can start now and save when that&apos;s done.</span></p>}
 
@@ -106,9 +111,14 @@ export default function PersonaProfileMaker({ onCancel, onCreated }) {
               <div className={styles.describeRow}>
                 <input value={description} maxLength={400} autoFocus placeholder="e.g. Fitness influencer for busy working women in India"
                   onChange={(event) => setDescription(event.target.value)}
-                  onKeyDown={(event) => { if (event.key === "Enter" && description.trim().length > 2 && !busy && !blocked) void act("start", () => api("", { method: "POST", body: { description } })); }} />
+                  onKeyDown={(event) => { if (event.key === "Enter" && description.trim().length > 2 && !busy && !blocked) void start(); }} />
+                {providers.length > 1 && (
+                  <select aria-label="Photos made with" value={chosen} onChange={(event) => setProvider(event.target.value)} style={{ width: "auto" }}>
+                    {providers.map((item) => <option key={item} value={item}>Photos: {item === "gemini" ? "Gemini" : "Higgsfield"}</option>)}
+                  </select>
+                )}
                 <button type="button" className={styles.primary} disabled={Boolean(busy) || blocked || description.trim().length < 3}
-                  onClick={() => void act("start", () => api("", { method: "POST", body: { description } }))}>
+                  onClick={() => void start()}>
                   {busy === "start" ? <Loader2 className={styles.spin} size={15} /> : <Sparkles size={15} />}Create persona
                 </button>
               </div>
@@ -169,7 +179,7 @@ function Draft({ draft, busy, act, canSave, onCreated, onDiscarded }) {
         <div>
           <h3>{draft.profile.name}</h3>
           <p>{draft.profile.bio}</p>
-          <small className={styles.note}>{draft.description}</small>
+          <small className={styles.note}>{draft.description} · photos by {draft.provider === "gemini" ? "Gemini" : "Higgsfield"}</small>
         </div>
       </div>
 
