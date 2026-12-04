@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { accessErrorResponse, assertPrincipalCapability, authorizeApiAccess, getCurrentPrincipal } from "@platform/server/access-control";
 import { phoneFrontDeskIntegrationsEnabled } from "@platform/server/phone-front-desk-store";
-import { exchangeGoogleCode, publicSiteOrigin, saveGoogleConnection } from "@platform/server/phone-front-desk-google";
+import { exchangeGoogleCode, publicSiteOrigin, saveGoogleConnection, trustedSiteOrigin } from "@platform/server/phone-front-desk-google";
 import { saveSheetsConnection } from "@platform/server/publishing-sheet-store";
 
 export const dynamic = "force-dynamic";
@@ -40,8 +40,10 @@ function siteOrigin(request) {
 }
 
 /** Back to Publishing → Google Sheet after connecting Google there. */
-function finishSheets(request, outcome) {
-  const url = new URL("/publishing/sheet", siteOrigin(request));
+function finishSheets(request, outcome, site = "") {
+  let origin;
+  try { origin = trustedSiteOrigin(site, request.url); } catch { origin = siteOrigin(request); }
+  const url = new URL("/publishing/sheet", origin);
   url.searchParams.set("google", outcome);
   return new Response(null, {
     status: 302,
@@ -55,6 +57,8 @@ function finishSheets(request, outcome) {
 
 /** Publishing → Google Sheet shares this Google callback address; its own cookie marks it. */
 async function sheetsCallback(request, raw) {
+  let site = "";
+  try { site = String(JSON.parse(Buffer.from(raw, "base64url").toString("utf8")).site || ""); } catch { site = ""; }
   try {
     const actor = await assertPrincipalCapability(
       await assertPrincipalCapability(await assertPrincipalCapability(await getCurrentPrincipal(), "publishing.view"), "publishing.content.create"),
@@ -62,19 +66,19 @@ async function sheetsCallback(request, raw) {
     );
     let pending;
     try { pending = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")); }
-    catch { return finishSheets(request, "expired"); }
+    catch { return finishSheets(request, "expired", site); }
     const query = new URL(request.url).searchParams;
     if (!sameSecret(pending.state, query.get("state")) || pending.workspaceId !== actor.workspaceId || pending.userId !== actor.userId) {
-      return finishSheets(request, "expired");
+      return finishSheets(request, "expired", site);
     }
-    if (query.get("error")) return finishSheets(request, "denied");
-    const grant = await exchangeGoogleCode("sheets", query.get("code"), pending.verifier, request.url);
+    if (query.get("error")) return finishSheets(request, "denied", site);
+    const grant = await exchangeGoogleCode("sheets", query.get("code"), pending.verifier, request.url, site);
     await saveSheetsConnection(actor, grant);
-    return finishSheets(request, "connected");
+    return finishSheets(request, "connected", site);
   } catch (error) {
     try { return accessErrorResponse(error); } catch {
       console.error("Google Sheet connection failed", { status: Number(error?.status) || 500, message: error instanceof Error ? error.message : "Unknown error" });
-      return finishSheets(request, "failed");
+      return finishSheets(request, "failed", site);
     }
   }
 }

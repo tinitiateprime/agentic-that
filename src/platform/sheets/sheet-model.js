@@ -155,6 +155,16 @@ export function driveFileId(value) {
   return match ? match[1] : "";
 }
 
+/**
+ * A browser language ("en-IN") as a Google Sheets locale ("en_IN"), so dates
+ * typed in the sheet are read the person's way (India: day/month). "" if unusable.
+ */
+export function sheetLocale(language) {
+  const match = /^([a-z]{2,3})(?:[-_]([A-Za-z]{2}))?(?:[-_].*)?$/.exec(String(language || "").trim());
+  if (!match) return "";
+  return match[2] ? `${match[1]}_${match[2].toUpperCase()}` : match[1];
+}
+
 export function newRowId(random = randomBytes) {
   return `r${random(5).toString("hex")}`;
 }
@@ -345,7 +355,8 @@ export function planSheet(rows, { state = {}, uploadsById = new Map(), now = Dat
     if (row.at && Date.parse(row.at) <= now + GRACE_MS) {
       // An unchanged waiting post whose time came stays as it is; a new or changed one needs a future time.
       cancel();
-      notes.set(row.rowId, { kind: "problem", message: "This date and time has passed. Pick a later time (or empty Date and Time to post now)." });
+      const read = row.date && row.time ? `It reads as ${displayDate(row.date)}, ${displayTime(row.time)}, which` : "This date and time";
+      notes.set(row.rowId, { kind: "problem", message: `${read} has passed. Write a later date and time, like 2026-12-25 and 14:30 (or empty both to post now).` });
       continue;
     }
     const sameTarget = upload?.status === "queued" && upload.accountId === row.accountId

@@ -125,7 +125,7 @@ async function setUp(workspaceId) {
   sheetTestHooks.use({ publishing: world.publishing, google: world.google, now: () => now });
   const principal = { workspaceId, userId: "user_owner", name: "Owner" };
   await saveSheetsConnection(principal, { email: "owner@example.com", accessToken: "token", refreshToken: "refresh", expiresIn: 3600 });
-  await createPostingSheet(principal, { companyName: "Saffron", timeZone: "Asia/Kolkata" });
+  await createPostingSheet(principal, { companyName: "Saffron", timeZone: "Asia/Kolkata", language: "en-IN" });
   return { world, principal };
 }
 
@@ -134,6 +134,7 @@ test("connect, make the sheet, and a Ready row is scheduled with its status writ
   Date.now = () => now;
   const { world, principal } = await setUp("ws_sheet_1");
   assert.equal(world.google.created.timeZone, "Asia/Kolkata");
+  assert.equal(world.google.created.locale, "en_IN", "dates typed in the sheet are read day first in India");
   assert.deepEqual(world.google.created.accountLabels, ["Saffron Table (X)", "Saffron Table (Instagram)"]);
   world.grid.push(row(), row({ ready: false, text: "Not yet" }));
 

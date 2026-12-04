@@ -55,6 +55,11 @@ test("Google OAuth calendar and mail use separate least-privilege scopes and PKC
     process.env.PLATFORM_PUBLIC_URL = configured;
   }
   assert.equal(createGoogleAuthorization("sheets", "https://localhost:3000/x").url.includes(encodeURIComponent("drive.file")), true);
+  // Google sends the person back to the address they started on, if it's one of this site's.
+  assert.equal(googleRedirectUri("https://localhost:3000/x", "https://www.agenticthat.com"), "https://www.agenticthat.com/api/phone-front-desk/google/callback");
+  assert.equal(googleRedirectUri("https://localhost:3000/x", "https://agenticthat.com"), "https://agenticthat.com/api/phone-front-desk/google/callback");
+  assert.equal(googleRedirectUri("https://localhost:3000/x", "https://evil.example"), "https://agenticthat.com/api/phone-front-desk/google/callback");
+  assert.equal(googleRedirectUri("https://localhost:3000/x", "http://www.agenticthat.com"), "https://agenticthat.com/api/phone-front-desk/google/callback");
 }));
 
 test("Google OAuth tokens are encrypted and tampering is rejected", async () => withGoogleEnvironment(() => {

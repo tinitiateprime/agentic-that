@@ -67,10 +67,29 @@ export function publicSiteOrigin(requestUrl) {
   throw connectionError("Set PLATFORM_PUBLIC_URL before connecting Google.");
 }
 
-export function googleRedirectUri(requestUrl) {
+/**
+ * The address the person is on, when it's one this site answers to (the
+ * configured public URL, or agenticthat.com with and without www); else the
+ * configured public URL. Google must send them back to the same address,
+ * because the browser keeps the sign-in cookie per address.
+ */
+export function trustedSiteOrigin(candidate, requestUrl) {
+  const fallback = publicSiteOrigin(requestUrl);
+  let wanted;
+  try { wanted = new URL(String(candidate || "")); } catch { return fallback; }
+  const base = new URL(fallback);
+  const hosts = new Set([base.host]);
+  if (base.hostname === "agenticthat.com" || base.hostname === "www.agenticthat.com") {
+    hosts.add("agenticthat.com");
+    hosts.add("www.agenticthat.com");
+  }
+  return wanted.protocol === base.protocol && hosts.has(wanted.host) && !wanted.username && !wanted.password ? wanted.origin : fallback;
+}
+
+export function googleRedirectUri(requestUrl, siteOrigin = "") {
   const explicit = String(process.env.GOOGLE_OAUTH_REDIRECT_URI || "").trim();
   if (explicit) return explicit;
-  return new URL("/api/phone-front-desk/google/callback", publicSiteOrigin(requestUrl)).toString();
+  return new URL("/api/phone-front-desk/google/callback", siteOrigin ? trustedSiteOrigin(siteOrigin, requestUrl) : publicSiteOrigin(requestUrl)).toString();
 }
 
 function encryptionKey() {
@@ -111,7 +130,7 @@ function tableKind(kind) {
   return kind;
 }
 
-export function createGoogleAuthorization(kind, requestUrl) {
+export function createGoogleAuthorization(kind, requestUrl, siteOrigin = "") {
   validKind(kind);
   const { clientId } = requireConfiguration();
   const state = crypto.randomBytes(32).toString("base64url");
@@ -120,7 +139,7 @@ export function createGoogleAuthorization(kind, requestUrl) {
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: googleRedirectUri(requestUrl),
+    redirect_uri: googleRedirectUri(requestUrl, siteOrigin),
     response_type: "code",
     access_type: "offline",
     include_granted_scopes: "true",
@@ -148,13 +167,13 @@ async function googleFetch(url, { method = "GET", token, body, form } = {}) {
   return { response, data };
 }
 
-export async function exchangeGoogleCode(kind, code, verifier, requestUrl) {
+export async function exchangeGoogleCode(kind, code, verifier, requestUrl, siteOrigin = "") {
   validKind(kind);
   const { clientId, clientSecret } = requireConfiguration();
   if (!code || !verifier) throw connectionError("Google connection expired. Please try again.", 400);
   const { response, data } = await googleFetch(TOKEN_URL, {
     method: "POST",
-    form: { code, code_verifier: verifier, client_id: clientId, client_secret: clientSecret, redirect_uri: googleRedirectUri(requestUrl), grant_type: "authorization_code" },
+    form: { code, code_verifier: verifier, client_id: clientId, client_secret: clientSecret, redirect_uri: googleRedirectUri(requestUrl, siteOrigin), grant_type: "authorization_code" },
   });
   if (!response.ok || !data.access_token || !data.refresh_token) {
     throw connectionError("Google did not grant lasting access. Please connect again and approve all permissions.", 502);

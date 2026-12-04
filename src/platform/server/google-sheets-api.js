@@ -121,7 +121,7 @@ function formatRequests() {
  * Makes "AgenticThat – <company>" in the person's Drive with the posting
  * sheet and a Media folder inside it.
  */
-export async function createPostingSheet(token, { companyName, timeZone, accountLabels = [], apps = SHEET_APPS }) {
+export async function createPostingSheet(token, { companyName, timeZone, locale = "", accountLabels = [], apps = SHEET_APPS }) {
   const name = String(companyName || "My company").replace(/\s+/g, " ").trim().slice(0, 80) || "My company";
   const folder = await createFolder(token, `AgenticThat – ${name}`);
   const media = await createFolder(token, MEDIA_FOLDER_NAME, folder.id);
@@ -129,7 +129,8 @@ export async function createPostingSheet(token, { companyName, timeZone, account
   const spreadsheet = await call(token, SHEETS, {
     method: "POST",
     body: {
-      properties: { title: `${name} – Posts`, timeZone },
+      // The locale decides how typed dates are read: en_IN reads 04/12/2026 as 4 December.
+      properties: { title: `${name} – Posts`, timeZone, ...(locale ? { locale } : {}) },
       sheets: [
         {
           properties: { sheetId: POSTS_SHEET_ID, title: "Posts", index: 0, gridProperties: { rowCount: 1000, columnCount: SHEET_COLUMNS.length, frozenRowCount: 1 }, tabColorStyle: { rgbColor: { red: 0.2, green: 0.45, blue: 0.95 } } },

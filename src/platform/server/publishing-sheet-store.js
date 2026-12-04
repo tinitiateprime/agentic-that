@@ -22,6 +22,7 @@ import {
   SHEET_APPS,
   MAX_SHEET_ROWS,
   SheetInputError,
+  sheetLocale,
 } from "../sheets/sheet-model.js";
 import { mediaKindOf, validTimeZone } from "../../../services/publishing/queue-runner/shared/personas.js";
 import * as sheetsApi from "./google-sheets-api.js";
@@ -212,7 +213,7 @@ function accountsKeyOf(labels) {
   return createHash("sha256").update(JSON.stringify([[...labels.values()].sort(), SHEET_APPS])).digest("hex").slice(0, 16);
 }
 
-export async function createPostingSheet(principal, { companyName, timeZone }) {
+export async function createPostingSheet(principal, { companyName, timeZone, language }) {
   const store = storeFor(principal.workspaceId);
   const document = await store.read();
   if (!document.google) throw new SheetInputError("Connect Google first.", 409);
@@ -222,7 +223,7 @@ export async function createPostingSheet(principal, { companyName, timeZone }) {
   const { accounts } = await publishing.snapshot(principal.workspaceId);
   const labels = accountLabels(accounts);
   const apps = SHEET_APPS.filter((app) => accounts.some((account) => account.platform === app));
-  const sheet = await google.createPostingSheet(token, { companyName, timeZone: zone, accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS });
+  const sheet = await google.createPostingSheet(token, { companyName, timeZone: zone, locale: sheetLocale(language), accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS });
   await store.mutate((current) => {
     current.sheet = { ...sheet, createdAt: iso(clock()), createdByUserId: principal.userId };
     current.rows = {};

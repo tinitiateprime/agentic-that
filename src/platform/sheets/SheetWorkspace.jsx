@@ -117,6 +117,12 @@ function Counts({ counts }) {
   );
 }
 
+/** Google's sign-in can't open in a frame: the whole window goes, saying which address to come back to. */
+function connectGoogle(event) {
+  event.preventDefault();
+  window.top.location.href = `${API}/connect?site=${encodeURIComponent(window.location.origin)}`;
+}
+
 export default function SheetWorkspace({ canEdit }) {
   const [overview, setOverview] = useState(null);
   const [busy, setBusy] = useState("");
@@ -183,7 +189,7 @@ export default function SheetWorkspace({ canEdit }) {
 
   const makeSheet = () => run("create", async () => {
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    setOverview(await request("/create", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ timeZone }) }));
+    setOverview(await request("/create", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ timeZone, language: navigator.language }) }));
     setNote({ tone: "good", text: "Your posting sheet is ready in Google Drive. Open it and add your first post." });
   });
 
@@ -264,7 +270,7 @@ export default function SheetWorkspace({ canEdit }) {
                 <small>{google ? `Connected as ${google.email}` : "AgenticThat only sees the sheet and folder it makes for you, and files you allow. Never the rest of your Drive."}</small>
               </div>
               {step === 1 && (canEdit
-                ? <a className={styles.primary} href={`${API}/connect`} target="_top"><FileSpreadsheet size={16} /> Connect Google</a>
+                ? <a className={styles.primary} href={`${API}/connect`} target="_top" onClick={connectGoogle}><FileSpreadsheet size={16} /> Connect Google</a>
                 : <small className={styles.muted}>Ask someone who can schedule posts to connect it.</small>)}
             </li>
             <li className={step === 2 ? styles.current : ""}>
@@ -294,7 +300,7 @@ export default function SheetWorkspace({ canEdit }) {
           {google.problem && (
             <p className={`${styles.note} ${styles.bad}`}>
               <AlertTriangle size={16} /> {google.problem}
-              {canEdit && <a className={styles.secondary} href={`${API}/connect`} target="_top">Connect Google again</a>}
+              {canEdit && <a className={styles.secondary} href={`${API}/connect`} target="_top" onClick={connectGoogle}>Connect Google again</a>}
             </p>
           )}
           <section className={styles.card}>

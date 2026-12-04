@@ -1,5 +1,5 @@
 import { accessErrorResponse, assertPrincipalCapability, getCurrentPrincipal } from "@platform/server/access-control";
-import { createGoogleAuthorization } from "@platform/server/phone-front-desk-google";
+import { createGoogleAuthorization, trustedSiteOrigin } from "@platform/server/phone-front-desk-google";
 import {
   browserGoogleAccess,
   checkSheet,
@@ -64,8 +64,10 @@ export async function GET(request, context) {
     if (first === "connect") {
       // Opened in the whole window (Google's sign-in can't show in a frame).
       const principal = await editor();
-      const authorization = createGoogleAuthorization("sheets", request.url);
-      const cookie = Buffer.from(JSON.stringify({ state: authorization.state, verifier: authorization.verifier, workspaceId: principal.workspaceId, userId: principal.userId })).toString("base64url");
+      // Back to the address they're on (agenticthat.com or www): the cookie below only lives there.
+      const site = trustedSiteOrigin(new URL(request.url).searchParams.get("site"), request.url);
+      const authorization = createGoogleAuthorization("sheets", request.url, site);
+      const cookie = Buffer.from(JSON.stringify({ state: authorization.state, verifier: authorization.verifier, workspaceId: principal.workspaceId, userId: principal.userId, site })).toString("base64url");
       return new Response(null, {
         status: 302,
         headers: {
@@ -90,7 +92,7 @@ export async function POST(request, context) {
     if (first === "create") {
       const principal = await editor();
       const input = await request.json().catch(() => ({}));
-      return Response.json(await createPostingSheet(principal, { companyName: principal.businessName || principal.name, timeZone: input.timeZone }), { status: 201 });
+      return Response.json(await createPostingSheet(principal, { companyName: principal.businessName || principal.name, timeZone: input.timeZone, language: input.language }), { status: 201 });
     }
     if (first === "import") {
       const principal = await editor();

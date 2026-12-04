@@ -12,6 +12,7 @@ import {
   rowsFromExcel,
   sheetCounts,
   SHEET_HEADERS,
+  sheetLocale,
 } from "./sheet-model.js";
 
 const NOW = Date.parse("2026-12-01T00:00:00.000Z");
@@ -209,7 +210,7 @@ test("a failed post waits until the row is changed, then tries again", () => {
 test("past times, duplicates, and posts removed in Publishing are explained", () => {
   const rows = read([row({ rowId: "r88888888", date: "2026-11-20" }), row({ rowId: "r99999999" }), row({ rowId: "raaaaaaaa" })]).rows;
   const plan = planSheet(rows, { now: NOW });
-  assert.match(plan.notes.get("r88888888").message, /has passed/);
+  assert.equal(plan.notes.get("r88888888").message, "It reads as Fri 20 Nov 2026, 9:30 AM, which has passed. Write a later date and time, like 2026-12-25 and 14:30 (or empty both to post now).");
   assert.equal(plan.actions.length, 1);
   assert.match(plan.notes.get("raaaaaaaa").message, /same post as row 3/);
   const fingerprint = plan.actions[0].fingerprint;
@@ -260,4 +261,13 @@ test("an Excel file's posts become sheet rows, unticked", () => {
   assert.deepEqual(rows[0].slice(0, 9), ["2026-12-05", "09:00", "Instagram", "", "Menu day", "menu.jpg", "", "", false]);
   assert.equal(rows[1][1], "18:30");
   assert.throws(() => rowsFromExcel([["a", "b"]]), /heading row/);
+});
+
+test("the sheet reads dates the person's way", () => {
+  assert.equal(sheetLocale("en-IN"), "en_IN");
+  assert.equal(sheetLocale("en-GB"), "en_GB");
+  assert.equal(sheetLocale("hi"), "hi");
+  assert.equal(sheetLocale("en-US-u-ca-gregory"), "en_US");
+  assert.equal(sheetLocale("<script>"), "");
+  assert.equal(sheetLocale(""), "");
 });
