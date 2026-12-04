@@ -95,7 +95,7 @@ export default function PersonaProfileMaker({ onCancel, onCreated }) {
       </div>
       <div className={cx(styles.panelBody, styles.form)}>
         {error && <p className={cx(styles.message, styles.bad)} role="alert">{error}</p>}
-        {ready && !ready.images && <p className={cx(styles.notice, styles.warn)}><AlertTriangle size={16} /><span>Add the Higgsfield API key to the server (HIGGSFIELD_API_KEY_ID and HIGGSFIELD_API_KEY_SECRET) to make photos.</span></p>}
+        {ready && !ready.images && <p className={cx(styles.notice, styles.warn)}><AlertTriangle size={16} /><span>Add the Higgsfield API key to the server (HIGGSFIELD_API_KEY) to make photos.</span></p>}
         {ready && !ready.ai && <p className={cx(styles.notice, styles.warn)}><AlertTriangle size={16} /><span>Add GEMINI_API_KEY to the server so the AI can write the profile.</span></p>}
         {ready && !ready.drive && <p className={styles.notice}><AlertTriangle size={16} /><span>{ready.driveReason} You can start now and save when that&apos;s done.</span></p>}
 

@@ -192,7 +192,7 @@ export async function profileOverview(workspaceId) {
 export async function startProfile(principal, { description }) {
   const role = String(description || "").trim();
   if (role.length < 3) throw new ProfileInputError("Describe the persona's role, e.g. “fitness coach for busy working women”.");
-  if (!deps.images.higgsfieldConfigured()) throw new ProfileInputError("Add the Higgsfield API key to the server first (HIGGSFIELD_API_KEY_ID and HIGGSFIELD_API_KEY_SECRET).", 503);
+  if (!deps.images.higgsfieldConfigured()) throw new ProfileInputError("Add the Higgsfield API key to the server first (HIGGSFIELD_API_KEY).", 503);
   const workspaceId = principal.workspaceId;
   const profile = await writeProfile(workspaceId, role, "");
   const draft = newDraft({ description: role, profile, userId: principal.userId, now: clock() });

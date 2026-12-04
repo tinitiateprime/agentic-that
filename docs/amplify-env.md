@@ -63,6 +63,7 @@ GOOGLE_PICKER_API_KEY=<browser-api-key-restricted-to-picker-api>
 GOOGLE_CLOUD_PROJECT_NUMBER=<google-cloud-project-number>
 
 # Personas → Create from a role (faces and photos; server-only)
+HIGGSFIELD_API_KEY=<higgsfield-api-key>   # or the two below
 HIGGSFIELD_API_KEY_ID=<higgsfield-api-key-id>
 HIGGSFIELD_API_KEY_SECRET=<higgsfield-api-key-secret>
 

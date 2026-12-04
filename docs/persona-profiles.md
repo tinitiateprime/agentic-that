@@ -22,7 +22,7 @@ busy working women in India", and AgenticThat:
 
 ## Needs
 
-- `HIGGSFIELD_API_KEY_ID` and `HIGGSFIELD_API_KEY_SECRET` (server only).
+- `HIGGSFIELD_API_KEY` (the key as Higgsfield shows it), or `HIGGSFIELD_API_KEY_ID` and `HIGGSFIELD_API_KEY_SECRET` (server only).
 - `GEMINI_API_KEY` (already used by Website Studio).
 - Google connected and the posting sheet made on Publishing → Google Sheet:
   the photos are saved in that AgenticThat folder.

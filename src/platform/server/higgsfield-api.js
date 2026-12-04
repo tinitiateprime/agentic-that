@@ -2,7 +2,7 @@
 // Soul ID ("character") trained on the chosen face keeps the same person in
 // every later photo. Requests are queued at Higgsfield and checked later.
 //
-// Keys: HIGGSFIELD_API_KEY_ID and HIGGSFIELD_API_KEY_SECRET (console.higgsfield.ai).
+// Key: HIGGSFIELD_API_KEY, or HIGGSFIELD_API_KEY_ID + HIGGSFIELD_API_KEY_SECRET (console.higgsfield.ai).
 
 const BASE = "https://api.higgsfield.ai";
 const SOUL = "/higgsfield-ai/soul/v2/standard";
@@ -18,10 +18,10 @@ export class HiggsfieldError extends Error {
 function credentials() {
   const id = String(process.env.HIGGSFIELD_API_KEY_ID || "").trim();
   const secret = String(process.env.HIGGSFIELD_API_KEY_SECRET || "").trim();
-  // A single "id:secret" value works too.
-  const joined = String(process.env.HIGGSFIELD_API_KEY || "").trim();
+  // Or one value: the key as Higgsfield shows it ("id:secret", or a single key).
+  const single = String(process.env.HIGGSFIELD_API_KEY || "").trim();
   if (id && secret) return `${id}:${secret}`;
-  return joined.includes(":") ? joined : "";
+  return single;
 }
 
 export function higgsfieldConfigured() {
@@ -30,7 +30,7 @@ export function higgsfieldConfigured() {
 
 async function call(path, { method = "GET", body, idempotencyKey, timeout = 25_000 } = {}) {
   const key = credentials();
-  if (!key) throw new HiggsfieldError("Add the Higgsfield API key (HIGGSFIELD_API_KEY_ID and HIGGSFIELD_API_KEY_SECRET) to the server first.", 503);
+  if (!key) throw new HiggsfieldError("Add the Higgsfield API key (HIGGSFIELD_API_KEY) to the server first.", 503);
   let response;
   try {
     response = await fetch(`${BASE}${path}`, {
