@@ -772,3 +772,36 @@ export async function finishSheetUpload(principal, stagedUploadId, { driveFileId
   });
   return { fileId: file.id, name: file.name };
 }
+
+// ---------------------------------------------------------------------------
+// The company's AgenticThat folder in Google Drive, for other features
+// (persona photos): made with the posting sheet.
+
+/** Whether files can be saved to the company's Drive folder, and why not. */
+export async function companyDriveStatus(workspaceId) {
+  const document = await storeFor(workspaceId).read();
+  if (!document.google) return { ready: false, reason: "Connect Google on Publishing → Google Sheet first. The photos are saved in that Google Drive." };
+  if (!document.sheet?.folderId) return { ready: false, reason: "Make the posting sheet on Publishing → Google Sheet first. The photos go in its AgenticThat folder in Google Drive." };
+  return { ready: true, reason: "", folderUrl: document.sheet.folderUrl || "" };
+}
+
+/**
+ * Saves files into folders under the company's AgenticThat folder,
+ * e.g. ["Personas", "Riya Sharma"]. Returns the last folder and the files.
+ */
+export async function saveToCompanyDrive(workspaceId, folderNames, files) {
+  const status = await companyDriveStatus(workspaceId);
+  if (!status.ready) throw new SheetInputError(status.reason, 409);
+  const document = await storeFor(workspaceId).read();
+  const token = await accessToken(workspaceId);
+  let folder = { id: document.sheet.folderId, url: document.sheet.folderUrl || "" };
+  for (const name of folderNames) folder = await google.ensureFolder(token, name, folder.id);
+  const saved = [];
+  for (const file of files) saved.push(await google.uploadFile(token, { ...file, parentId: folder.id }));
+  return { folderId: folder.id, folderUrl: folder.url, files: saved };
+}
+
+/** A file AgenticThat saved in the company's Drive. */
+export async function companyDriveFile(workspaceId, fileId) {
+  return google.downloadFile(await accessToken(workspaceId), fileId);
+}

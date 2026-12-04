@@ -373,3 +373,49 @@ export async function watchFile(token, fileId, { id, address, token: channelToke
 export async function stopWatch(token, { channelId, resourceId }) {
   await call(token, `${DRIVE}/channels/stop`, { method: "POST", body: { id: channelId, resourceId } }).catch(() => undefined);
 }
+
+// ---------------------------------------------------------------------------
+// Saving files into the company's AgenticThat folder (persona photos, say)
+
+/** The folder called `name` inside `parentId` that AgenticThat made, or a new one. */
+export async function ensureFolder(token, name, parentId) {
+  const url = new URL(`${DRIVE}/files`);
+  const safe = String(name).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  url.searchParams.set("q", `'${parentId}' in parents and name = '${safe}' and mimeType = '${FOLDER_TYPE}' and trashed = false`);
+  url.searchParams.set("fields", "files(id,webViewLink)");
+  const data = await call(token, url.toString());
+  if (data.files?.[0]?.id) return { id: String(data.files[0].id), url: String(data.files[0].webViewLink || "") };
+  const folder = await createFolder(token, name, parentId);
+  return { id: String(folder.id), url: String(folder.webViewLink || "") };
+}
+
+/** Uploads one small file (up to a few MB) into a folder. */
+export async function uploadFile(token, { name, mimeType, parentId, bytes }) {
+  const boundary = `agenticthat${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  const head = Buffer.from(
+    `--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [parentId] })}\r\n`
+    + `--${boundary}\r\ncontent-type: ${mimeType}\r\n\r\n`,
+  );
+  const body = Buffer.concat([head, Buffer.from(bytes), Buffer.from(`\r\n--${boundary}--`)]);
+  let response;
+  try {
+    response = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,webViewLink", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": `multipart/related; boundary=${boundary}` },
+      body,
+      signal: AbortSignal.timeout(60_000),
+    });
+  } catch {
+    throw googleError("Google didn't answer in time. Try again.", 503);
+  }
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) throw googleError("Google access expired or was removed. Connect Google again on the Sheet page.", 401);
+  if (!response.ok) throw googleError(`Google Drive couldn't save ${name}${data?.error?.message ? `: ${String(data.error.message).slice(0, 160)}` : ""}.`, response.status >= 500 ? 503 : 400);
+  return { id: String(data.id), name: String(data.name || name), url: String(data.webViewLink || "") };
+}
+
+/** A whole (small) Drive file. */
+export async function downloadFile(token, fileId) {
+  const response = await call(token, `${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media`, { raw: true, timeout: 30_000 });
+  return { bytes: Buffer.from(await response.arrayBuffer()), mimeType: String(response.headers.get("content-type") || "application/octet-stream").split(";")[0] };
+}

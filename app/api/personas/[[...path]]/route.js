@@ -30,6 +30,7 @@ import {
   personaAccountChoices,
   personaCalendar,
   personaMember,
+  personaProfileFileId,
   releasePersonaHolds,
   requestPersonaFill,
   setCompanyPostPillar,
@@ -39,6 +40,18 @@ import {
   updatePersonaInvitation,
 } from "@platform/server/personas-store";
 import { withInvitationEmail } from "../../workspace-team/invitation-email";
+import {
+  chooseFace,
+  discardDraft,
+  editDraft,
+  newFaces,
+  profileDraft,
+  profileOverview,
+  profilePhoto,
+  redoPhotos,
+  saveDraft,
+  startProfile,
+} from "@platform/server/persona-profile-store";
 
 // Personas. The website manages personas and their schedules; the paired
 // Companion (signed with its pairing token) reads them to write each
@@ -155,6 +168,11 @@ export async function GET(request, context) {
       after(() => checkSheetIfDue(device.workspaceId));
       return Response.json(await companionPersonaState(device.workspaceId));
     }
+    // Making a persona from a role: the drafts, and how one is doing.
+    if (first === "profiles") {
+      const principal = await companyEditor();
+      return Response.json(second ? { draft: await profileDraft(principal.workspaceId, second) } : await profileOverview(principal.workspaceId));
+    }
     const { principal, own } = await caller();
     const canSee = (app) => !app || principalHasAccess(principal, `publishing.${app}`, "view");
     // Personas → Content calendar: only the apps this person's role can see, and a person only their own posts.
@@ -163,6 +181,13 @@ export async function GET(request, context) {
     }
     if (first && own && !own.includes(first)) throw forbidden("This isn't your persona.");
     if (first && second === "media" && third) return publishingMediaResponse(request, await personaMediaRecord(principal.workspaceId, first, third));
+    // The persona's profile photo (0) or photo 1–4, from the company's Google Drive.
+    if (first && second === "photo" && third) {
+      const photo = await profilePhoto(principal.workspaceId, await personaProfileFileId(principal.workspaceId, first, third));
+      return new Response(photo.bytes, {
+        headers: { "content-type": /^image\//.test(photo.mimeType) ? photo.mimeType : "image/jpeg", "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff" },
+      });
+    }
     if (!first) {
       if (own) {
         const personas = (await listPersonaViews(principal.workspaceId)).filter((persona) => own.includes(persona.id));
@@ -194,6 +219,15 @@ export async function POST(request, context) {
       return Response.json(await applyCompanionPersonaChanges(device.workspaceId, second, input));
     }
     const input = await body(request);
+    if (first === "profiles") {
+      const principal = await companyEditor();
+      if (!second) return Response.json({ draft: await startProfile(principal, input) }, { status: 201 });
+      if (third === "face") return Response.json({ draft: await chooseFace(principal, second, input.index) });
+      if (third === "faces") return Response.json({ draft: await newFaces(principal, second) });
+      if (third === "photos") return Response.json({ draft: await redoPhotos(principal, second) });
+      if (third === "save") return Response.json(await saveDraft(principal, second, input), { status: 201 });
+      return Response.json({ message: "Not found." }, { status: 404 });
+    }
     if (!first) {
       const principal = await companyEditor();
       assertAccountAccess(principal, input.accounts);
@@ -238,6 +272,10 @@ export async function PATCH(request, context) {
   try {
     const [personaId, section, rowId, fourth] = await parts(context);
     const input = await body(request);
+    if (personaId === "profiles" && section) {
+      const principal = await companyEditor();
+      return Response.json({ draft: await editDraft(principal, section, input) });
+    }
     // The calendar: label a post made in Publishing, or move it to another day.
     if (personaId === "calendar" && section === "posts" && rowId) {
       const principal = await companyEditor();
@@ -270,6 +308,10 @@ export async function PATCH(request, context) {
 export async function DELETE(request, context) {
   try {
     const [personaId, section, rowId] = await parts(context);
+    if (personaId === "profiles" && section) {
+      const principal = await companyEditor();
+      return Response.json(await discardDraft(principal, section));
+    }
     if (personaId && section === "invite") {
       // Stops the person's login being this persona: a waiting invitation is cancelled.
       const principal = await inviter();

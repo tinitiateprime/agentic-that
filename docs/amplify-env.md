@@ -62,6 +62,10 @@ GOOGLE_OAUTH_CLIENT_SECRET=<google-oauth-web-client-secret>
 GOOGLE_PICKER_API_KEY=<browser-api-key-restricted-to-picker-api>
 GOOGLE_CLOUD_PROJECT_NUMBER=<google-cloud-project-number>
 
+# Personas → Create from a role (faces and photos; server-only)
+HIGGSFIELD_API_KEY_ID=<higgsfield-api-key-id>
+HIGGSFIELD_API_KEY_SECRET=<higgsfield-api-key-secret>
+
 # WhatsApp using the Meta Cloud API
 WA_PROVIDER=meta
 META_API_VERSION=v25.0

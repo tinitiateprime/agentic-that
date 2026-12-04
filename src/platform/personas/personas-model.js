@@ -723,6 +723,18 @@ export function personaView(persona, { uploadsById = new Map(), accountsById = n
     missingApps: Object.keys(persona.cadence || {}).filter((app) => !apps.includes(app)).map(appLabel),
     autoFill: persona.autoFill,
     member: memberView(persona.member),
+    // Made with "Create a persona from a role": photos saved in the company's Google Drive.
+    profile: persona.profile
+      ? {
+        bio: persona.profile.bio || "",
+        about: persona.profile.about || "",
+        topics: persona.profile.topics || [],
+        folderUrl: persona.profile.folderUrl || "",
+        hasPhoto: Boolean(persona.profile.photoFileId),
+        photoCount: (persona.profile.photoFileIds || []).length,
+        savedAt: persona.profile.savedAt || null,
+      }
+      : null,
     pictureApps: pictureAppsOf(persona),
     holdUntil: persona.holdUntil,
     fillRequestedAt: persona.fillRequestedAt,

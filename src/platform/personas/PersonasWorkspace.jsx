@@ -12,6 +12,8 @@ import {
   CalendarDays,
   Check,
   CheckCircle2,
+  ExternalLink,
+  IdCard,
   Loader2,
   Plus,
   Send,
@@ -23,16 +25,13 @@ import {
 } from "lucide-react";
 import {
   APP_LABELS,
-  DEFAULT_CADENCE,
   NEEDS_PICTURE_APPS,
   PERSONA_APPS,
   PLANNABLE_APPS,
-  PERSONA_PRESETS,
   personaFileNames,
-  SKILL_QUESTIONS,
-  skillFromAnswers,
 } from "../../../services/publishing/queue-runner/shared/personas.js";
-import { companionAiStatus, draftPersonaWithAi, openPersonaOnComputer, personaFoldersRoot, syncPersonasNow } from "@platform/social-seo/companion-ai";
+import { companionAiStatus, openPersonaOnComputer, personaFoldersRoot, syncPersonasNow } from "@platform/social-seo/companion-ai";
+import PersonaProfileMaker from "./PersonaProfileMaker";
 import PersonaSchedule from "./PersonaSchedule";
 import styles from "./personas.module.css";
 
@@ -157,7 +156,10 @@ export default function PersonasWorkspace({ canEdit = false, canInvite = false, 
             : "The real people who post for your company. Each has their own voice, accounts and schedule. You only change a post's date, time or app. The posts, file names and status are filled in for you."}</span>
         </div>
         {canEdit && !self && !creating && (
-          <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />Add person</button>
+          <span className={styles.actions}>
+            <button type="button" className={styles.secondary} onClick={() => setCreating("ai")}><Sparkles size={16} />Create from a role</button>
+            <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />Add person</button>
+          </span>
         )}
       </header>
 
@@ -169,14 +171,13 @@ export default function PersonasWorkspace({ canEdit = false, canInvite = false, 
         <div className={styles.panel}><div className={styles.empty}><Loader2 className={styles.spin} size={22} />Loading personas…</div></div>
       ) : creating ? (
         (creating === "ai" ? (
-          <NewPersona
-            accounts={accounts}
+          <PersonaProfileMaker
             onCancel={() => setCreating(false)}
             onCreated={(persona) => {
               replace(persona);
               setSelectedId(persona.id);
               setCreating(false);
-              setTab("schedule");
+              setTab("profile");
             }}
           />
         ) : (
@@ -220,7 +221,10 @@ export default function PersonasWorkspace({ canEdit = false, canInvite = false, 
                 aria-current={persona.id === selectedId}
                 onClick={() => setSelectedId(persona.id)}
               >
-                <strong>{persona.name}</strong>
+                <span className={styles.cardTop}>
+                  {persona.profile?.hasPhoto && <img className={styles.avatar} src={`/api/personas/${encodeURIComponent(persona.id)}/photo/0`} alt="" loading="lazy" />}
+                  <strong>{persona.name}</strong>
+                </span>
                 <small>{persona.linkedApps.length ? persona.linkedApps.map((app) => APP_LABELS[app]).join(", ") : "No accounts linked yet"}</small>
                 <span className={styles.chips}>
                   {persona.counts.scheduled > 0 && <span className={cx(styles.chip, styles.good)}>{persona.counts.scheduled} scheduled</span>}
@@ -327,7 +331,7 @@ function PersonaPanel({ persona, accounts, canEdit, canInvite = false, self = fa
       </div>
 
       {!self && <div className={styles.tabs} role="tablist">
-        {[["schedule", "Posts", CalendarDays], ...(persona.autoFill ? [["brain", "Voice", Brain]] : []), ["settings", "Accounts & settings", Settings2]].map(([id, label, Icon]) => (
+        {[["schedule", "Posts", CalendarDays], ...(persona.profile ? [["profile", "Profile", IdCard]] : []), ...(persona.autoFill ? [["brain", "Voice", Brain]] : []), ["settings", "Accounts & settings", Settings2]].map(([id, label, Icon]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
             <Icon size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />{label}
           </button>
@@ -349,6 +353,8 @@ function PersonaPanel({ persona, accounts, canEdit, canInvite = false, self = fa
           </>
         )}
 
+        {!self && tab === "profile" && persona.profile && <PersonaProfile persona={persona} />}
+
         {!self && tab === "brain" && persona.autoFill && <SkillEditor persona={persona} canEdit={canEdit} busy={busy} run={run} open={open} />}
 
         {!self && tab === "settings" && (
@@ -359,6 +365,38 @@ function PersonaPanel({ persona, accounts, canEdit, canInvite = false, self = fa
         )}
       </div>
     </section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The profile made from a role: photo, bio and photos in Google Drive.
+
+function PersonaProfile({ persona }) {
+  const profile = persona.profile;
+  const photo = (index) => `/api/personas/${encodeURIComponent(persona.id)}/photo/${index}`;
+  return (
+    <div className={styles.form}>
+      <div className={styles.profileHead}>
+        {profile.hasPhoto && <img className={styles.avatarBig} src={photo(0)} alt={`${persona.name}'s profile photo`} />}
+        <div>
+          <h3>{persona.name}</h3>
+          <p>{profile.bio}</p>
+        </div>
+      </div>
+      {profile.about && <p className={styles.where} style={{ marginTop: 0 }}>{profile.about}</p>}
+      {profile.topics.length > 0 && <span className={styles.chips}>{profile.topics.map((topic) => <span key={topic} className={styles.chip}>{topic}</span>)}</span>}
+      {profile.photoCount > 0 && (
+        <div className={styles.photoGrid}>
+          {Array.from({ length: profile.photoCount }, (_, index) => <img key={index} src={photo(index + 1)} alt={`${persona.name}, photo ${index + 1}`} loading="lazy" />)}
+        </div>
+      )}
+      {profile.folderUrl && (
+        <span className={styles.actions}>
+          <a className={styles.secondary} href={profile.folderUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} />Open in Google Drive</a>
+        </span>
+      )}
+      <small className={styles.note}>The profile photo, the photos and a profile.txt with the bio are in your Google Drive, in AgenticThat → Personas → {persona.name}. Use them on the accounts and in posts.</small>
+    </div>
   );
 }
 
@@ -725,184 +763,9 @@ function AddPerson({ accounts, onCancel, onUseAi, onCreated }) {
             </button>
             <button type="button" className={styles.secondary} onClick={onCancel}>Cancel</button>
           </span>
-          <button type="button" className={styles.ghost} onClick={onUseAi}><Sparkles size={15} />Let AI write their posts instead</button>
+          <button type="button" className={styles.ghost} onClick={onUseAi}><Sparkles size={15} />Create a persona from a role instead</button>
         </div>
       </div>
     </section>
   );
 }
-
-// ---------------------------------------------------------------------------
-// A new persona whose posts the AI writes (optional, for later)
-
-function NewPersona({ accounts, onCancel, onCreated }) {
-  const [presetId, setPresetId] = useState("describe");
-  const [description, setDescription] = useState("");
-  const [drafted, setDrafted] = useState(false);
-  const [drafting, setDrafting] = useState(false);
-  const [name, setName] = useState("");
-  const [answers, setAnswers] = useState({});
-  const [cadence, setCadence] = useState(DEFAULT_CADENCE);
-  const [links, setLinks] = useState({});
-  const [holdFirstWeek, setHoldFirstWeek] = useState(true);
-  const [consent, setConsent] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  const choose = (id) => {
-    setPresetId(id);
-    setError("");
-    const chosen = PERSONA_PRESETS.find((item) => item.id === id);
-    if (chosen) {
-      setName(chosen.name);
-      setAnswers(chosen.answers);
-      setCadence(chosen.cadence);
-    } else {
-      setName("");
-      setAnswers({});
-      setCadence(DEFAULT_CADENCE);
-      setDrafted(false);
-    }
-  };
-
-  /** One line in, a whole persona out: the Companion's AI drafts the answers and the plan. */
-  const draft = async () => {
-    setDrafting(true);
-    setError("");
-    try {
-      const result = await draftPersonaWithAi(description);
-      setName(result.draft.name);
-      setAnswers(result.draft.answers);
-      setCadence(result.draft.cadence);
-      setDrafted(true);
-    } catch (failure) {
-      setError(/fetch|network|abort/i.test(failure.message)
-        ? "Open the AgenticThat Companion on this computer (version 2.19 or newer) so your AI can write the persona."
-        : failure.message);
-    } finally {
-      setDrafting(false);
-    }
-  };
-
-  const showAnswers = presetId !== "describe" || drafted;
-
-  const create = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const { persona } = await api("", {
-        method: "POST",
-        body: { name, skill: skillFromAnswers(name, answers), timeZone: browserTimeZone(), cadence, accounts: links, holdFirstWeek, consent },
-      });
-      onCreated(persona);
-    } catch (failure) {
-      setError(failure.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <section className={styles.panel} aria-label="New persona">
-      <div className={styles.panelHead}>
-        <div>
-          <h2>New persona</h2>
-          <small>Answer once. After this you only change dates, times and apps.</small>
-        </div>
-        <button type="button" className={styles.ghost} onClick={onCancel}><X size={16} />Cancel</button>
-      </div>
-      <div className={cx(styles.panelBody, styles.form)}>
-        {error && <p className={cx(styles.message, styles.bad)} role="alert">{error}</p>}
-        <div className={styles.presetGrid}>
-          <button type="button" className={styles.preset} aria-pressed={presetId === "describe"} onClick={() => choose("describe")}>
-            <strong>Describe it in one line</strong>
-            <small>Type what the persona is about; your AI writes the rest for you to check.</small>
-          </button>
-          {PERSONA_PRESETS.map((item) => (
-            <button key={item.id} type="button" className={styles.preset} aria-pressed={presetId === item.id} onClick={() => choose(item.id)}>
-              <strong>{item.label}</strong>
-              <small>{item.answers.about.split(".")[0]}.</small>
-            </button>
-          ))}
-          <button type="button" className={styles.preset} aria-pressed={presetId === "blank"} onClick={() => choose("blank")}>
-            <strong>Start blank</strong>
-            <small>Describe your own persona in five short answers.</small>
-          </button>
-        </div>
-
-        {presetId === "describe" && (
-          <div className={styles.field}>
-            <span>What is this persona about?</span>
-            <div className={styles.describeRow}>
-              <input value={description} maxLength={400} autoFocus placeholder="e.g. Fitness coach for busy working women in India"
-                onChange={(event) => setDescription(event.target.value)}
-                onKeyDown={(event) => { if (event.key === "Enter" && description.trim().length > 2 && !drafting) void draft(); }} />
-              <button type="button" className={styles.primary} disabled={drafting || description.trim().length < 3} onClick={() => void draft()}>
-                {drafting ? <Loader2 className={styles.spin} size={15} /> : <Sparkles size={15} />}{drafted ? "Write it again" : "Write it with AI"}
-              </button>
-            </div>
-            <small>{drafting ? "Your AI is writing the persona. This takes about a minute…" : drafted ? "Check the answers below and change anything you like, then create it." : "Uses your own ChatGPT, Gemini or Claude login in the Companion."}</small>
-          </div>
-        )}
-
-        {showAnswers && <>
-        <label className={styles.field}>
-          <span>Name</span>
-          <input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="Placement Coach" />
-          <small>Its folder, Excel sheet and skill file are named after it.</small>
-        </label>
-
-        {SKILL_QUESTIONS.map((question) => (
-          <label key={question.key} className={styles.field}>
-            <span>{question.label}</span>
-            <textarea value={answers[question.key] || ""} placeholder={question.placeholder} onChange={(event) => setAnswers({ ...answers, [question.key]: event.target.value })} />
-          </label>
-        ))}
-
-        <div className={styles.field}>
-          <span>How often it posts</span>
-          <small>The AI keeps the next 7 days filled to this plan, one idea a day written for each app.</small>
-          <CadenceEditor value={cadence} onChange={setCadence} />
-        </div>
-
-        {accounts.length > 0 && (
-          <div className={styles.field}>
-            <span>Accounts it posts from (you can do this later)</span>
-            <div className={styles.twoCol}>
-              {PERSONA_APPS.filter((app) => app !== "reddit").map((app) => (
-                <AccountPicker key={app} app={app} accounts={accounts} value={links[app]}
-                  onChange={(link) => setLinks((current) => {
-                    const next = { ...current };
-                    if (link) next[app] = link;
-                    else delete next[app];
-                    return next;
-                  })} />
-              ))}
-            </div>
-          </div>
-        )}
-
-        <label className={styles.field} style={{ gridTemplateColumns: "auto 1fr", alignItems: "center" }}>
-          <input type="checkbox" checked={holdFirstWeek} onChange={(event) => setHoldFirstWeek(event.target.checked)} style={{ width: 18, height: 18 }} />
-          <span>Hold the first week&apos;s posts until I&apos;ve checked them (recommended)</span>
-        </label>
-
-        {/* Apps remove made-up people, and a person's own accounts are theirs: only real people who agreed. */}
-        <label className={styles.field} style={{ gridTemplateColumns: "auto 1fr", alignItems: "center" }}>
-          <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} style={{ width: 18, height: 18 }} />
-          <span>This is a real person from our company, and they agree to have their accounts posted from here.</span>
-        </label>
-
-        </>}
-
-        <div className={styles.actions}>
-          <button type="button" className={styles.primary} disabled={busy || !name.trim() || !showAnswers || !consent} onClick={() => void create()}>
-            {busy ? <Loader2 className={styles.spin} size={15} /> : <CheckCircle2 size={15} />}Create persona
-          </button>
-          <button type="button" className={styles.secondary} onClick={onCancel}>Cancel</button>
-        </div>
-      </div>
-    </section>
-  );
-}
-

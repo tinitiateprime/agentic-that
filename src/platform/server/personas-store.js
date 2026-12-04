@@ -720,3 +720,29 @@ export async function companionPictureFailed(workspaceId, personaId, rowId, reas
   });
   return viewOf(workspaceId, personaId);
 }
+
+// ---------------------------------------------------------------------------
+// Profiles made from a role (persona-profile-store.js): the bio, look and the
+// Drive files of the photos.
+
+export async function attachPersonaProfile(workspaceId, personaId, profile) {
+  await serialized(workspaceId, () => storeFor(workspaceId).mutate((document) => {
+    findPersona(document, personaId).profile = profile;
+  }));
+  return viewOf(workspaceId, personaId);
+}
+
+/** Every persona's name and look, so a new one can look like nobody else. */
+export async function personaLooks(workspaceId) {
+  const document = await storeFor(workspaceId).read();
+  return document.personas.map((persona) => ({ name: persona.name, look: persona.profile?.look || null }));
+}
+
+/** The Drive file of a persona's profile photo (0) or photo 1–4. */
+export async function personaProfileFileId(workspaceId, personaId, index) {
+  const persona = findPersona(await storeFor(workspaceId).read(), personaId);
+  const profile = persona.profile;
+  const fileId = Number(index) === 0 ? profile?.photoFileId : profile?.photoFileIds?.[Number(index) - 1];
+  if (!fileId) throw Object.assign(new Error("This photo isn't there."), { status: 404 });
+  return fileId;
+}
