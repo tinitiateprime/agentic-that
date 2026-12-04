@@ -82,8 +82,18 @@ function ago(value) {
 
 // `self`: a person with their own login, who sees and changes only their own posts.
 // `canInvite`: the company can give a person their own login.
-export default function PersonasWorkspace({ canEdit = false, canInvite = false, self = false }) {
-  const [personas, setPersonas] = useState(null);
+// Inside a business persona's People tab: `onlyIds` are its people, `inside` drops the page
+// header, and `onCreated` lets the business take on someone added here.
+export default function PersonasWorkspace({ canEdit = false, canInvite = false, self = false, onlyIds = null, inside = false, onCreated = null }) {
+  const [allPersonas, setPersonas] = useState(null);
+  // People just added here show at once, before the business has taken them on.
+  const [added, setAdded] = useState([]);
+  const onlyKey = onlyIds ? onlyIds.join(",") : null;
+  const personas = useMemo(() => {
+    if (!allPersonas || onlyKey === null) return allPersonas;
+    const wanted = new Set([...onlyKey.split(",").filter(Boolean), ...added]);
+    return allPersonas.filter((persona) => wanted.has(persona.id));
+  }, [allPersonas, onlyKey, added]);
   const [accounts, setAccounts] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
   const [creating, setCreating] = useState(false);
@@ -97,7 +107,6 @@ export default function PersonasWorkspace({ canEdit = false, canInvite = false, 
       setPersonas(data.personas);
       setAccounts(data.accounts || []);
       setError("");
-      setSelectedId((current) => (current && data.personas.some((item) => item.id === current) ? current : data.personas[0]?.id || null));
     } catch (failure) {
       setError(failure.message);
       setPersonas((current) => current || []);
@@ -134,7 +143,18 @@ export default function PersonasWorkspace({ canEdit = false, canInvite = false, 
     };
   }, [self]);
 
+  // Keep a shown person selected.
+  useEffect(() => {
+    if (!personas) return;
+    setSelectedId((current) => (current && personas.some((item) => item.id === current) ? current : personas[0]?.id || null));
+  }, [personas]);
+
   const selected = personas?.find((item) => item.id === selectedId) || null;
+
+  const created = (persona) => {
+    setAdded((current) => [...current, persona.id]);
+    onCreated?.(persona);
+  };
 
   /** Puts a changed persona in the list and tells the Companion to update its sheet. */
   const replace = useCallback((persona) => {
@@ -146,8 +166,15 @@ export default function PersonasWorkspace({ canEdit = false, canInvite = false, 
   }, [self]);
 
   return (
-    <div className={styles.shell}>
-      <header className={styles.header}>
+    <div className={inside ? undefined : styles.shell}>
+      {inside ? (
+        canEdit && !creating && (
+          <div className={styles.actions} style={{ justifyContent: "flex-end", marginBottom: 14 }}>
+            <button type="button" className={styles.secondary} onClick={() => setCreating("ai")}><Sparkles size={16} />Create from a role</button>
+            <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />Add person</button>
+          </div>
+        )
+      ) : <header className={styles.header}>
         <div>
           <p>Personas</p>
           <h1>{self ? "My posts" : "Manage personas"}</h1>
@@ -161,7 +188,7 @@ export default function PersonasWorkspace({ canEdit = false, canInvite = false, 
             <button type="button" className={styles.primary} onClick={() => setCreating(true)}><Plus size={16} />Add person</button>
           </span>
         )}
-      </header>
+      </header>}
 
       {error && <p className={cx(styles.message, styles.bad)} role="alert">{error}</p>}
       {/* The AI notices matter only once a persona lets the AI write its posts. */}
@@ -175,6 +202,7 @@ export default function PersonasWorkspace({ canEdit = false, canInvite = false, 
             onCancel={() => setCreating(false)}
             onCreated={(persona) => {
               replace(persona);
+              created(persona);
               setSelectedId(persona.id);
               setCreating(false);
               setTab("profile");
@@ -187,6 +215,7 @@ export default function PersonasWorkspace({ canEdit = false, canInvite = false, 
             onUseAi={() => setCreating("ai")}
             onCreated={(persona) => {
               replace(persona);
+              created(persona);
               setSelectedId(persona.id);
               setCreating(false);
               setTab("schedule");

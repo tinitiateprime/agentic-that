@@ -40,6 +40,8 @@ import {
   updatePersonaInvitation,
 } from "@platform/server/personas-store";
 import { withInvitationEmail } from "../../workspace-team/invitation-email";
+import { personaPostOwnership } from "@platform/server/businesses-store";
+import { ownsPost } from "@platform/personas/business-model";
 import {
   chooseFace,
   discardDraft,
@@ -183,7 +185,19 @@ export async function GET(request, context) {
     const canSee = (app) => !app || principalHasAccess(principal, `publishing.${app}`, "view");
     // Personas → Content calendar: only the apps this person's role can see, and a person only their own posts.
     if (first === "calendar" && !second) {
-      return Response.json({ ...(await personaCalendar(principal.workspaceId, { canSee, personaIds: own })), self: Boolean(own) });
+      const calendar = await personaCalendar(principal.workspaceId, { canSee, personaIds: own });
+      // Inside a business persona: only its people and its own brand posts.
+      const businessId = new URL(request.url).searchParams.get("business");
+      if (businessId && !own) {
+        const ownership = await personaPostOwnership(principal.workspaceId, businessId);
+        return Response.json({
+          ...calendar,
+          people: calendar.people.filter((person) => ownership.personaIds.has(person.id)),
+          posts: calendar.posts.filter((post) => ownsPost(ownership, post)),
+          self: false,
+        });
+      }
+      return Response.json({ ...calendar, self: Boolean(own) });
     }
     if (first && own && !own.includes(first)) throw forbidden("This isn't your persona.");
     if (first && second === "media" && third) return publishingMediaResponse(request, await personaMediaRecord(principal.workspaceId, first, third));

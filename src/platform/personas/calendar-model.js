@@ -108,6 +108,8 @@ export function calendarView(personas, { uploads, accounts, uploadPillars = {}, 
       at,
       app,
       appLabel: APP_LABELS[app] || app,
+      // Which business a brand post belongs to goes by its account.
+      accountId: upload.accountId || "",
       accountName: account?.displayName || account?.handle || "",
       text: short(upload.title ? `${upload.title}\n${upload.caption || ""}` : upload.caption),
       picture: hasPicture ? `/api/publishing/media/${encodeURIComponent(upload.fileName)}` : "",

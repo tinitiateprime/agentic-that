@@ -1,0 +1,103 @@
+/* Business personas: making one, and its home. Buttons, panels, fields,
+   chips and notices come from personas.module.css (same AgenticThat palette). */
+
+.kicker { margin: 0 0 6px; color: #a56f05; font-size: 11px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
+.typeLabel { color: #a56f05; font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.lead { margin: 0; color: #5b6574; font-size: 15px; line-height: 1.6; }
+.lead a { color: #9a6a06; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.hint { margin: 8px 0 0; color: #7c8796; font-size: 12.5px; }
+.back { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 18px; padding: 0; border: 0; background: none; color: #5b6574; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; }
+.back:hover { color: #111827; }
+.linkButton { display: inline-block; margin-top: 14px; padding: 0; border: 0; background: none; color: #9a6a06; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.linkButton:hover:not(:disabled) { text-decoration: underline; }
+.linkButton:disabled { opacity: .5; cursor: default; }
+
+/* Making a persona */
+.createWrap { max-width: 760px; margin: 4vh auto 0; }
+.bigTitle { margin: 0 0 10px; font-size: clamp(30px, 4vw, 44px); font-weight: 700; letter-spacing: -.035em; line-height: 1.08; }
+.oneLine { display: flex; gap: 10px; margin-top: 24px; }
+.oneLine input { flex: 1; min-width: 0; height: 52px; padding: 0 16px; border: 1px solid #d2d7e0; border-radius: 14px; background: #fff; color: #111827; font: inherit; font-size: 16px; box-shadow: 0 6px 18px rgba(17, 24, 39, .05); }
+.oneLine input:focus { outline: 2px solid rgba(190, 139, 14, .45); outline-offset: 1px; }
+.oneLine button { min-height: 52px; padding: 0 20px; border-radius: 14px; font-size: 15px; }
+@media (max-width: 640px) { .oneLine { flex-direction: column; } }
+
+.summaryHead { display: flex; align-items: center; gap: 16px; padding: 20px; border-bottom: 1px solid #e1e5ec; }
+.summaryName { display: grid; flex: 1; gap: 8px; min-width: 0; }
+.summaryName > input { width: 100%; padding: 4px 8px; margin-left: -8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #111827; font: inherit; font-size: 24px; font-weight: 700; letter-spacing: -.02em; }
+.summaryName > input:hover, .summaryName > input:focus { border-color: #d2d7e0; background: #fff; }
+.summaryName > span { display: flex; flex-wrap: wrap; gap: 8px; }
+.summaryName select, .summaryName span input { height: 34px; padding: 0 10px; border: 1px solid #d2d7e0; border-radius: 9px; background: #fff; color: #111827; font: inherit; font-size: 13.5px; }
+
+.monogram {
+  display: inline-grid; place-items: center; width: 44px; height: 44px; flex: 0 0 auto; border-radius: 12px;
+  background: linear-gradient(135deg, #facc15, #e3a90c); color: #1c1403; font-size: 18px; font-weight: 800;
+}
+.monogram.large { width: 60px; height: 60px; border-radius: 16px; font-size: 24px; }
+.titleRow { display: flex; align-items: center; gap: 14px; }
+
+.twoCols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; align-items: start; }
+@media (max-width: 760px) { .twoCols { grid-template-columns: 1fr; } }
+.wide { grid-column: 1 / -1; }
+.sectionTitle { margin: 26px 0 10px; font-size: 16px; font-weight: 720; }
+.fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+
+/* The persona's home */
+.homeHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+.homeHead h1 { margin: 0; font-size: clamp(26px, 3.2vw, 34px); font-weight: 700; letter-spacing: -.03em; }
+.homeHead p { margin: 3px 0 0; color: #5b6574; font-size: 14.5px; }
+.switcher { display: flex; align-items: center; gap: 8px; }
+.switcher select { height: 38px; max-width: 260px; padding: 0 10px; border: 1px solid #d2d7e0; border-radius: 10px; background: #fff; color: #111827; font: inherit; font-size: 13.5px; font-weight: 600; }
+
+.tabBar { display: flex; gap: 4px; margin-bottom: 18px; border-bottom: 1px solid #e1e5ec; overflow-x: auto; }
+.tabBar button { display: inline-flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #5b6574; font: inherit; font-size: 14.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.tabBar button:hover { color: #111827; }
+.tabBar button[aria-selected="true"] { border-bottom-color: #a56f05; color: #111827; }
+.count { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 999px; background: #eef0f4; color: #5b6574; font-size: 11.5px; }
+
+.homeGrid { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; align-items: start; }
+@media (max-width: 960px) { .homeGrid { grid-template-columns: 1fr; } }
+.homeMain, .homeSide { display: grid; gap: 14px; min-width: 0; align-content: start; }
+.homeMain .sectionTitle { margin: 8px 0 0; }
+
+.nextStep { display: grid; gap: 8px; padding: 24px; border: 1px solid rgba(190, 139, 14, .35); border-radius: 18px; background: linear-gradient(135deg, #fffbea, #fff 70%); }
+.nextStep h2 { margin: 0; font-size: 24px; letter-spacing: -.02em; }
+.nextStep p { margin: 0; color: #5b6574; font-size: 14.5px; line-height: 1.55; }
+.nextStep .kicker { margin: 0; }
+.nextStep > span { margin-top: 8px; }
+
+.sideTitle { margin: 0 0 10px; font-size: 14.5px; font-weight: 750; }
+.checklist { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.checklist li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.checklist li .linkButton { margin: 0; font-size: 12.5px; }
+.checkItem { display: flex; flex: 1; align-items: flex-start; gap: 10px; min-width: 0; padding: 8px; border: 0; border-radius: 10px; background: none; color: #111827; font: inherit; text-align: left; cursor: pointer; }
+.checkItem:hover { background: #f7f8fb; }
+.checkItem svg { flex: 0 0 auto; margin-top: 2px; color: #b6bdc8; }
+.checkItem span { display: grid; gap: 2px; min-width: 0; }
+.checkItem strong { font-size: 13.5px; font-weight: 700; }
+.checkItem small { overflow: hidden; color: #7c8796; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.checkItem.done svg { color: #0f7a4f; }
+.checkItem.done strong { color: #5b6574; }
+
+.soon { padding: 14px 16px; border: 1px dashed #d2d7e0; border-radius: 14px; background: #fafbfc; color: #5b6574; font-size: 13px; }
+.soon summary { display: flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer; }
+.soon ul { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.soon li { display: grid; gap: 1px; }
+.soon li strong { color: #111827; font-size: 13px; }
+.soon li span { font-size: 12.5px; line-height: 1.45; }
+
+.posts { display: grid; gap: 8px; }
+.post { display: grid; grid-template-columns: 130px 120px minmax(0, 1fr); gap: 12px; align-items: start; padding: 10px 12px; border: 1px solid #eef1f5; border-radius: 10px; background: #fff; font-size: 13.5px; }
+.post time { color: #5b6574; font-weight: 700; }
+.post span { color: #111827; font-weight: 700; }
+.post p { margin: 0; overflow: hidden; color: #5b6574; line-height: 1.45; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+@media (max-width: 700px) { .post { grid-template-columns: 1fr; gap: 4px; } }
+
+.people { display: grid; gap: 6px; }
+.person { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid #e1e5ec; border-radius: 10px; background: #fff; font-size: 14px; }
+.person input { width: 16px; height: 16px; accent-color: #a56f05; }
+.person small { margin-left: auto; color: #7c8796; font-size: 12px; }
+
+.voice { margin-top: 26px; padding-top: 18px; border-top: 1px solid #e1e5ec; }
+.voice summary { color: #111827; font-size: 14px; font-weight: 700; cursor: pointer; }
+.skill { margin: 12px 0 0; padding: 14px 16px; border: 1px solid #e1e5ec; border-radius: 12px; background: #f7f8fb; color: #111827; font: 13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }
+.dangerZone { margin-top: 26px; padding-top: 18px; border-top: 1px solid #e1e5ec; }
