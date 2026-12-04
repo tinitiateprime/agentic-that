@@ -19,7 +19,8 @@ function credentials() {
   const id = String(process.env.HIGGSFIELD_API_KEY_ID || "").trim();
   const secret = String(process.env.HIGGSFIELD_API_KEY_SECRET || "").trim();
   // Or one value: the key as Higgsfield shows it ("id:secret", or a single key).
-  const single = String(process.env.HIGGSFIELD_API_KEY || "").trim();
+  // Pasted with quotes, spaces or a line break: only the key itself counts.
+  const single = String(process.env.HIGGSFIELD_API_KEY || "").replace(/[\s"'`]+/g, "");
   if (id && secret) return `${id}:${secret}`;
   return single;
 }
