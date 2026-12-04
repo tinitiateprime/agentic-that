@@ -11,7 +11,7 @@ export default async function NewPersonaPage() {
   const { principal, self, canEdit } = await requirePersonasPrincipal("/personas/new");
   if (self || !canEdit) redirect("/personas");
   return (
-    <ProductShell user={principal} active="personas" embedded>
+    <ProductShell user={principal} active="apps" embedded>
       <div style={{ minHeight: "100vh", background: "#f4f6f8" }}>
         <PersonaCreate />
       </div>

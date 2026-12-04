@@ -88,13 +88,18 @@ test("the home walks through the steps in order, and only people can be skipped"
   const business = newBusiness({ name: "Cafe", type: "restaurant" }, { now: NOW });
   assert.deepEqual(profileGaps(business), ["a short description", "menu highlights", "where it is", "a phone or WhatsApp number"]);
   let steps = journeySteps(business, {});
-  assert.deepEqual(steps.map((step) => step.id), ["accounts", "contact", "people", "posts"]);
+  assert.deepEqual(steps.map((step) => step.id), ["accounts", "google", "contact", "people", "posts"]);
   assert.equal(nextStep(steps).id, "accounts");
-  assert.match(steps[1].detail, /phone or WhatsApp number, the address or Google Maps link, opening hours/);
+  assert.match(steps[2].detail, /phone or WhatsApp number, the address or Google Maps link, opening hours/);
+  assert.equal(steps[1].optional, true);
 
   updateBusiness(business, { accounts: { instagram: { accountId: "acc" } }, profile: { phone: "+91 98450 12345", city: "Pune", address: "MG Road", hours: "9–9" } });
   steps = journeySteps(business, { linkedApps: ["instagram"] });
+  assert.equal(nextStep(steps).id, "google");
+  business.google = { accountId: "z1", name: "Cafe" };
+  steps = journeySteps(business, { linkedApps: ["instagram"] });
   assert.equal(nextStep(steps).id, "people");
+  assert.equal(businessView(business, {}).google.name, "Cafe");
   assert.match(steps[0].detail, /Posting on Instagram/);
 
   updateBusiness(business, { skippedSteps: ["people", "posts"] });
@@ -105,7 +110,7 @@ test("the home walks through the steps in order, and only people can be skipped"
 
   const view = businessView(business, { linkedApps: ["instagram"], upcoming: 1 });
   assert.equal(view.next, null);
-  assert.equal(view.comingSoon.length, 6);
+  assert.equal(view.comingSoon.length, 5);
   assert.ok(view.comingSoon.every((item) => item.use));
 });
 
@@ -131,6 +136,9 @@ test("an AI draft is read safely", () => {
   assert.deepEqual(draft.offerings, ["Dosa", "Idli"]);
   assert.deepEqual(draft.themes, ["A", "B"]);
   assert.equal(draft.oneLine, "dosa place");
+  assert.deepEqual(draft.samples, []);
+  const withSamples = readBusinessDraft({ name: "Dosa Point", samples: [{ app: "Google", day: "saturday", text: "Weekend thali" }, { app: "tiktok", text: "Hi" }, { app: "facebook", text: "" }, { text: "four" }, { text: "five" }] });
+  assert.deepEqual(withSamples.samples.map((item) => [item.app, item.day, item.text]), [["google", "Sat", "Weekend thali"], ["instagram", "", "Hi"], ["instagram", "", "four"]]);
 });
 
 test("every business type is complete", () => {
@@ -140,4 +148,17 @@ test("every business type is complete", () => {
     for (const part of ["posts", "link", "google", "website", "whatsapp", "phone"]) assert.ok(type.uses[part], `${type.id}.uses.${part}`);
   }
   assert.deepEqual(listOf("- a\n• b; c"), ["a", "b", "c"]);
+});
+
+test("a creator gets no Google Maps step, and is reached by email, WhatsApp or website", () => {
+  const creator = newBusiness({ name: "Fit with Asha", type: "creator" }, { now: NOW });
+  let steps = journeySteps(creator, {});
+  assert.deepEqual(steps.map((step) => step.id), ["accounts", "contact", "people", "posts"]);
+  assert.match(steps[1].title, /followers reach you/);
+  assert.match(steps[1].detail, /an email, WhatsApp or website/);
+  assert.deepEqual(profileGaps(creator), ["a short description", "what you make", "an email, WhatsApp or website"]);
+  updateBusiness(creator, { profile: { website: "asha.fit" } });
+  steps = journeySteps(creator, {});
+  assert.equal(steps[1].done, true);
+  assert.equal(businessView(creator, {}).words.peopleTitle, "Followers");
 });

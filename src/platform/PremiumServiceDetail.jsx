@@ -704,7 +704,7 @@ export default function PremiumServiceDetail({ user, service, category, related 
   const heroDescription = profile ? profile.heroDescription : baseContent.heroDescription;
 
   return (
-    <ProductShell user={user} active="apps">
+    <ProductShell user={user} active="all-tools">
       <main className={`${styles.serviceMain} ${service.category === "messaging" ? styles.telegramPage : ""} ${isPublishing ? styles.publishingPage : ""}`} style={{ "--accent": service.accent, "--tint": service.tint }}>
         <div className={styles.topline}>
           <nav aria-label="Breadcrumb"><Link href="/apps">Store</Link><ChevronRight size={14} /><Link href={`/apps#category-${category.id}`}>{category.label}</Link><ChevronRight size={14} /><span aria-current="page">{service.platformName}</span></nav>

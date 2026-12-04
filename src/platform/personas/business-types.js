@@ -10,6 +10,8 @@
  * @typedef {{ perWeek: number, times: string[] }} AppCadence
  * @typedef {{
  *   id: string, label: string, example: string,
+ *   local: boolean,
+ *   words: { people: string, peopleTitle: string, offer: string, thing: string },
  *   offeringsLabel: string, offeringsPlaceholder: string,
  *   audience: string, voice: string, avoid: string,
  *   themes: string[],
@@ -22,6 +24,8 @@
 export const BUSINESS_TYPES = [
   {
     id: "restaurant",
+    local: true,
+    words: { people: "diners", peopleTitle: "Diners", offer: "your menu", thing: "a dish" },
     label: "Restaurant or café",
     example: "South Indian restaurant in Koramangala, Bengaluru, known for ghee roast dosa",
     offeringsLabel: "Menu highlights",
@@ -46,6 +50,8 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "clothing",
+    local: true,
+    words: { people: "shoppers", peopleTitle: "Shoppers", offer: "your collection", thing: "a new arrival" },
     label: "Clothing or fashion shop",
     example: "Women's ethnic wear boutique in Jaipur with handblock-printed kurtas",
     offeringsLabel: "What you sell",
@@ -70,6 +76,8 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "salon",
+    local: true,
+    words: { people: "clients", peopleTitle: "Clients", offer: "your services", thing: "a look" },
     label: "Salon, spa or beauty",
     example: "Unisex salon in Pune for haircuts, colour and bridal makeup",
     offeringsLabel: "Services",
@@ -93,6 +101,8 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "fitness",
+    local: true,
+    words: { people: "members", peopleTitle: "Members", offer: "your classes", thing: "a workout" },
     label: "Gym or fitness studio",
     example: "Women-only gym in Hyderabad with strength training and Zumba",
     offeringsLabel: "Classes and plans",
@@ -117,6 +127,8 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "shop",
+    local: true,
+    words: { people: "customers", peopleTitle: "Customers", offer: "your products", thing: "a product" },
     label: "Shop or local store",
     example: "Organic grocery store in Chennai with home delivery",
     offeringsLabel: "What you sell",
@@ -140,6 +152,8 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "services",
+    local: true,
+    words: { people: "clients", peopleTitle: "Clients", offer: "your services", thing: "a tip" },
     label: "Professional service or coaching",
     example: "Placement coaching institute in Delhi for freshers and career switchers",
     offeringsLabel: "Services",
@@ -163,7 +177,61 @@ export const BUSINESS_TYPES = [
     },
   },
   {
+    id: "creator",
+    local: false,
+    words: { people: "followers", peopleTitle: "Followers", offer: "your content", thing: "a content idea" },
+    label: "Creator or influencer",
+    example: "Fitness creator sharing 15-minute home workouts for busy parents",
+    offeringsLabel: "What you make",
+    offeringsPlaceholder: "Workout reels; Weekly YouTube video; Meal-prep tips (one per line, or separated by ;)",
+    audience: "Followers who care about your niche and want more of what you make.",
+    voice: "Like you talking to a friend: honest, specific and fun.",
+    avoid: "Never fake results, giveaways or sponsorships. Always say when a post is a paid partnership.",
+    themes: ["Tips and how-tos", "Behind the scenes", "Your story", "Launches and collabs", "Answering followers' questions"],
+    cadence: {
+      instagram: { perWeek: 5, times: ["19:00"] },
+      youtube: { perWeek: 2, times: ["18:00"] },
+      x: { perWeek: 5, times: ["12:30"] },
+    },
+    uses: {
+      posts: "Content ideas and captions for every app, in your voice",
+      link: "Link in bio: your latest video, shop and collabs",
+      google: "A Google profile, if you have a studio or a shop",
+      website: "A simple site with your work and how to reach you",
+      whatsapp: "Fan and brand messages in one place",
+      phone: "Takes collab and booking calls",
+    },
+  },
+  {
+    id: "brand",
+    local: false,
+    words: { people: "customers", peopleTitle: "Customers", offer: "your products", thing: "a product" },
+    label: "Online brand",
+    example: "Handmade soy candle brand selling online across India",
+    offeringsLabel: "Products",
+    offeringsPlaceholder: "Lavender soy candle; Gift box of 3; Reed diffuser (one per line, or separated by ;)",
+    audience: "People who'd love what you make, and the customers who already do.",
+    voice: "Warm and confident, like the founder telling you why they made it.",
+    avoid: "Never invent prices, discounts, stock, awards or reviews.",
+    themes: ["Product spotlights", "How it's made", "Customer stories", "Launches and offers", "Tips for using it"],
+    cadence: {
+      instagram: { perWeek: 5, times: ["19:30"] },
+      facebook: { perWeek: 3, times: ["13:00"] },
+      linkedin: { perWeek: 2, times: ["09:30"] },
+    },
+    uses: {
+      posts: "Launches, product stories and offers on every app",
+      link: "Shop, WhatsApp and your best products in one link",
+      google: "A Google profile for your store or studio",
+      website: "Your products, story and how to order",
+      whatsapp: "Orders, questions and delivery updates",
+      phone: "Answers calls about orders and products",
+    },
+  },
+  {
     id: "other",
+    local: true,
+    words: { people: "customers", peopleTitle: "Customers", offer: "what you offer", thing: "something new" },
     label: "Other business",
     example: "Pet grooming and boarding in Kochi",
     offeringsLabel: "What you offer",
@@ -200,5 +268,5 @@ export function isBusinessType(id) {
 
 /** What the website needs to show the types (the form and the home page). */
 export function businessTypeChoices() {
-  return BUSINESS_TYPES.map(({ id, label, example, offeringsLabel, offeringsPlaceholder, themes, uses }) => ({ id, label, example, offeringsLabel, offeringsPlaceholder, themes, uses }));
+  return BUSINESS_TYPES.map(({ id, label, example, local, words, offeringsLabel, offeringsPlaceholder, themes, uses }) => ({ id, label, example, local, words, offeringsLabel, offeringsPlaceholder, themes, uses }));
 }

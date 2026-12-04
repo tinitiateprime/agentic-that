@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BarChart3, BookUser, CalendarDays, Contact, TrendingUp, ClipboardList, FileSpreadsheet, Globe2, Home, LogOut, Menu, MessageCircle, MessageCircleMore, MonitorDown, PhoneCall, PlugZap, Send, Settings2, SquarePen, UserCog, Users, UsersRound, X } from "lucide-react";
+import { BarChart3, BookUser, CalendarDays, Contact, LayoutGrid, TrendingUp, ClipboardList, FileSpreadsheet, Globe2, Home, LogOut, Menu, MessageCircle, MessageCircleMore, MonitorDown, PhoneCall, PlugZap, Send, Settings2, SquarePen, UserCog, Users, UsersRound, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { CompanionBridgeBanner, CompanionBridgePill } from "./CompanionBridge";
 import CompanionUpdateBanner from "./CompanionUpdateBanner";
@@ -14,7 +14,9 @@ import { isPersonaOnly } from "./access-catalog";
 // Two levels. The slim rail on the left lists everything you can do; sections with
 // sub-pages (Messages, Personas, More) open a second panel beside it. Everything else is one click.
 const sections = [
+  // Home starts with the business persona (its own home, or making one).
   { id: "apps", label: "Home", icon: Home, href: "/apps" },
+  { id: "all-tools", label: "All tools", icon: LayoutGrid, href: "/apps/all", notPersonaOnly: true },
   { id: "connections", label: "Accounts", icon: PlugZap, href: "/config-manager", anyCapability: ["publishing.accounts.configure", "messaging.configure"] },
   {
     id: "messages",
@@ -38,14 +40,14 @@ const sections = [
       { id: "publishing-sheet", label: "Google Sheet", description: "Schedule posts from a sheet", href: "/publishing/sheet", icon: FileSpreadsheet, capability: "publishing.view" },
     ],
   },
-  // Personas: the company's business personas (each with its calendar, people,
-  // accounts and profile inside it). One item for the company; a person with their
-  // own login gets their own calendar and posts.
+  // Personas: for the company, Home is its persona, so this shows only to a
+  // person with their own login: their own calendar and posts.
   {
     id: "personas",
-    label: "Personas",
+    label: "My posts",
     icon: Contact,
     href: "/personas",
+    personaOnlyItem: true,
     // The company (Publishing view), or a person with their own login (only their own posts).
     anyCapability: ["publishing.view", "publishing.personas.self"],
     selfChildren: [
@@ -89,7 +91,10 @@ export function billingLabel(user) {
 // onNavigate is set by the frame host (ShellHost): menu links then open their screen in
 // the frame instead of navigating this page. Inside the frame, this menu is hidden
 // (html[data-framed]) and the page tells the host which item to highlight.
-export default function ProductShell({ user, active = "apps", companionBridge = true, embedded = false, onNavigate, children }) {
+// Screens that need the desktop helper (Companion): only these show its banners.
+const COMPANION_SCREENS = new Set(["publishing", "publishing-sheet", "social-manager", "connections", "all-tools", "content"]);
+
+export default function ProductShell({ user, active = "apps", companionBridge, embedded = false, onNavigate, children }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const initial = String(user?.name || user?.email || "A").charAt(0).toUpperCase();
   const capabilities = Array.isArray(user?.capabilities) ? user.capabilities : [];
@@ -97,6 +102,7 @@ export default function ProductShell({ user, active = "apps", companionBridge = 
   const personaOnly = isPersonaOnly(capabilities);
   const allowed = (item) => (
     !(item.notPersonaOnly && personaOnly)
+    && !(item.personaOnlyItem && !personaOnly)
     && (!item.capability || capabilities.includes(item.capability))
     && (!item.anyCapability || item.anyCapability.some((capability) => capabilities.includes(capability)))
     && (!item.admin || user?.isGlobalAdmin)
@@ -277,8 +283,8 @@ export default function ProductShell({ user, active = "apps", companionBridge = 
       </aside>
 
       <div className={`${styles.productContent} ${onNavigate ? styles.hostContent : ""}`}>
-        {companionBridge && <CompanionBridgeBanner />}
-        {companionBridge && <CompanionUpdateBanner />}
+        {(companionBridge ?? COMPANION_SCREENS.has(active)) && <CompanionBridgeBanner />}
+        {(companionBridge ?? COMPANION_SCREENS.has(active)) && <CompanionUpdateBanner />}
         {children}
       </div>
     </div>

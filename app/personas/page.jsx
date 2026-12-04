@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
 export default async function PersonasPage() {
   const { principal, self, canEdit } = await requirePersonasPrincipal("/personas");
   return (
-    <ProductShell user={principal} active={self ? "personas-calendar" : "personas"} embedded>
+    <ProductShell user={principal} active={self ? "personas-calendar" : "apps"} embedded>
       <div style={{ minHeight: "100vh", background: "#f4f6f8" }}>
         {self
           ? <PersonaCalendar canEdit={canEdit} self companyName={principal.businessName || ""} />
