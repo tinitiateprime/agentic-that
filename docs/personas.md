@@ -76,7 +76,8 @@ are its **People**.
      videos (HeyGen or Higgsfield). It's made with the avatar maker
      (`PersonaProfileMaker`, pre-filled from the business), linked as
      `business.avatar`, never posts by itself (its AI writing and plan are
-     switched off) and isn't one of the business's People. The AI writes
+     switched off) and isn't one of the business's People (a real person can
+     be the presenter too, from their profile under People). The AI writes
      short video scripts for it (about 30 seconds, `POST
      /api/businesses/<id>/video-script`, a plain one when the AI is busy) to
      copy into HeyGen or Higgsfield; making the video here is next. Videos
@@ -113,6 +114,17 @@ are its **People**.
      business's usual time, and their first week waits for a check. Each
      person's role is kept on the business (`staffRoles`), so a filled role
      isn't suggested again.
+     **Open** on a person shows their **profile** first: their photo (**Add a
+     photo**, shrunk to 1024 px in the browser and saved in the company's
+     Google Drive under Personas / <name>; it needs the company Drive set up
+     in Publishing), their name, what they do and who writes their posts.
+     **Make an AI avatar of <name>** turns their photo into the business's
+     video presenter (`business.avatar` with `fromPerson`), only after
+     ticking that they agree. Unlike an AI-made avatar, they stay one of the
+     People and keep posting. API: `GET|PATCH
+     /api/businesses/<id>/people/<person>`, `POST …/<person>/photo`
+     (`{ dataUrl }`), `POST …/<person>/avatar` (`{ consent: true }`). Their
+     posts and detailed settings follow below the profile.
    Older links (`?tab=home|calendar|people|accounts|google|profile`) still work.
 
 Kinds of business and their words (`business-types.js`): restaurant (diners),

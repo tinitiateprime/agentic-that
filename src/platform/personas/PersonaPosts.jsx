@@ -206,9 +206,9 @@ function AvatarSection({ business, path, videoIdea, ideas, onChanged }) {
               ? <span className={styles.avatarInitials} aria-hidden="true">{(avatar.name.match(/\p{L}+/gu) || ["?"]).slice(0, 2).map((word) => word[0]).join("").toUpperCase()}</span>
               : <img src={`/api/personas/${encodeURIComponent(avatar.personaId)}/photo/0`} alt="" onError={() => setNoPhoto(true)} />}
             <div>
-              <span className={styles.aiBadge}>AI avatar</span>
+              <span className={styles.aiBadge}>{avatar.fromPerson ? "AI avatar of a real person" : "AI avatar"}</span>
               <strong>{avatar.name}</strong>
-              <small>{business.name}&apos;s video presenter</small>
+              <small>{business.name}&apos;s video presenter{avatar.fromPerson ? ", made from their photo with their OK" : ""}</small>
             </div>
             <button type="button" className={personaStyles.ghost} title="Stop using this avatar" onClick={() => void unlink()}><Unlink size={14} />Unlink</button>
           </div>

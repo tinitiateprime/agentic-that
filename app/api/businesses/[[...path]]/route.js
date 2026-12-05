@@ -11,7 +11,7 @@ import {
   takeFromGoogle,
 } from "@platform/server/google-business-store";
 import { draftBusinessPost, postChannels, postIdeas, publishBusinessPost, writeVideoScript } from "@platform/server/business-posts-store";
-import { addPerson, draftPerson, peopleOverview } from "@platform/server/people-store";
+import { addPerson, draftPerson, makePersonAvatar, peopleOverview, personProfile, updatePersonProfile, uploadPersonPhoto } from "@platform/server/people-store";
 import { customersOverview, draftCustomerReply, markCustomerDone, sendCustomerReply } from "@platform/server/customers-store";
 import {
   changeBusiness,
@@ -59,6 +59,10 @@ import {
 //   GET    /api/businesses/<id>/people                     who to add, and accounts that could be theirs
 //   POST   /api/businesses/<id>/people/draft               their voice and a sample post, to check
 //   POST   /api/businesses/<id>/people                     add them (only with their OK)
+//   GET    /api/businesses/<id>/people/<person>            their profile, and whether photos can be saved
+//   PATCH  /api/businesses/<id>/people/<person>            change their name, role or who writes
+//   POST   /api/businesses/<id>/people/<person>/photo      their photo ({ dataUrl }), saved in Google Drive
+//   POST   /api/businesses/<id>/people/<person>/avatar     their photo as the video presenter ({ consent: true })
 //
 // Writing a post from inside the persona:
 //   GET    /api/businesses/<id>/posts/channels             where it can post words now
@@ -188,6 +192,7 @@ export async function GET(request, context) {
     const principal = await viewer();
     if (id && extra === "google" && !more) return Response.json(await googleOverview(principal.workspaceId, id));
     if (id && extra === "people" && !more) return Response.json(await peopleOverview(principal.workspaceId, id));
+    if (id && extra === "people" && more) return Response.json(await personProfile(principal.workspaceId, id, more));
     if (id && extra === "customers" && !more) return Response.json(await customersOverview(principal, id));
     if (id && extra === "posts" && more === "channels") {
       const channels = await postChannels(principal.workspaceId, id);
@@ -213,6 +218,10 @@ export async function POST(request, context) {
     if (id && extra === "customers" && third === "reply") return Response.json(await sendCustomerReply(principal, id, input));
     if (id && extra === "customers" && third === "done") return Response.json(await markCustomerDone(principal, id, input));
     if (id && extra === "people" && third === "draft") return Response.json(await draftPerson(principal.workspaceId, id, input));
+    if (id && extra === "people" && third && reviewId === "photo") {
+      return Response.json(await uploadPersonPhoto(principal, id, third, input, { member: { userId: principal.userId, name: principal.name || "", email: principal.email || "" } }));
+    }
+    if (id && extra === "people" && third && reviewId === "avatar") return Response.json(await makePersonAvatar(principal, id, third, input));
     if (id && extra === "people" && !third) {
       return Response.json(await addPerson(principal, id, input, { canUseApp: (app) => principalHasAccess(principal, `publishing.${app}`, "operate") }), { status: 201 });
     }
@@ -246,7 +255,8 @@ export async function POST(request, context) {
 
 export async function PATCH(request, context) {
   try {
-    const [id, extra] = await parts(context);
+    const [id, extra, third] = await parts(context);
+    if (id && extra === "people" && third) return Response.json(await updatePersonProfile(await editor(), id, third, await body(request)));
     if (!id || extra) return Response.json({ message: "Not found." }, { status: 404 });
     const principal = await editor();
     const input = await body(request);

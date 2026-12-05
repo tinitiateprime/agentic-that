@@ -8,7 +8,7 @@ process.env.DATA_STORE = "json";
 process.env.BUSINESSES_DATA_DIR = mkdtempSync(path.join(os.tmpdir(), "people-store-"));
 
 const { businessesTestHooks, createBusiness, getBusiness } = await import("./businesses-store.js");
-const { addPerson, draftPerson, peopleOverview, peopleTestHooks } = await import("./people-store.js");
+const { addPerson, draftPerson, makePersonAvatar, peopleOverview, peopleTestHooks, personProfile, photoFromDataUrl, updatePersonProfile, uploadPersonPhoto } = await import("./people-store.js");
 const { personCadence, suggestedPeople, topicChoices } = await import("../personas/people-model.js");
 
 const accounts = [
@@ -89,4 +89,52 @@ test("the plan and topics are plain and gentle", () => {
   assert.deepEqual(personCadence(business, ["instagram", "linkedin", "reddit"]), { linkedin: { perWeek: 3, times: ["19:00"] }, instagram: { perWeek: 3, times: ["19:00"] } });
   assert.deepEqual(topicChoices(business, "maker").slice(0, 4), ["How a piece is made", "Fabrics and prints", "Fitting tips", "Drops"]);
   assert.equal(suggestedPeople({ type: "salon", staffRoles: { p1: { roleId: "owner" } } }).length, 1);
+});
+
+test("a person's profile: change details, add a photo, then make them the video presenter", async () => {
+  const ravi = personas.find((persona) => persona.name === "Ravi");
+  const updates = [];
+  const saved = [];
+  let driveReady = false;
+  peopleTestHooks.use({
+    update: async (_principal, personaId, change) => {
+      updates.push(change);
+      personas = personas.map((persona) => (persona.id === personaId ? { ...persona, ...change } : persona));
+    },
+    driveStatus: async () => (driveReady ? { ready: true } : { ready: false, reason: "Connect Google on Publishing first." }),
+    saveToDrive: async (_ws, folders, files) => { saved.push({ folders, files }); return { folderUrl: "https://drive/f", files: [{ id: "file_1" }] }; },
+    setPhoto: async (_ws, personaId, { photoFileId }) => {
+      personas = personas.map((persona) => (persona.id === personaId ? { ...persona, profile: { hasPhoto: Boolean(photoFileId), savedAt: "2026-12-05T10:00:00Z" } } : persona));
+    },
+  });
+
+  const profile = await personProfile("ws_people", id, ravi.id);
+  assert.equal(profile.person.role, "Head chef");
+  assert.equal(profile.drive.ready, false);
+  await assert.rejects(personProfile("ws_people", id, "p_meena"), /aren't one of/);
+
+  // Who writes: the AI plan goes when they write their own.
+  const after = await updatePersonProfile(owner, id, ravi.id, { name: "Ravi Kumar", role: "Chef", writer: "self" });
+  assert.deepEqual(updates.at(-1), { name: "Ravi Kumar", autoFill: false, cadence: {} });
+  assert.equal(after.person.role, "Chef");
+
+  const jpeg = `data:image/jpeg;base64,${Buffer.from("fake jpeg").toString("base64")}`;
+  assert.throws(() => photoFromDataUrl("data:image/gif;base64,AAAA"), /JPG, PNG or WebP/);
+  await assert.rejects(uploadPersonPhoto(owner, id, ravi.id, { dataUrl: jpeg }), /Connect Google/);
+  await assert.rejects(makePersonAvatar(owner, id, ravi.id, { consent: true }), /Add a clear photo/);
+  driveReady = true;
+  const withPhoto = await uploadPersonPhoto(owner, id, ravi.id, { dataUrl: jpeg });
+  assert.equal(withPhoto.person.photo, true);
+  assert.deepEqual(saved.at(-1).folders, ["Personas", "Ravi Kumar"]);
+  assert.equal(saved.at(-1).files[0].name, "Ravi Kumar - profile photo.jpg");
+
+  // Only with their OK; they stay one of the people and keep their settings.
+  await assert.rejects(makePersonAvatar(owner, id, ravi.id, {}), /Ask them first/);
+  const updatesBefore = updates.length;
+  const result = await makePersonAvatar(owner, id, ravi.id, { consent: true });
+  assert.equal(result.business.avatar.personaId, ravi.id);
+  assert.equal(result.business.avatar.fromPerson, true);
+  assert.ok(result.business.staff.some((person) => person.id === ravi.id));
+  assert.equal(updates.length, updatesBefore);
+  assert.equal((await personProfile("ws_people", id, ravi.id)).person.isAvatar, true);
 });

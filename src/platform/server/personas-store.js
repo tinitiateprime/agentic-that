@@ -732,6 +732,18 @@ export async function attachPersonaProfile(workspaceId, personaId, profile) {
   return viewOf(workspaceId, personaId);
 }
 
+/**
+ * A person's own profile photo (uploaded from People), saved in the company's
+ * Google Drive. Keeps the rest of their profile (an AI-made person's look and photos).
+ */
+export async function setPersonaPhoto(workspaceId, personaId, { photoFileId, folderUrl = "" }) {
+  await serialized(workspaceId, () => storeFor(workspaceId).mutate((document) => {
+    const persona = findPersona(document, personaId);
+    persona.profile = { ...(persona.profile || {}), photoFileId: String(photoFileId), ...(folderUrl ? { folderUrl } : {}), savedAt: new Date().toISOString() };
+  }));
+  return viewOf(workspaceId, personaId);
+}
+
 /** Every persona's name and look, so a new one can look like nobody else. */
 export async function personaLooks(workspaceId) {
   const document = await storeFor(workspaceId).read();

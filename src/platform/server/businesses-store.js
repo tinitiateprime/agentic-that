@@ -123,6 +123,8 @@ function viewWith(business, { businesses, personas, calendarPosts }) {
     writer: persona.autoFill === false ? "self" : "ai",
     apps: persona.linkedApps || [],
     photo: Boolean(persona.profile?.hasPhoto),
+    // Changes when a new photo is saved, so the old one isn't shown from the cache.
+    photoVersion: persona.profile?.savedAt || "",
   }));
   const upcoming = upcomingOf(business, businesses, calendarPosts);
   return {
@@ -213,15 +215,18 @@ export async function setStaffVoices(principal, businessId, personaIds) {
  * for marketing videos. It never posts by itself, so its own AI writing and
  * plan are switched off; it isn't one of the business's people.
  */
-export async function setBusinessAvatar(principal, businessId, personaId) {
+export async function setBusinessAvatar(principal, businessId, personaId, { fromPerson = false } = {}) {
   const personas = await deps.personas(principal.workspaceId);
   const persona = personas.find((item) => item.id === personaId);
   if (!persona) throw new BusinessInputError("That avatar doesn't exist any more. Make it again.");
-  await deps.stopPosting(principal, persona.id);
+  // An AI-made avatar never posts. A real person (with their OK) stays one of the
+  // people and keeps posting; their photo becomes the presenter for videos.
+  if (!fromPerson) await deps.stopPosting(principal, persona.id);
   await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
     const business = findBusiness(document, businessId);
-    business.avatar = { personaId: persona.id, name: persona.name, linkedAt: new Date().toISOString() };
-    business.staffPersonaIds = business.staffPersonaIds.filter((id) => id !== persona.id);
+    const now = new Date().toISOString();
+    business.avatar = { personaId: persona.id, name: persona.name, linkedAt: now, ...(fromPerson ? { fromPerson: true, consentedAt: now } : {}) };
+    if (!fromPerson) business.staffPersonaIds = business.staffPersonaIds.filter((id) => id !== persona.id);
   }));
   return getBusiness(principal.workspaceId, businessId);
 }
