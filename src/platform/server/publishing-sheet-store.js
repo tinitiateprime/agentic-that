@@ -924,6 +924,24 @@ export async function syncCompanyDriveSharing(workspaceId) {
       }
     }
 
+    // The sheet, Media and Team belong inside the company folder (where the
+    // members are let in). Anything Google left in My Drive is moved there.
+    if (!failed) {
+      try {
+        await google.placeInFolder(token, document.sheet.spreadsheetId, folderId);
+        if (document.sheet.mediaFolderId) await google.placeInFolder(token, document.sheet.mediaFolderId, folderId);
+        const teamFolder = Object.values(document.memberFolders).length ? await google.ensureFolder(token, TEAM_FOLDER, folderId) : null;
+        if (teamFolder?.id) {
+          await google.placeInFolder(token, teamFolder.id, folderId);
+          for (const entry of Object.values(document.memberFolders)) {
+            if (entry?.id && entry.rootId === folderId) await google.placeInFolder(token, entry.id, teamFolder.id);
+          }
+        }
+      } catch (error) {
+        failed = message(error, "Moving the sheet and Media into the company folder failed.");
+      }
+    }
+
     // 2. A folder with each member's name.
     const members = (await team.members(workspaceId))
       .map((member) => ({ ...member, email: String(member.email || "").trim().toLowerCase() }))

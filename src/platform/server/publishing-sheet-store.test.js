@@ -137,6 +137,8 @@ function fakeWorld() {
   google.links = [];
   google.folders = new Map();
   google.closeLinkAccess = async (_token, fileId) => { google.links.push(fileId); };
+  google.placed = [];
+  google.placeInFolder = async (_token, fileId, folderId) => { google.placed.push([fileId, folderId]); return false; };
   google.ensureFolder = async (_token, name, parentId) => {
     const key = `${parentId}/${name}`;
     if (!google.folders.has(key)) google.folders.set(key, { id: `f${google.folders.size + 1}`, url: `https://drive.google.com/drive/folders/f${google.folders.size + 1}` });
@@ -443,6 +445,8 @@ test("only each member's own Google account opens the folder; each has a folder 
 
   // No access by link: closed on the folder and the sheet, once.
   assert.deepEqual(world.google.links, ["folder", "sheet1"]);
+  // The sheet and Media are kept inside the company folder.
+  assert.deepEqual(world.google.placed.slice(0, 2), [["sheet1", "folder"], ["media", "folder"]]);
   // A folder with each person's name, in Team.
   assert.deepEqual([...world.google.folders.keys()], ["folder/Team", "f1/Owner", "f1/Riya", "f1/Arun"]);
   // Their work email until they say otherwise (never the owner themselves).

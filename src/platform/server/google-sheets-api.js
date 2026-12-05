@@ -232,13 +232,11 @@ export async function createPostingSheet(token, { companyName, timeZone, locale 
     method: "POST",
     body: { requests: [...layoutRequests(), ...lookRequests(), { updateDimensionProperties: { range: { sheetId: HELP_SHEET_ID, dimension: "COLUMNS", startIndex: 0, endIndex: 1 }, properties: { pixelSize: 900 }, fields: "pixelSize" } }] },
   });
-  // Into the company's folder, beside Media.
+  // Into the company's folder, beside Media (tried again on each sharing check).
   try {
-    const { parents = [] } = await call(token, `${DRIVE}/files/${spreadsheet.spreadsheetId}?fields=parents`);
-    const remove = parents.length ? `&removeParents=${encodeURIComponent(parents.join(","))}` : "";
-    await call(token, `${DRIVE}/files/${spreadsheet.spreadsheetId}?addParents=${encodeURIComponent(folder.id)}${remove}&fields=id`, { method: "PATCH", body: {} });
-  } catch {
-    // The sheet still works where it is (My Drive); only the tidy folder is missed.
+    await placeInFolder(token, spreadsheet.spreadsheetId, folder.id);
+  } catch (error) {
+    console.warn("The sheet couldn't be moved into the company folder", error instanceof Error ? error.message : error);
   }
   return {
     spreadsheetId: spreadsheet.spreadsheetId,
@@ -500,4 +498,33 @@ export async function closeLinkAccess(token, fileId) {
   for (const permission of data.permissions || []) {
     if (permission.type === "anyone") await unshareFile(token, fileId, permission.id);
   }
+}
+
+/**
+ * Puts a file or folder inside `folderId` if it isn't there yet (only
+ * there). Returns true when it was moved. Errors keep Google's reason.
+ */
+export async function placeInFolder(token, fileId, folderId) {
+  const { parents = [] } = await call(token, `${DRIVE}/files/${encodeURIComponent(fileId)}?fields=parents`);
+  if (parents.length === 1 && parents[0] === folderId) return false;
+  const url = new URL(`${DRIVE}/files/${encodeURIComponent(fileId)}`);
+  url.searchParams.set("addParents", folderId);
+  const remove = parents.filter((id) => id !== folderId);
+  if (remove.length) url.searchParams.set("removeParents", remove.join(","));
+  url.searchParams.set("fields", "id");
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw googleError("Google didn't answer in time.", 503);
+  }
+  if (response.ok) return true;
+  const data = await response.json().catch(() => ({}));
+  if (response.status === 401) throw googleError("Google access expired or was removed. Connect Google again on the Sheet page.", 401);
+  throw googleError(`Google Drive wouldn't move it into the company folder. Google said: "${String(data?.error?.message || "no reason given").slice(0, 200)}" (${response.status}).`, response.status >= 500 ? 503 : 400);
 }
