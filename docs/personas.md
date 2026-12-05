@@ -72,6 +72,16 @@ are its **People**.
      good, send it" sends it (as normal Publishing posts and a Google
      update). Then the business's **AI avatar** and, behind "See the
      calendar", the calendar.
+   - **A photo or video with a post**: "Add a photo or video" in Write a
+     post stores it privately straight away (the Google Sheet page's upload
+     steps, at `POST /api/businesses/<id>/posts/uploads/start`, then
+     `…/<upload>/parts/authorize|complete`). Instagram is listed but greyed
+     out ("Add a photo or video") until something is attached, and YouTube
+     until a video is; then they're ticked. The owner ticks that it's theirs
+     to post, the review shows it, and it goes with the post to every
+     account (`media: { stagedUploadId, kind, rightsConfirmed }`); Google
+     gets the words only. Ideas for this week still only suggest apps that
+     take words alone.
    - **AI avatar** (on Posts): a presenter for the business's marketing
      videos (HeyGen or Higgsfield). It's made with the avatar maker
      (`PersonaProfileMaker`, pre-filled from the business), linked as

@@ -11,6 +11,7 @@ import {
   takeFromGoogle,
 } from "@platform/server/google-business-store";
 import { draftBusinessPost, postChannels, postIdeas, publishBusinessPost, writeVideoScript } from "@platform/server/business-posts-store";
+import { authorizeSheetUploadParts, completeSheetUploadParts, startSheetUpload } from "@platform/server/publishing-sheet-store";
 import { addPerson, draftPerson, makePersonAvatar, peopleOverview, personProfile, updatePersonProfile, uploadPersonPhoto } from "@platform/server/people-store";
 import { customersOverview, draftCustomerReply, markCustomerDone, sendCustomerReply } from "@platform/server/customers-store";
 import {
@@ -59,6 +60,7 @@ import {
 //   GET    /api/businesses/<id>/people                     who to add, and accounts that could be theirs
 //   POST   /api/businesses/<id>/people/draft               their voice and a sample post, to check
 //   POST   /api/businesses/<id>/people                     add them (only with their OK)
+//   POST   /api/businesses/<id>/posts/uploads/start         a photo or video for a post (then …/<upload>/parts/authorize|complete)
 //   GET    /api/businesses/<id>/people/<person>            their profile, and whether photos can be saved
 //   PATCH  /api/businesses/<id>/people/<person>            change their name, role or who writes
 //   POST   /api/businesses/<id>/people/<person>/photo      their photo ({ dataUrl }), saved in Google Drive
@@ -209,7 +211,7 @@ export async function GET(request, context) {
 
 export async function POST(request, context) {
   try {
-    const [id, extra, third, reviewId, action] = await parts(context);
+    const [id, extra, third, reviewId, action, fifth] = await parts(context);
     const principal = await editor();
     const input = await body(request);
     if (id === "draft") return Response.json({ draft: await draftBusiness(input) });
@@ -226,6 +228,13 @@ export async function POST(request, context) {
       return Response.json(await addPerson(principal, id, input, { canUseApp: (app) => principalHasAccess(principal, `publishing.${app}`, "operate") }), { status: 201 });
     }
     if (id && extra === "posts" && third === "ideas") return Response.json(await postIdeas(principal.workspaceId, id, input));
+    // A photo or video for a post, straight to private storage: start, then parts (authorize, complete).
+    if (id && extra === "posts" && third === "uploads") {
+      if (reviewId === "start") return Response.json(await startSheetUpload(principal, input), { status: 201 });
+      if (reviewId && action === "parts" && fifth === "authorize") return Response.json(await authorizeSheetUploadParts(principal, reviewId, input));
+      if (reviewId && action === "parts" && fifth === "complete") return Response.json(await completeSheetUploadParts(principal, reviewId, input));
+      return Response.json({ message: "Not found." }, { status: 404 });
+    }
     if (id && extra === "video-script") return Response.json(await writeVideoScript(principal.workspaceId, id, input));
     if (id && extra === "posts" && third === "draft") return Response.json(await draftBusinessPost(principal.workspaceId, id, input));
     if (id && extra === "posts" && !third) {
