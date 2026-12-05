@@ -242,9 +242,22 @@ export async function browserGoogleAccess(workspaceId) {
 // Making the sheet
 
 /** What the dropdown lists hold; when it changes, they're rewritten. */
-function accountsKeyOf(labels, mediaNames = []) {
-  return createHash("sha256").update(JSON.stringify([[...labels.values()].sort(), SHEET_APPS, mediaNames, sheetsApi.SHEET_LOOK_VERSION])).digest("hex").slice(0, 16);
+function accountsKeyOf(labels, mediaNames = [], people = []) {
+  return createHash("sha256").update(JSON.stringify([[...labels.values()].sort(), SHEET_APPS, mediaNames, people, sheetsApi.SHEET_LOOK_VERSION])).digest("hex").slice(0, 16);
 }
+
+/** The team for the Who dropdown: each person's name (their email if no name). */
+async function teamPeople(workspaceId) {
+  try {
+    const members = await team.members(workspaceId);
+    return members.map((member) => ({ userId: member.userId, name: String(member.name || member.email || "").trim() })).filter((member) => member.name);
+  } catch (error) {
+    console.warn("The team couldn't be read for the Who column", message(error, ""));
+    return [];
+  }
+}
+
+const peopleNames = (people) => [...new Set(people.map((person) => person.name))].sort((a, b) => a.localeCompare(b));
 
 /** The Media folder's photos and videos for the Media dropdown, newest first, each name once. */
 function mediaNamesOf(files) {
@@ -268,12 +281,13 @@ export async function createPostingSheet(principal, { companyName, timeZone, lan
   const { accounts } = await publishing.snapshot(principal.workspaceId);
   const labels = accountLabels(accounts);
   const apps = SHEET_APPS.filter((app) => accounts.some((account) => account.platform === app));
-  const sheet = await google.createPostingSheet(token, { companyName, timeZone: zone, locale: sheetLocale(language), accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS });
+  const people = peopleNames(await teamPeople(principal.workspaceId));
+  const sheet = await google.createPostingSheet(token, { companyName, timeZone: zone, locale: sheetLocale(language), accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS, people });
   await store.mutate((current) => {
     current.sheet = { ...sheet, createdAt: iso(clock()), createdByUserId: principal.userId };
     current.rows = {};
     current.media = {};
-    current.accountsKey = accountsKeyOf(labels);
+    current.accountsKey = accountsKeyOf(labels, [], people);
     current.lastCheck = null;
     current.sharing = {};
     current.sharingAt = null;
@@ -291,6 +305,11 @@ export async function importRowsToSheet(principal, grid) {
   const document = await storeFor(principal.workspaceId).read();
   if (!document.sheet) throw new SheetInputError("Make the posting sheet first.", 409);
   const token = await accessToken(principal.workspaceId);
+  // An older sheet gets its new columns first, so the rows land in the right ones.
+  if ((document.sheet.lookVersion || 1) < sheetsApi.SHEET_LOOK_VERSION) {
+    await google.refreshSheetLook(token, document.sheet.spreadsheetId);
+    await storeFor(principal.workspaceId).mutate((current) => { if (current.sheet) current.sheet.lookVersion = sheetsApi.SHEET_LOOK_VERSION; });
+  }
   const { postsTitle } = await google.readPostingSheet(token, document.sheet.spreadsheetId, document.sheet.postsSheetId);
   await google.appendRows(token, document.sheet.spreadsheetId, postsTitle, rows);
   return { added: rows.length };
@@ -409,8 +428,10 @@ async function copyMedia(workspaceId, principal, token, file, deadline) {
 // ---------------------------------------------------------------------------
 // A check
 
-async function runActions(principal, actions) {
+async function runActions(principal, actions, people = []) {
   const results = [];
+  // A row's Who names the person the post is by: it's theirs in Publishing.
+  const byName = new Map(people.map((person) => [person.name.toLowerCase(), person]));
   for (const action of actions) {
     try {
       if (action.type === "delete") {
@@ -422,7 +443,9 @@ async function runActions(principal, actions) {
         await publishing.updateUpload(principal, action.uploadId, action.input);
         results.push({ type: "update", rowId: action.rowId, fingerprint: action.fingerprint });
       } else if (action.type === "create") {
-        const [upload] = await publishing.createUploads(principal, [action.input]);
+        const person = action.who ? byName.get(action.who.toLowerCase()) : null;
+        const actor = person ? { ...principal, userId: person.userId, name: person.name } : principal;
+        const [upload] = await publishing.createUploads(actor, [action.input]);
         results.push({ type: "create", rowId: action.rowId, uploadId: upload.id, attempt: action.attempt, fingerprint: action.fingerprint });
       }
     } catch (error) {
@@ -613,10 +636,11 @@ async function runCheck(workspaceId, startedAt) {
   }
   const mediaNames = mediaNamesOf(folderFiles);
   const labels = accountLabels(snapshot.accounts);
-  const accountsKey = accountsKeyOf(labels, mediaNames);
+  const people = await teamPeople(workspaceId);
+  const accountsKey = accountsKeyOf(labels, mediaNames, peopleNames(people));
   if (accountsKey !== document.accountsKey) {
     const apps = SHEET_APPS.filter((app) => snapshot.accounts.some((account) => account.platform === app));
-    await google.writeLists(token, spreadsheetId, { accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS, mediaNames })
+    await google.writeLists(token, spreadsheetId, { accountLabels: [...labels.values()], apps: apps.length ? apps : SHEET_APPS, mediaNames, people: peopleNames(people) })
       .then(() => store.mutate((current) => { current.accountsKey = accountsKey; }))
       .catch((error) => {
         console.warn("Sheet dropdowns couldn't be refreshed", message(error, ""));
@@ -660,7 +684,7 @@ async function runCheck(workspaceId, startedAt) {
   // Schedule, change or cancel posts.
   const current = await store.read();
   const plan = planSheet(parsed.rows, { state: current, uploadsById: uploadsBefore, now: clock(), spreadsheetId });
-  const results = plan.actions.length ? await runActions(principal, plan.actions) : [];
+  const results = plan.actions.length ? await runActions(principal, plan.actions, people) : [];
   const applied = applySheetResults(current, results, { goneRowIds: plan.goneRowIds });
   const after = plan.actions.length ? await publishing.snapshot(workspaceId) : snapshot;
   const uploadsById = new Map(after.uploads.map((upload) => [upload.id, upload]));
@@ -951,27 +975,59 @@ export async function syncCompanyDriveSharing(workspaceId) {
       try { await memberFolder(workspaceId, token, member); } catch (error) { failed = message(error, "Making a member's folder failed."); }
     }
 
-    // 3. Each member's Google account, as Editor; the rest lose it.
+    // 3. Each member's Google account, as Editor, on what's theirs: the
+    // sheet, Media and their own folder. Workspace Owners get the whole
+    // company folder (everyone's). Anything else they had is taken away.
     const owner = String(document.google.email || "").toLowerCase();
-    const wanted = new Set(members.map((member) => driveEmailOf(document, member)).filter((email) => email && email !== owner));
-    const sharing = { ...document.sharing };
-    for (const email of wanted) {
+    const fresh = await store.read();
+    const desired = new Map();
+    for (const member of members) {
+      const email = driveEmailOf(document, member);
+      if (!email || email === owner) continue;
+      const own = fresh.memberFolders[member.userId];
+      const files = member.manager
+        ? [folderId]
+        : [document.sheet.spreadsheetId, document.sheet.mediaFolderId, own?.rootId === folderId ? own.id : ""];
+      if (!desired.has(email)) desired.set(email, new Set());
+      for (const fileId of files.filter(Boolean)) desired.get(email).add(fileId);
+    }
+    // A Workspace Owner's whole-folder access covers the rest.
+    for (const files of desired.values()) if (files.has(folderId)) for (const fileId of [...files]) if (fileId !== folderId) files.delete(fileId);
+
+    const sharing = {};
+    for (const [email, entry] of Object.entries(document.sharing)) {
+      // Older entries held one permission, on the company folder.
+      const grants = entry.grants || (entry.permissionId ? { [folderId]: entry.permissionId } : {});
+      sharing[email] = { state: entry.state, at: entry.at, grants: { ...grants } };
+    }
+    for (const [email, files] of desired) {
       if (failed) break;
-      const entry = sharing[email];
-      if (entry?.state === "shared") continue;
-      if (entry?.state === "no_google" && Date.parse(entry.at) > clock() - SHARE_RETRY_MS) continue;
+      const entry = sharing[email] || { state: "waiting", at: iso(clock()), grants: {} };
+      sharing[email] = entry;
+      if (entry.state === "no_google" && Date.parse(entry.at) > clock() - SHARE_RETRY_MS) continue;
       try {
-        sharing[email] = { state: "shared", permissionId: await google.shareFile(token, folderId, email, { message: SHARE_MESSAGE }), at: iso(clock()) };
+        for (const fileId of files) {
+          if (entry.grants[fileId]) continue;
+          // Google emails them once, with the first file shared.
+          const notify = Object.keys(entry.grants).length === 0;
+          entry.grants[fileId] = await google.shareFile(token, fileId, email, { message: SHARE_MESSAGE, notify });
+        }
+        for (const [fileId, permissionId] of Object.entries(entry.grants)) {
+          if (files.has(fileId)) continue;
+          await google.unshareFile(token, fileId, permissionId);
+          delete entry.grants[fileId];
+        }
+        Object.assign(entry, { state: "shared", at: iso(clock()) });
       } catch (error) {
-        if (error?.code === "no_google") sharing[email] = { state: "no_google", at: iso(clock()) };
+        if (error?.code === "no_google") Object.assign(entry, { state: "no_google", at: iso(clock()) });
         else failed = message(error, "Sharing failed.");
       }
     }
     if (!failed) {
       for (const [email, entry] of Object.entries(sharing)) {
-        if (wanted.has(email)) continue;
+        if (desired.has(email)) continue;
         try {
-          if (entry.permissionId) await google.unshareFile(token, folderId, entry.permissionId);
+          for (const [fileId, permissionId] of Object.entries(entry.grants)) await google.unshareFile(token, fileId, permissionId);
           delete sharing[email];
         } catch (error) {
           failed = message(error, "Taking access away failed.");
@@ -1015,7 +1071,10 @@ export async function myDriveFolders(principal) {
     const token = await accessToken(principal.workspaceId);
     const mine = await memberFolder(principal.workspaceId, token, { userId: principal.userId, name: principal.name, email: principal.email });
     const email = driveEmailOf(document, { userId: principal.userId, email: principal.email });
-    return { mine: mine.url, company: document.sheet.folderUrl || "", email, chosen: Boolean(document.driveEmails[principal.userId]), access: accessOf(document, email) };
+    // The whole company folder (everyone's folders) is for Workspace Owners and whoever connected Google.
+    const members = await team.members(principal.workspaceId).catch(() => []);
+    const whole = email === String(document.google.email || "").toLowerCase() || members.some((member) => member.userId === principal.userId && member.manager);
+    return { mine: mine.url, company: whole ? document.sheet.folderUrl || "" : "", media: document.sheet.mediaFolderUrl || "", email, chosen: Boolean(document.driveEmails[principal.userId]), access: accessOf(document, email) };
   } catch (error) {
     console.warn("The member's Drive folder couldn't be opened", message(error, ""));
     return null;

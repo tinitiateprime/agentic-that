@@ -92,7 +92,7 @@ function fakeWorld() {
     refresh: async () => ({ accessToken: "fresh-token", refreshToken: "", expiresIn: 3600 }),
     createPostingSheet: async (_token, input) => {
       google.created = input;
-      return { spreadsheetId: "sheet1", url: "https://docs.google.com/spreadsheets/d/sheet1", title: "Saffron – Posts", timeZone: input.timeZone, postsSheetId: 101, folderId: "folder", folderUrl: "https://drive.google.com/drive/folders/folder", mediaFolderId: "media", mediaFolderUrl: "https://drive.google.com/drive/folders/media", lookVersion: google.makeOldSheet ? undefined : 3 };
+      return { spreadsheetId: "sheet1", url: "https://docs.google.com/spreadsheets/d/sheet1", title: "Saffron – Posts", timeZone: input.timeZone, postsSheetId: 101, folderId: "folder", folderUrl: "https://drive.google.com/drive/folders/folder", mediaFolderId: "media", mediaFolderUrl: "https://drive.google.com/drive/folders/media", lookVersion: google.makeOldSheet ? undefined : 4 };
     },
     writeLists: async (_token, _id, lists) => { google.lists = lists; },
     refreshSheetLook: async () => { google.lookRefreshed = (google.lookRefreshed || 0) + 1; },
@@ -122,16 +122,20 @@ function fakeWorld() {
       return { resourceId: `res_${google.watches.length}`, expiration: body.expiration };
     },
     stopWatch: async (_token, watch) => { google.stopped.push(watch.channelId); },
-    shared: new Map(),
     noGoogle: new Set(),
+    // email → the files shared with it
+    shared: new Map(),
     shareFile: async (_token, fileId, email) => {
-      assert.equal(fileId, "folder", "the company's AgenticThat folder is shared");
       if (google.noGoogle.has(email)) throw Object.assign(new Error("no Google account"), { code: "no_google" });
-      google.shared.set(email, `perm_${email}`);
-      return `perm_${email}`;
+      if (!google.shared.has(email)) google.shared.set(email, new Set());
+      google.shared.get(email).add(fileId);
+      return `perm_${email}_${fileId}`;
     },
-    unshareFile: async (_token, _fileId, permissionId) => {
-      for (const [email, id] of google.shared) if (id === permissionId) google.shared.delete(email);
+    unshareFile: async (_token, fileId, permissionId) => {
+      for (const [email, files] of google.shared) {
+        if (permissionId === `perm_${email}_${fileId}`) files.delete(fileId);
+        if (!files.size) google.shared.delete(email);
+      }
     },
   };
   google.links = [];
@@ -152,12 +156,12 @@ function fakeWorld() {
   return { publishing, google, team, uploads, calls, stored, labels, grid, files };
 }
 
-// Date, Time, App, Account, Post text, Media, Title, Kind, Ready, Status, Post link, Row ID
+// Date, Time, App, Account, Who, Post text, Media, Title, Kind, Ready, Status, Post link, Row ID
 const row = (fields = {}) => {
-  const values = { date: "2026-12-05", time: "09:30", app: "X", account: "Saffron Table (X)", text: "Biryani Friday", media: "", title: "", kind: "", ready: true, ...fields };
-  return [values.date, values.time, values.app, values.account, values.text, values.media, values.title, values.kind, values.ready, "", "", ""];
+  const values = { date: "2026-12-05", time: "09:30", app: "X", account: "Saffron Table (X)", who: "", text: "Biryani Friday", media: "", title: "", kind: "", ready: true, ...fields };
+  return [values.date, values.time, values.app, values.account, values.who, values.text, values.media, values.title, values.kind, values.ready, "", "", ""];
 };
-const status = (world, number) => world.grid[number - 1][9];
+const status = (world, number) => world.grid[number - 1][10];
 
 async function setUp(workspaceId, prepare = () => {}) {
   const world = fakeWorld();
@@ -186,7 +190,7 @@ test("connect, make the sheet, and a Ready row is scheduled with its status writ
   assert.equal(upload.scheduledAt, "2026-12-05T04:00:00.000Z");
   assert.equal(upload.createdByUserId, "user_owner");
   assert.equal(status(world, 2), "Scheduled for Sat 05 Dec 2026, 9:30 AM");
-  assert.match(world.grid[1][11], /^r[a-f0-9]{10}$/, "the row got its id");
+  assert.match(world.grid[1][12], /^r[a-f0-9]{10}$/, "the row got its id");
   assert.equal(status(world, 3), "Draft: tick Ready to schedule it.");
   assert.deepEqual(result.lastCheck.counts, { scheduled: 1, posted: 0, problems: 0, drafts: 1, failed: 0, waiting: 0 });
 
@@ -198,7 +202,7 @@ test("connect, make the sheet, and a Ready row is scheduled with its status writ
   Object.assign(upload, { status: "posted", postedAt: "2026-12-05T04:01:00.000Z", postUrl: "https://x.com/s/status/1" });
   await checkSheet(principal.workspaceId, { force: true });
   assert.equal(status(world, 2), "Posted ✓ Sat 05 Dec 2026, 9:31 AM");
-  assert.equal(world.grid[1][10], "https://x.com/s/status/1");
+  assert.equal(world.grid[1][11], "https://x.com/s/status/1");
 });
 
 test("the desktop helper's backup checks come every few minutes, and never twice at once", async (t) => {
@@ -261,7 +265,7 @@ test("statuses aren't written into rows that moved during the check", async (t) 
   world.google.beforeSecondRead = () => world.grid.splice(1, 0, row({ text: "Inserted above" }));
   const result = await checkSheet(principal.workspaceId, { force: true });
   assert.match(result.lastCheck.warning, /changed while it was being checked/);
-  assert.equal(world.grid[1][9], "", "nothing was written");
+  assert.equal(world.grid[1][10], "", "nothing was written");
   // Next time it settles: the inserted row is scheduled too, each row has its own status.
   await checkSheet(principal.workspaceId, { force: true });
   assert.equal(world.uploads.size, 2);
@@ -275,9 +279,9 @@ test("Excel rows are added unticked; disconnecting forgets Google but leaves sch
   const { world, principal } = await setUp("ws_sheet_5");
   const { added } = await importRowsToSheet(principal, [["Date", "Time", "App", "Account", "Caption"], ["2026-12-07", "10:00", "X", "Saffron Table", "From Excel"]]);
   assert.equal(added, 1);
-  assert.equal(world.grid[1][4], "From Excel");
-  assert.equal(world.grid[1][8], false);
-  world.grid[1][8] = true;
+  assert.equal(world.grid[1][5], "From Excel");
+  assert.equal(world.grid[1][9], false);
+  world.grid[1][9] = true;
   await checkSheet(principal.workspaceId, { force: true });
   assert.equal(world.uploads.size, 1);
   const overview = await disconnectSheets(principal);
@@ -433,40 +437,49 @@ test("if Google refuses the new look, the Sheet page says so", async (t) => {
 
 const member = (name, email) => ({ userId: `u_${email.split("@")[0]}`, name, email });
 
-test("only each member's own Google account opens the folder; each has a folder of their own", async () => {
+test("each member's own Google account opens the sheet, Media and only their own folder", async () => {
   const { world, principal } = await setUp("ws_sheet_sharing");
   const ws = principal.workspaceId;
-  const owner = member("Owner", "owner@example.com");
+  const owner = { ...member("Owner", "owner@example.com"), manager: true };
+  const boss = { ...member("Boss", "boss@tinitiateai.com"), manager: true };
   const riya = member("Riya", "Riya@TinitiateAI.com");
   const arun = member("Arun", "arun@tinitiateai.com");
-  world.team.members = [owner, riya, arun];
+  world.team.members = [owner, boss, riya, arun];
   world.google.noGoogle.add("arun@tinitiateai.com");
   await syncCompanyDriveSharing(ws);
+  const files = (email) => [...(world.google.shared.get(email) || [])].sort();
+  const folderOf = (name) => world.google.folders.get(`f1/${name}`).id;
 
   // No access by link: closed on the folder and the sheet, once.
   assert.deepEqual(world.google.links, ["folder", "sheet1"]);
   // The sheet and Media are kept inside the company folder.
   assert.deepEqual(world.google.placed.slice(0, 2), [["sheet1", "folder"], ["media", "folder"]]);
   // A folder with each person's name, in Team.
-  assert.deepEqual([...world.google.folders.keys()], ["folder/Team", "f1/Owner", "f1/Riya", "f1/Arun"]);
-  // Their work email until they say otherwise (never the owner themselves).
-  assert.deepEqual([...world.google.shared.keys()], ["riya@tinitiateai.com"]);
+  assert.deepEqual([...world.google.folders.keys()], ["folder/Team", "f1/Owner", "f1/Boss", "f1/Riya", "f1/Arun"]);
+  // Riya: the sheet, Media and her own folder. Not Arun's, not the whole company folder.
+  assert.deepEqual(files("riya@tinitiateai.com"), [folderOf("Riya"), "media", "sheet1"].sort());
+  // A Workspace Owner: the whole company folder. The Google account it belongs to: nothing to share.
+  assert.deepEqual(files("boss@tinitiateai.com"), ["folder"]);
+  assert.equal(world.google.shared.has("owner@example.com"), false);
   let mine = await myDriveFolders({ workspaceId: ws, userId: arun.userId, name: "Arun", email: arun.email });
-  assert.deepEqual({ email: mine.email, access: mine.access, chosen: mine.chosen }, { email: "arun@tinitiateai.com", access: "no_google", chosen: false });
+  assert.deepEqual({ email: mine.email, access: mine.access, company: mine.company }, { email: "arun@tinitiateai.com", access: "no_google", company: "" });
 
   // Arun gives his Gmail: shared with it at once.
   await setDriveEmail(ws, arun.userId, "Arun.K@gmail.com");
-  assert.equal(world.google.shared.has("arun.k@gmail.com"), true);
+  assert.deepEqual(files("arun.k@gmail.com"), [folderOf("Arun"), "media", "sheet1"].sort());
   mine = await myDriveFolders({ workspaceId: ws, userId: arun.userId, name: "Arun", email: arun.email });
   assert.deepEqual({ email: mine.email, access: mine.access, chosen: mine.chosen }, { email: "arun.k@gmail.com", access: "shared", chosen: true });
+  const bossView = await myDriveFolders({ workspaceId: ws, userId: boss.userId, name: "Boss", email: boss.email });
+  assert.equal(bossView.company, "https://drive.google.com/drive/folders/folder", "Workspace Owners see the Company folder");
 
-  // Riya switches to her Gmail: the work address loses it.
+  // Riya switches to her Gmail: the work address loses everything.
   await setDriveEmail(ws, riya.userId, "riya@gmail.com");
-  assert.deepEqual([...world.google.shared.keys()].sort(), ["arun.k@gmail.com", "riya@gmail.com"]);
+  assert.equal(world.google.shared.has("riya@tinitiateai.com"), false);
+  assert.deepEqual(files("riya@gmail.com"), [folderOf("Riya"), "media", "sheet1"].sort());
 
   // The team list for whoever manages the team.
   const list = await driveTeam(ws);
-  assert.deepEqual(list.map((item) => [item.name, item.email, item.access]), [["Arun", "arun.k@gmail.com", "shared"], ["Owner", "owner@example.com", "owner"], ["Riya", "riya@gmail.com", "shared"]]);
+  assert.deepEqual(list.map((item) => [item.name, item.email, item.access]), [["Arun", "arun.k@gmail.com", "shared"], ["Boss", "boss@tinitiateai.com", "shared"], ["Owner", "owner@example.com", "owner"], ["Riya", "riya@gmail.com", "shared"]]);
 
   // Only members, and only real emails.
   await assert.rejects(() => setDriveEmail(ws, "u_stranger", "x@gmail.com"), /Publishing access/);
@@ -474,12 +487,13 @@ test("only each member's own Google account opens the folder; each has a folder 
 
   // What Riya saves goes into her folder.
   await saveToCompanyDrive(ws, ["Personas", "Chef Ravi"], [{ name: "a.jpg", mimeType: "image/jpeg", bytes: Buffer.from("x") }], { member: riya });
-  assert.equal(world.google.uploads[0].parentId, world.google.folders.get(`${world.google.folders.get("f3/Personas").id}/Chef Ravi`).id);
+  assert.equal(world.google.uploads[0].parentId, world.google.folders.get(`${world.google.folders.get(`${folderOf("Riya")}/Personas`).id}/Chef Ravi`).id);
 
-  // Riya leaves: her Google account loses it.
-  world.team.members = [owner, arun];
+  // Riya leaves: her Google account loses it all. Boss stops being an owner: only what's theirs.
+  world.team.members = [owner, { ...boss, manager: false }, arun];
   await syncCompanyDriveSharing(ws);
-  assert.deepEqual([...world.google.shared.keys()], ["arun.k@gmail.com"]);
+  assert.equal(world.google.shared.has("riya@gmail.com"), false);
+  assert.deepEqual(files("boss@tinitiateai.com"), [folderOf("Boss"), "media", "sheet1"].sort());
   assert.equal(world.google.links.length, 2, "link access is closed once");
 
   // The regular check waits an hour between runs.
@@ -508,4 +522,19 @@ test("photos in someone's own folder show in the Media dropdown and can be poste
   const result = await checkSheet(principal.workspaceId, { force: true });
   assert.deepEqual(world.google.lists.mediaNames, ["diwali.jpg", "menu.jpg"], "both folders are in the dropdown, newest first");
   assert.equal(result.lastCheck.ok, true, result.lastCheck.error);
+});
+
+test("the Who dropdown lists the team, and a row's post is by the person it names", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_who", (fresh) => {
+    fresh.team.members = [member("Riya Sharma", "riya@tinitiateai.com"), member("Arun", "arun@tinitiateai.com")];
+  });
+  world.grid.push(row({ who: "riya sharma" }), row({ text: "No name" }));
+  const result = await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(result.lastCheck.ok, true, result.lastCheck.error);
+  assert.deepEqual(world.google.created.people, ["Arun", "Riya Sharma"], "the new sheet starts with the team in Who");
+  const [byRiya, byNobody] = world.uploads.values();
+  assert.deepEqual([byRiya.createdByUserId, byRiya.createdByName], ["u_riya", "Riya Sharma"]);
+  assert.equal(byNobody.createdByUserId, "user_owner", "no Who: the person who connected Google");
 });

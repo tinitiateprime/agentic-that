@@ -64,18 +64,19 @@ export const TIME_CHOICES = Array.from({ length: 96 }, (_, index) => {
 });
 
 /** The look of the sheet: raise it when lookRequests changes, and existing sheets get the new look on their next check. */
-export const SHEET_LOOK_VERSION = 3;
-const LIST_COLUMNS = 5;
+export const SHEET_LOOK_VERSION = 4;
+const LIST_COLUMNS = 6;
 
-/** The Lists tab (hidden): the Account, App, Kind, Media and Time dropdowns read from it. */
-export function listValues(accountLabels, apps, mediaNames = []) {
+/** The Lists tab (hidden): the Account, App, Kind, Media, Time and Who dropdowns read from it. */
+export function listValues(accountLabels, apps, mediaNames = [], people = []) {
   const accounts = [...accountLabels].sort((a, b) => a.localeCompare(b));
   const appNames = apps.map((app) => APP_LABELS[app]);
   const media = mediaNames.slice(0, LIST_ROWS - 1);
-  const rows = [["Accounts", "Apps", "Kinds", "Media", "Times"]];
-  const count = Math.max(accounts.length, appNames.length, KINDS.length, media.length, TIME_CHOICES.length);
+  const names = [...new Set(people.filter(Boolean))].sort((a, b) => a.localeCompare(b)).slice(0, LIST_ROWS - 1);
+  const rows = [["Accounts", "Apps", "Kinds", "Media", "Times", "People"]];
+  const count = Math.max(accounts.length, appNames.length, KINDS.length, media.length, TIME_CHOICES.length, names.length);
   for (let index = 0; index < count; index += 1) {
-    rows.push([accounts[index] || "", appNames[index] || "", KINDS[index] || "", media[index] || "", TIME_CHOICES[index] || ""]);
+    rows.push([accounts[index] || "", appNames[index] || "", KINDS[index] || "", media[index] || "", TIME_CHOICES[index] || "", names[index] || ""]);
   }
   return rows;
 }
@@ -118,6 +119,7 @@ const HINTS = {
   time: "Pick a time or type one, like 14:30 or 2:30 PM.",
   app: "Pick the app.",
   account: "Pick the account to post from.",
+  who: "Who made this post. Pick your name.",
   text: "The post's text (caption).",
   media: "Pick a photo or video from the Media folder. Upload new ones on AgenticThat's Sheet page.",
   title: "YouTube video title. Needed for Reddit.",
@@ -166,6 +168,7 @@ function lookRequests() {
     rule("app", list("B")),
     rule("account", list("A")),
     rule("media", list("D")),
+    rule("who", list("F")),
     rule("kind", { type: "ONE_OF_LIST", values: KINDS.map((kind) => ({ userEnteredValue: kind })) }),
     rule("ready", { type: "BOOLEAN" }, true),
     // The whole row says where it stands.
@@ -187,6 +190,23 @@ export async function refreshSheetLook(token, spreadsheetId) {
   const posts = (meta.sheets || []).find((sheet) => sheet.properties?.sheetId === POSTS_SHEET_ID);
   const lists = (meta.sheets || []).find((sheet) => sheet.properties?.sheetId === LISTS_SHEET_ID);
   if (!posts || !lists) throw googleError("The sheet's Posts or Lists tab is missing.", 409);
+  // A sheet made before the Who column: it goes in after Account.
+  const head = await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`${quote(posts.properties.title)}!1:1`)}`);
+  const headers = (head.values?.[0] || []).map((value) => String(value).trim().toLowerCase());
+  if (!headers.includes("who")) {
+    const at = column("who");
+    await call(token, `${SHEETS}/${spreadsheetId}:batchUpdate`, {
+      method: "POST",
+      body: {
+        requests: [
+          { insertDimension: { range: { sheetId: POSTS_SHEET_ID, dimension: "COLUMNS", startIndex: at, endIndex: at + 1 }, inheritFromBefore: true } },
+          { updateCells: { range: { sheetId: POSTS_SHEET_ID, startRowIndex: 0, endRowIndex: 1, startColumnIndex: at, endColumnIndex: at + 1 }, rows: [{ values: [{ ...text("Who"), userEnteredFormat: { textFormat: { bold: true }, backgroundColor: { red: 0.93, green: 0.95, blue: 1 } } }] }], fields: "userEnteredValue,userEnteredFormat" } },
+          { updateDimensionProperties: { range: { sheetId: POSTS_SHEET_ID, dimension: "COLUMNS", startIndex: at, endIndex: at + 1 }, properties: { pixelSize: SHEET_COLUMNS[at].width }, fields: "pixelSize" } },
+          { repeatCell: { range: { sheetId: POSTS_SHEET_ID, startRowIndex: 1, startColumnIndex: at, endColumnIndex: at + 1 }, cell: { userEnteredValue: null, dataValidation: null }, fields: "userEnteredValue,dataValidation" } },
+        ],
+      },
+    });
+  }
   const removeColors = (posts.conditionalFormats || []).map(() => ({ deleteConditionalFormatRule: { sheetId: POSTS_SHEET_ID, index: 0 } }));
   const widenLists = (lists.properties.gridProperties?.columnCount || 0) < LIST_COLUMNS
     ? [{ updateSheetProperties: { properties: { sheetId: LISTS_SHEET_ID, gridProperties: { rowCount: LIST_ROWS, columnCount: LIST_COLUMNS } }, fields: "gridProperties(rowCount,columnCount)" } }]
@@ -198,11 +218,11 @@ export async function refreshSheetLook(token, spreadsheetId) {
  * Makes "AgenticThat – <company>" in the person's Drive with the posting
  * sheet and a Media folder inside it.
  */
-export async function createPostingSheet(token, { companyName, timeZone, locale = "", accountLabels = [], apps = SHEET_APPS }) {
+export async function createPostingSheet(token, { companyName, timeZone, locale = "", accountLabels = [], apps = SHEET_APPS, people = [] }) {
   const name = String(companyName || "My company").replace(/\s+/g, " ").trim().slice(0, 80) || "My company";
   const folder = await createFolder(token, `AgenticThat – ${name}`);
   const media = await createFolder(token, MEDIA_FOLDER_NAME, folder.id);
-  const lists = listValues(accountLabels, apps, []);
+  const lists = listValues(accountLabels, apps, [], people);
   const spreadsheet = await call(token, SHEETS, {
     method: "POST",
     body: {
@@ -253,10 +273,10 @@ export async function createPostingSheet(token, { companyName, timeZone, locale 
 }
 
 /** Rewrites the dropdown lists when the workspace's accounts or the Media folder's files change. */
-export async function writeLists(token, spreadsheetId, { accountLabels = [], apps = SHEET_APPS, mediaNames = [] }) {
-  const rows = listValues(accountLabels, apps, mediaNames);
-  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:E${LIST_ROWS}`)}:clear`, { method: "POST", body: {} });
-  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:E${rows.length}`)}?valueInputOption=RAW`, { method: "PUT", body: { values: rows } });
+export async function writeLists(token, spreadsheetId, { accountLabels = [], apps = SHEET_APPS, mediaNames = [], people = [] }) {
+  const rows = listValues(accountLabels, apps, mediaNames, people);
+  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:F${LIST_ROWS}`)}:clear`, { method: "POST", body: {} });
+  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`Lists!A1:F${rows.length}`)}?valueInputOption=RAW`, { method: "PUT", body: { values: rows } });
 }
 
 // ---------------------------------------------------------------------------
@@ -446,11 +466,11 @@ export async function downloadFile(token, fileId) {
  * Google emails them a link. Returns the permission id. An address without a
  * Google account fails with `code: "no_google"`.
  */
-export async function shareFile(token, fileId, email, { message = "" } = {}) {
+export async function shareFile(token, fileId, email, { message = "", notify = true } = {}) {
   const url = new URL(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions`);
-  url.searchParams.set("sendNotificationEmail", "true");
+  url.searchParams.set("sendNotificationEmail", notify ? "true" : "false");
   url.searchParams.set("fields", "id");
-  if (message) url.searchParams.set("emailMessage", message.slice(0, 500));
+  if (message && notify) url.searchParams.set("emailMessage", message.slice(0, 500));
   let response;
   try {
     response = await fetch(url, {

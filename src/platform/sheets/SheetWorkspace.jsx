@@ -339,7 +339,7 @@ export default function SheetWorkspace({ canEdit }) {
               <div className={styles.actions}>
                 <a className={styles.primary} href={sheet.url} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Open sheet</a>
                 {overview.myDrive?.mine && <a className={styles.secondary} href={overview.myDrive.mine} target="_blank" rel="noreferrer"><FolderOpen size={16} /> My folder</a>}
-                {sheet.folderUrl && <a className={styles.secondary} href={sheet.folderUrl} target="_blank" rel="noreferrer"><FolderOpen size={16} /> Company folder</a>}
+                {overview.myDrive?.company && <a className={styles.secondary} href={overview.myDrive.company} target="_blank" rel="noreferrer"><FolderOpen size={16} /> Company folder</a>}
                 <a className={styles.secondary} href={sheet.mediaFolderUrl} target="_blank" rel="noreferrer"><FolderOpen size={16} /> Media folder</a>
                 <button type="button" className={styles.secondary} onClick={() => check()} disabled={Boolean(busy) || overview.checking}>
                   <RefreshCw size={16} className={busy === "check" ? styles.spin : ""} /> Check now
@@ -482,7 +482,7 @@ function DriveAccess({ overview, busy, onSave }) {
       {mine && (
         <div className={`${styles.note} ${mine.access === "shared" || mine.access === "owner" ? "" : styles.warn}`} style={{ display: "grid", gap: 8 }}>
           <strong>Your Google account for Drive</strong>
-          <span>Only the Google account you give here opens the sheet, My folder and the Company folder. Use any Google login (Gmail is fine).</span>
+          <span>Only the Google account you give here opens the sheet, the Media folder and My folder (other people&rsquo;s folders stay theirs). Use any Google login (Gmail is fine).</span>
           <DriveEmailForm value={mine.email} busy={busy} label="Your Google account for Drive" onSave={(email) => onSave(email)} />
           <small>{mine.email}: {ACCESS_TEXT[mine.access] || ACCESS_TEXT.waiting}</small>
         </div>

@@ -22,10 +22,10 @@ const accounts = [
   { id: "acc_li", platform: "linkedin", enabled: true, displayName: "Arjun Menon" },
   { id: "acc_off", platform: "facebook", enabled: false, displayName: "Old Page" },
 ];
-// Date, Time, App, Account, Post text, Media, Title, Kind, Ready, Status, Post link, Row ID
+// Date, Time, App, Account, Who, Post text, Media, Title, Kind, Ready, Status, Post link, Row ID
 const row = (overrides = {}) => {
-  const values = { date: "2026-12-05", time: "09:30", app: "X", account: "Saffron Table (X)", text: "Biryani Friday", media: "", title: "", kind: "", ready: true, status: "", link: "", rowId: "", ...overrides };
-  return [values.date, values.time, values.app, values.account, values.text, values.media, values.title, values.kind, values.ready, values.status, values.link, values.rowId];
+  const values = { date: "2026-12-05", time: "09:30", app: "X", account: "Saffron Table (X)", who: "", text: "Biryani Friday", media: "", title: "", kind: "", ready: true, status: "", link: "", rowId: "", ...overrides };
+  return [values.date, values.time, values.app, values.account, values.who, values.text, values.media, values.title, values.kind, values.ready, values.status, values.link, values.rowId];
 };
 let counter = 0;
 const ids = () => `r${String(++counter).padStart(8, "0")}`;
@@ -258,7 +258,7 @@ test("an Excel file's posts become sheet rows, unticked", () => {
     ["2026-12-06", "6:30 PM", "X", "Hello", ""],
   ]);
   assert.equal(rows.length, 2);
-  assert.deepEqual(rows[0].slice(0, 9), ["2026-12-05", "09:00", "Instagram", "", "Menu day", "menu.jpg", "", "", false]);
+  assert.deepEqual(rows[0].slice(0, 10), ["2026-12-05", "09:00", "Instagram", "", "", "Menu day", "menu.jpg", "", "", false]);
   assert.equal(rows[1][1], "18:30");
   assert.throws(() => rowsFromExcel([["a", "b"]]), /heading row/);
 });
@@ -278,9 +278,9 @@ test("the Time dropdown has every quarter hour, and the Lists tab holds every dr
   assert.deepEqual(TIME_CHOICES.slice(0, 2), ["12:00 AM", "12:15 AM"]);
   assert.equal(TIME_CHOICES[38], "9:30 AM");
   assert.equal(TIME_CHOICES[95], "11:45 PM");
-  const rows = listValues(["B (X)", "A (Instagram)"], ["instagram", "x"], ["menu.jpg"]);
-  assert.deepEqual(rows[0], ["Accounts", "Apps", "Kinds", "Media", "Times"]);
-  assert.deepEqual(rows[1], ["A (Instagram)", "Instagram", "Brand", "menu.jpg", "12:00 AM"]);
+  const rows = listValues(["B (X)", "A (Instagram)"], ["instagram", "x"], ["menu.jpg"], ["Riya", "Arun"]);
+  assert.deepEqual(rows[0], ["Accounts", "Apps", "Kinds", "Media", "Times", "People"]);
+  assert.deepEqual(rows[1], ["A (Instagram)", "Instagram", "Brand", "menu.jpg", "12:00 AM", "Arun"]);
   assert.equal(rows.length, 97);
   // Times picked from the list are read back as times.
   const { rows: read } = readSheetRows([SHEET_HEADERS, row({ time: "2:45 PM" })], { accounts, timeZone: "UTC", now: NOW, newId: ids });

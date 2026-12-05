@@ -606,7 +606,7 @@ export async function switchAccountWorkspace(principal, workspaceIdInput) {
 /**
  * The company's active members who work in Publishing (every role that can
  * see it, not "Persona (own posts only)"): each gets a folder in the
- * company's AgenticThat folder in Google Drive. [{ userId, email, name }]
+ * company's AgenticThat folder in Google Drive. [{ userId, email, name, manager }]
  */
 export async function driveTeamMembers(workspaceId) {
   const sql = await getPlatformSql();
@@ -624,7 +624,11 @@ export async function driveTeamMembers(workspaceId) {
   const members = new Map();
   for (const row of rows) {
     if (!publishingRoles.has(String(row.role_id))) continue;
-    members.set(String(row.id), { userId: String(row.id), email: String(row.email), name: String(row.name || "") });
+    const id = String(row.id);
+    const known = members.get(id) || { userId: id, email: String(row.email), name: String(row.name || ""), manager: false };
+    // Workspace Owners open the whole company folder; others only what's theirs.
+    if (String(row.role_id) === "role_workspace_owner") known.manager = true;
+    members.set(id, known);
   }
   return [...members.values()];
 }

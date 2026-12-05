@@ -34,6 +34,7 @@ export const SHEET_COLUMNS = [
   { key: "time", header: "Time", width: 80, aliases: ["time", "post time", "publish time", "posting time"] },
   { key: "app", header: "App", width: 110, aliases: ["app", "platform", "network", "channel", "social", "social media"] },
   { key: "account", header: "Account", width: 200, aliases: ["account", "page", "profile", "handle", "post as", "account name"] },
+  { key: "who", header: "Who", width: 140, aliases: ["who", "by", "posted by", "author", "owner", "person", "team member", "made by"] },
   { key: "text", header: "Post text", width: 380, aliases: ["post text", "text", "caption", "content", "post", "message", "copy", "description"] },
   { key: "media", header: "Media", width: 170, aliases: ["media", "photo", "image", "video", "picture", "file", "media file", "photo/video"] },
   { key: "title", header: "Title", width: 170, aliases: ["title", "video title", "headline"] },
@@ -197,7 +198,7 @@ export function readSheetRows(values, { accounts = [], timeZone = "UTC", now = D
     if (rowId && seenIds.has(rowId)) rowId = "";
     if (!rowId && !empty) rowId = newId();
     if (rowId) seenIds.add(rowId);
-    rows.push({ number, rowId, empty, ready: isReady(get("ready")), written, ...checkRow(fields, { usable, labels, timeZone, now }) });
+    rows.push({ number, rowId, empty, ready: isReady(get("ready")), written, who: cellText(get("who")), ...checkRow(fields, { usable, labels, timeZone, now }) });
   });
   return { columns, rows, problem: "", truncated: body.length > MAX_SHEET_ROWS };
 }
@@ -375,7 +376,7 @@ export function planSheet(rows, { state = {}, uploadsById = new Map(), now = Dat
     if (upload?.status === "queued") actions.push({ type: "delete", rowId: row.rowId, uploadId: upload.id });
     // A new try of a row that had a post before gets a new id, so Publishing doesn't hand back the old one.
     const attempt = record.uploadId ? (record.attempt || 0) + 1 : record.attempt || 0;
-    actions.push({ type: "create", rowId: row.rowId, fingerprint, attempt, input: uploadInputFor(row, { spreadsheetId, attempt }) });
+    actions.push({ type: "create", rowId: row.rowId, fingerprint, attempt, who: row.who || "", input: uploadInputFor(row, { spreadsheetId, attempt }) });
   }
   // Rows taken out of the sheet: their waiting posts are cancelled.
   const gone = Object.entries(remembered).filter(([rowId]) => !seen.has(rowId));
