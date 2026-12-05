@@ -134,7 +134,14 @@ function connectGoogle(event) {
 }
 
 export default function SheetWorkspace({ canEdit }) {
-  const [overview, setOverview] = useState(null);
+  const [overview, setFullOverview] = useState(null);
+  // A sheet check's answer has no Drive accounts: keep the ones already shown,
+  // so the "Your Google account" box doesn't vanish while someone types.
+  const setOverview = useCallback((next) => {
+    setFullOverview((previous) => (next && previous && !("myDrive" in next)
+      ? { ...next, myDrive: previous.myDrive, driveTeam: previous.driveTeam }
+      : next));
+  }, []);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [note, setNote] = useState(null);
@@ -153,7 +160,7 @@ export default function SheetWorkspace({ canEdit }) {
     } finally {
       if (!quiet) setBusy("");
     }
-  }, []);
+  }, [setOverview]);
 
   // Opening the page shows the saved state at once, then checks the sheet.
   useEffect(() => {
@@ -461,7 +468,10 @@ function DriveEmailForm({ value, busy, onSave, label }) {
         placeholder="name@gmail.com"
         style={{ minWidth: 240, padding: "8px 10px", border: "1px solid #d2d7e0", borderRadius: 10 }}
       />
-      <button type="submit" className={styles.secondary} disabled={Boolean(busy) || !email.trim() || email.trim().toLowerCase() === value}>Save</button>
+      <button type="submit" className={email.trim() && email.trim().toLowerCase() !== value ? styles.primary : styles.secondary} disabled={Boolean(busy) || !email.trim() || email.trim().toLowerCase() === value}>
+        {busy === "drive" ? <Loader2 className={styles.spin} size={16} /> : null} Save
+      </button>
+      {email.trim() && email.trim().toLowerCase() !== value && busy !== "drive" && <small>Not saved yet: press Save to give this account access.</small>}
     </form>
   );
 }
