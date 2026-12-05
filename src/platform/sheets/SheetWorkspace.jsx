@@ -431,11 +431,16 @@ export default function SheetWorkspace({ canEdit }) {
 
 /** Who the company's AgenticThat folder in Google Drive is shared with. */
 function DriveSharing({ sharing }) {
+  const problem = sharing?.problem
+    ? <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> Couldn&rsquo;t share this folder with the team yet: {sharing.problem} It&rsquo;s tried again each time this page opens.</p>
+    : null;
   if (!sharing || (!sharing.shared.length && !sharing.needsGoogle.length)) {
+    if (problem) return problem;
     return <p className={styles.muted}>Everyone you add to the company (except &ldquo;Persona&rdquo; logins) can open this folder in Google Drive. It&rsquo;s shared with them by itself.</p>;
   }
   return (
     <>
+      {problem}
       {sharing.shared.length > 0 && <p className={styles.muted}>Shared in Google Drive with: {sharing.shared.join(", ")}.</p>}
       {sharing.needsGoogle.length > 0 && (
         <p className={`${styles.note} ${styles.warn}`}>

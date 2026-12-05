@@ -94,7 +94,7 @@ export const sheetTestHooks = {
 };
 
 function emptyDocument() {
-  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null, again: false, watch: null, sharing: {}, sharingAt: null };
+  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null, again: false, watch: null, sharing: {}, sharingAt: null, sharingProblem: "" };
 }
 
 function coerceDocument(value) {
@@ -114,6 +114,7 @@ function coerceDocument(value) {
     watch: document.watch && typeof document.watch === "object" ? document.watch : null,
     sharing: object(document.sharing),
     sharingAt: typeof document.sharingAt === "string" ? document.sharingAt : null,
+    sharingProblem: String(document.sharingProblem || ""),
   };
 }
 
@@ -833,6 +834,7 @@ function sharingSummary(document) {
   return {
     shared: entries.filter(([, entry]) => entry.state === "shared").map(([email]) => email).sort(),
     needsGoogle: entries.filter(([, entry]) => entry.state === "no_google").map(([email]) => email).sort(),
+    problem: document.sharingProblem || "",
   };
 }
 
@@ -879,10 +881,14 @@ export async function syncCompanyDriveSharing(workspaceId) {
       if (current.sheet?.folderId !== folderId) return;
       current.sharing = sharing;
       current.sharingAt = failed ? current.sharingAt : iso(clock());
+      current.sharingProblem = failed;
     });
-    return sharingSummary({ sharing });
+    return sharingSummary({ sharing, sharingProblem: failed });
   } catch (error) {
-    console.warn("Sharing the company's Drive folder failed", message(error, ""));
+    const problem = message(error, "Sharing failed.");
+    console.warn("Sharing the company's Drive folder failed", problem);
+    // Shown on the Sheet page, so the reason is known.
+    try { await storeFor(workspaceId).mutate((current) => { current.sharingProblem = problem; }); } catch { /* shown next time */ }
     return null;
   }
 }

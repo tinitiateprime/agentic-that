@@ -425,7 +425,7 @@ test("the company's Drive folder is shared with the team, and taken away when so
   await syncCompanyDriveSharing(ws);
   assert.deepEqual([...world.google.shared.keys()], ["riya@tinitiateai.com"]);
   let overview = await sheetOverview(ws);
-  assert.deepEqual(overview.sharing, { shared: ["riya@tinitiateai.com"], needsGoogle: ["arun@tinitiateai.com"] });
+  assert.deepEqual(overview.sharing, { shared: ["riya@tinitiateai.com"], needsGoogle: ["arun@tinitiateai.com"], problem: "" });
 
   // Arun makes a Google login with his work email: shared on a later check.
   world.google.noGoogle.clear();
@@ -440,7 +440,7 @@ test("the company's Drive folder is shared with the team, and taken away when so
   await syncCompanyDriveSharing(ws);
   assert.deepEqual([...world.google.shared.keys()], ["arun@tinitiateai.com"]);
   overview = await sheetOverview(ws);
-  assert.deepEqual(overview.sharing, { shared: ["arun@tinitiateai.com"], needsGoogle: [] });
+  assert.deepEqual(overview.sharing, { shared: ["arun@tinitiateai.com"], needsGoogle: [], problem: "" });
 
   // The regular check waits an hour between runs.
   world.team.members = ["owner@example.com", "arun@tinitiateai.com", "new@tinitiateai.com"];
