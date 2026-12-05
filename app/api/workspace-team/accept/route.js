@@ -1,5 +1,6 @@
 import { platformSessionCookieHeader } from "@platform/server/auth-store";
 import { linkPersonaMemberOnAccept } from "@platform/server/personas-store";
+import { syncCompanyDriveSharing } from "@platform/server/publishing-sheet-store";
 import { acceptWorkspaceInvitation, previewWorkspaceInvitation } from "@platform/server/workspace-team-store";
 
 export async function GET(request) {
@@ -25,6 +26,8 @@ export async function POST(request) {
         email: accepted.invitation.email,
       }).catch((error) => console.error("Linking the persona's login failed", error instanceof Error ? error.message : error));
     }
+    // The company's AgenticThat folder in Google Drive opens for them too.
+    await syncCompanyDriveSharing(accepted.invitation.workspaceId);
     const response = Response.json({ ok: true, user: accepted.user, next });
     response.headers.append("Set-Cookie", platformSessionCookieHeader(accepted.token));
     return response;

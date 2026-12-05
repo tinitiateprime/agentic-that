@@ -13,6 +13,7 @@ import {
   disconnectSheets,
   importRowsToSheet,
   sheetOverview,
+  syncCompanyDriveSharingIfDue,
 } from "@platform/server/publishing-sheet-store";
 import { parseCsv, parseXlsx } from "@platform/social-analytics/parse-export";
 
@@ -66,7 +67,11 @@ async function gridOf(file) {
 export async function GET(request, context) {
   try {
     const [first] = await parts(context);
-    if (!first) return Response.json(await sheetOverview((await viewer()).workspaceId));
+    if (!first) {
+      const { workspaceId } = await viewer();
+      await syncCompanyDriveSharingIfDue(workspaceId);
+      return Response.json(await sheetOverview(workspaceId));
+    }
     if (first === "connect") {
       // Opened in the whole window (Google's sign-in can't show in a frame).
       const principal = await editor();

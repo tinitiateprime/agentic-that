@@ -79,19 +79,22 @@ let publishing = {
   labelUploads: labelSheetUploads,
 };
 let google = { ...sheetsApi, refresh: refreshGoogleGrant };
+// Who the company's Drive folder is shared with (loaded only when needed).
+let team = { emails: async (workspaceId) => (await import("./workspace-team-store.js")).driveTeamEmails(workspaceId) };
 let clock = () => Date.now();
 
 export const sheetTestHooks = {
-  use({ publishing: fakePublishing, google: fakeGoogle, now } = {}) {
+  use({ publishing: fakePublishing, google: fakeGoogle, team: fakeTeam, now } = {}) {
     if (fakePublishing) publishing = { ...publishing, ...fakePublishing };
     if (fakeGoogle) google = { ...google, ...fakeGoogle };
+    if (fakeTeam) team = { ...team, ...fakeTeam };
     if (now) clock = now;
     stores.clear();
   },
 };
 
 function emptyDocument() {
-  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null, again: false, watch: null };
+  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null, again: false, watch: null, sharing: {}, sharingAt: null };
 }
 
 function coerceDocument(value) {
@@ -109,6 +112,8 @@ function coerceDocument(value) {
     lastAttemptAt: typeof document.lastAttemptAt === "string" ? document.lastAttemptAt : null,
     again: document.again === true,
     watch: document.watch && typeof document.watch === "object" ? document.watch : null,
+    sharing: object(document.sharing),
+    sharingAt: typeof document.sharingAt === "string" ? document.sharingAt : null,
   };
 }
 
@@ -178,7 +183,7 @@ export async function saveSheetsConnection(principal, grant) {
       expiresAt: iso(clock() + grant.expiresIn * 1000),
       problem: "",
     };
-    if (changedAccount) Object.assign(document, { sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null });
+    if (changedAccount) Object.assign(document, { sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, sharing: {}, sharingAt: null });
   });
 }
 
@@ -215,6 +220,8 @@ export async function sheetOverview(workspaceId) {
     checking: Boolean(document.lease && Date.parse(document.lease) > clock()),
     // Google Drive tells AgenticThat about each change to the sheet.
     live: watchActive(document),
+    // Who the company's AgenticThat folder is shared with.
+    sharing: sharingSummary(document),
     autoCheckMinutes: (watchActive(document) ? WATCHED_CHECK_MS : AUTO_CHECK_MS) / 60_000,
   };
 }
@@ -264,7 +271,10 @@ export async function createPostingSheet(principal, { companyName, timeZone, lan
     current.media = {};
     current.accountsKey = accountsKeyOf(labels);
     current.lastCheck = null;
+    current.sharing = {};
+    current.sharingAt = null;
   });
+  await syncCompanyDriveSharing(principal.workspaceId);
   return sheetOverview(principal.workspaceId);
 }
 
@@ -491,6 +501,7 @@ export async function checkSheetIfDue(workspaceId) {
       due = Object.values(document.rows).some((record) => record.uploadId && !record.posted && (statuses.get(record.uploadId) || "gone") !== (record.seen || "queued"));
     }
     if (due) await checkSheet(workspaceId, { force: true });
+    await syncCompanyDriveSharingIfDue(workspaceId);
   } catch (error) {
     console.warn("Automatic sheet check failed", message(error, ""));
   }
@@ -804,4 +815,81 @@ export async function saveToCompanyDrive(workspaceId, folderNames, files) {
 /** A file AgenticThat saved in the company's Drive. */
 export async function companyDriveFile(workspaceId, fileId) {
   return google.downloadFile(await accessToken(workspaceId), fileId);
+}
+
+// ---------------------------------------------------------------------------
+// Sharing the company's AgenticThat folder with the team. Everyone who works
+// in Publishing can edit it (the sheet, the media, persona photos); someone
+// who leaves the company or loses that role loses the access again.
+
+/** Addresses without a Google account are tried again this often. */
+const SHARE_RETRY_MS = 6 * 60 * 60_000;
+/** The full check runs at least this often (joins and removals run it at once). */
+const SHARING_EVERY_MS = 60 * 60_000;
+const SHARE_MESSAGE = "Your company's AgenticThat folder: the posting sheet, the media and the persona photos.";
+
+function sharingSummary(document) {
+  const entries = Object.entries(document.sharing || {});
+  return {
+    shared: entries.filter(([, entry]) => entry.state === "shared").map(([email]) => email).sort(),
+    needsGoogle: entries.filter(([, entry]) => entry.state === "no_google").map(([email]) => email).sort(),
+  };
+}
+
+/**
+ * Shares the folder with every member who should have it and takes it away
+ * from those who shouldn't. Never throws: a failure is tried again later.
+ */
+export async function syncCompanyDriveSharing(workspaceId) {
+  try {
+    const store = storeFor(workspaceId);
+    const document = await store.read();
+    if (!document.google || document.google.problem || !document.sheet?.folderId) return null;
+    const folderId = document.sheet.folderId;
+    const owner = String(document.google.email || "").toLowerCase();
+    const wanted = new Set((await team.emails(workspaceId)).map((email) => String(email).trim().toLowerCase()).filter((email) => email && email !== owner));
+    const sharing = { ...document.sharing };
+    const token = await accessToken(workspaceId);
+    let failed = "";
+    for (const email of wanted) {
+      const entry = sharing[email];
+      if (entry?.state === "shared") continue;
+      if (entry?.state === "no_google" && Date.parse(entry.at) > clock() - SHARE_RETRY_MS) continue;
+      try {
+        sharing[email] = { state: "shared", permissionId: await google.shareFile(token, folderId, email, { message: SHARE_MESSAGE }), at: iso(clock()) };
+      } catch (error) {
+        if (error?.code === "no_google") sharing[email] = { state: "no_google", at: iso(clock()) };
+        else { failed = message(error, "Sharing failed."); break; }
+      }
+    }
+    if (!failed) {
+      for (const [email, entry] of Object.entries(sharing)) {
+        if (wanted.has(email)) continue;
+        try {
+          if (entry.permissionId) await google.unshareFile(token, folderId, entry.permissionId);
+          delete sharing[email];
+        } catch (error) {
+          failed = message(error, "Taking access away failed.");
+          break;
+        }
+      }
+    }
+    if (failed) console.warn("Sharing the company's Drive folder failed", failed);
+    await store.mutate((current) => {
+      if (current.sheet?.folderId !== folderId) return;
+      current.sharing = sharing;
+      current.sharingAt = failed ? current.sharingAt : iso(clock());
+    });
+    return sharingSummary({ sharing });
+  } catch (error) {
+    console.warn("Sharing the company's Drive folder failed", message(error, ""));
+    return null;
+  }
+}
+
+/** The regular check, at most hourly. */
+export async function syncCompanyDriveSharingIfDue(workspaceId) {
+  const document = await storeFor(workspaceId).read();
+  if (document.sharingAt && Date.parse(document.sharingAt) > clock() - SHARING_EVERY_MS) return;
+  await syncCompanyDriveSharing(workspaceId);
 }

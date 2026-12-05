@@ -15,6 +15,7 @@ process.env.PLATFORM_PUBLIC_URL = "https://www.agenticthat.com";
 const {
   checkSheet, checkSheetIfDue, createPostingSheet, disconnectSheets, finishSheetUpload, importRowsToSheet,
   saveSheetsConnection, sheetHookWorkspace, sheetOverview, sheetTestHooks, startSheetUpload,
+  syncCompanyDriveSharing, syncCompanyDriveSharingIfDue,
 } = await import("./publishing-sheet-store.js");
 const { SHEET_HEADERS } = await import("../sheets/sheet-model.js");
 
@@ -121,8 +122,20 @@ function fakeWorld() {
       return { resourceId: `res_${google.watches.length}`, expiration: body.expiration };
     },
     stopWatch: async (_token, watch) => { google.stopped.push(watch.channelId); },
+    shared: new Map(),
+    noGoogle: new Set(),
+    shareFile: async (_token, fileId, email) => {
+      assert.equal(fileId, "folder", "the company's AgenticThat folder is shared");
+      if (google.noGoogle.has(email)) throw Object.assign(new Error("no Google account"), { code: "no_google" });
+      google.shared.set(email, `perm_${email}`);
+      return `perm_${email}`;
+    },
+    unshareFile: async (_token, _fileId, permissionId) => {
+      for (const [email, id] of google.shared) if (id === permissionId) google.shared.delete(email);
+    },
   };
-  return { publishing, google, uploads, calls, stored, labels, grid, files };
+  const team = { members: [] };
+  return { publishing, google, team, uploads, calls, stored, labels, grid, files };
 }
 
 // Date, Time, App, Account, Post text, Media, Title, Kind, Ready, Status, Post link, Row ID
@@ -134,7 +147,7 @@ const status = (world, number) => world.grid[number - 1][9];
 
 async function setUp(workspaceId) {
   const world = fakeWorld();
-  sheetTestHooks.use({ publishing: world.publishing, google: world.google, now: () => now });
+  sheetTestHooks.use({ publishing: world.publishing, google: world.google, team: { emails: async () => world.team.members }, now: () => now });
   const principal = { workspaceId, userId: "user_owner", name: "Owner" };
   await saveSheetsConnection(principal, { email: "owner@example.com", accessToken: "token", refreshToken: "refresh", expiresIn: 3600 });
   await createPostingSheet(principal, { companyName: "Saffron", timeZone: "Asia/Kolkata", language: "en-IN" });
@@ -401,4 +414,39 @@ test("if Google refuses the new look, the Sheet page says so", async (t) => {
   await createPostingSheet(principal, { companyName: "Saffron", timeZone: "Asia/Kolkata" });
   const result = await checkSheet(principal.workspaceId, { force: true });
   assert.match(result.lastCheck.warning, /dropdowns and colours couldn't be updated: Google couldn't do that/);
+});
+
+test("the company's Drive folder is shared with the team, and taken away when someone leaves", async () => {
+  const { world, principal } = await setUp("ws_sheet_sharing");
+  const ws = principal.workspaceId;
+  // The person who connected Google owns the folder: never shared with themselves.
+  world.team.members = ["owner@example.com", "Riya@TinitiateAI.com", "arun@tinitiateai.com"];
+  world.google.noGoogle.add("arun@tinitiateai.com");
+  await syncCompanyDriveSharing(ws);
+  assert.deepEqual([...world.google.shared.keys()], ["riya@tinitiateai.com"]);
+  let overview = await sheetOverview(ws);
+  assert.deepEqual(overview.sharing, { shared: ["riya@tinitiateai.com"], needsGoogle: ["arun@tinitiateai.com"] });
+
+  // Arun makes a Google login with his work email: shared on a later check.
+  world.google.noGoogle.clear();
+  await syncCompanyDriveSharing(ws);
+  assert.equal(world.google.shared.has("arun@tinitiateai.com"), false, "not asked again so soon");
+  now += 7 * 60 * 60_000;
+  await syncCompanyDriveSharingIfDue(ws);
+  assert.equal(world.google.shared.has("arun@tinitiateai.com"), true);
+
+  // Riya leaves the company: her access goes.
+  world.team.members = ["owner@example.com", "arun@tinitiateai.com"];
+  await syncCompanyDriveSharing(ws);
+  assert.deepEqual([...world.google.shared.keys()], ["arun@tinitiateai.com"]);
+  overview = await sheetOverview(ws);
+  assert.deepEqual(overview.sharing, { shared: ["arun@tinitiateai.com"], needsGoogle: [] });
+
+  // The regular check waits an hour between runs.
+  world.team.members = ["owner@example.com", "arun@tinitiateai.com", "new@tinitiateai.com"];
+  await syncCompanyDriveSharingIfDue(ws);
+  assert.equal(world.google.shared.has("new@tinitiateai.com"), false);
+  now += 61 * 60_000;
+  await syncCompanyDriveSharingIfDue(ws);
+  assert.equal(world.google.shared.has("new@tinitiateai.com"), true);
 });

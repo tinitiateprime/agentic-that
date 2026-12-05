@@ -419,3 +419,55 @@ export async function downloadFile(token, fileId) {
   const response = await call(token, `${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media`, { raw: true, timeout: 30_000 });
   return { bytes: Buffer.from(await response.arrayBuffer()), mimeType: String(response.headers.get("content-type") || "application/octet-stream").split(";")[0] };
 }
+
+// ---------------------------------------------------------------------------
+// Sharing the company's AgenticThat folder with the team
+
+/**
+ * Lets `email` edit a file or folder AgenticThat made (and everything in it).
+ * Google emails them a link. Returns the permission id. An address without a
+ * Google account fails with `code: "no_google"`.
+ */
+export async function shareFile(token, fileId, email, { message = "" } = {}) {
+  const url = new URL(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions`);
+  url.searchParams.set("sendNotificationEmail", "true");
+  url.searchParams.set("fields", "id");
+  if (message) url.searchParams.set("emailMessage", message.slice(0, 500));
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ type: "user", role: "writer", emailAddress: email }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw googleError("Google didn't answer in time.", 503);
+  }
+  const data = await response.json().catch(() => ({}));
+  if (response.ok && data.id) return String(data.id);
+  const reason = String(data?.error?.message || "");
+  const codes = (data?.error?.errors || []).map((item) => String(item?.reason || ""));
+  if (response.status === 401) throw googleError("Google access expired or was removed. Connect Google again on the Sheet page.", 401);
+  if (codes.includes("invalidSharingRequest") || /google account/i.test(reason)) {
+    throw Object.assign(googleError(`${email} has no Google account yet.`, 400), { code: "no_google" });
+  }
+  throw googleError(`Google Drive couldn't share the folder with ${email}${reason ? `: ${reason.slice(0, 160)}` : ""}.`, response.status >= 500 ? 503 : 400);
+}
+
+/** Takes someone's access away again (already gone is fine). */
+export async function unshareFile(token, fileId, permissionId) {
+  let response;
+  try {
+    response = await fetch(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions/${encodeURIComponent(permissionId)}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw googleError("Google didn't answer in time.", 503);
+  }
+  if (response.ok || response.status === 404) return;
+  if (response.status === 401) throw googleError("Google access expired or was removed. Connect Google again on the Sheet page.", 401);
+  throw googleError("Google Drive couldn't take the access away.", response.status >= 500 ? 503 : 400);
+}

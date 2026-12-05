@@ -342,6 +342,7 @@ export default function SheetWorkspace({ canEdit }) {
               </div>
             </div>
 
+            <DriveSharing sharing={overview.sharing} />
             {lastCheck?.ok === false && <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> {lastCheck.error}</p>}
             {lastCheck?.warning && <p className={`${styles.note} ${styles.warn}`}><AlertTriangle size={16} /> {lastCheck.warning}</p>}
             {lastCheck?.counts ? <Counts counts={lastCheck.counts} /> : <p className={styles.muted}>No posts yet. Open the sheet, add a row and tick Ready.</p>}
@@ -425,5 +426,26 @@ export default function SheetWorkspace({ canEdit }) {
         </>
       )}
     </div>
+  );
+}
+
+/** Who the company's AgenticThat folder in Google Drive is shared with. */
+function DriveSharing({ sharing }) {
+  if (!sharing || (!sharing.shared.length && !sharing.needsGoogle.length)) {
+    return <p className={styles.muted}>Everyone you add to the company (except &ldquo;Persona&rdquo; logins) can open this folder in Google Drive. It&rsquo;s shared with them by itself.</p>;
+  }
+  return (
+    <>
+      {sharing.shared.length > 0 && <p className={styles.muted}>Shared in Google Drive with: {sharing.shared.join(", ")}.</p>}
+      {sharing.needsGoogle.length > 0 && (
+        <p className={`${styles.note} ${styles.warn}`}>
+          <AlertTriangle size={16} />
+          <span>
+            {sharing.needsGoogle.join(", ")} {sharing.needsGoogle.length === 1 ? "has" : "have"} no Google login yet, so the folder can&rsquo;t open for them.
+            {" "}Each makes a free one with their work email at <a href="https://accounts.google.com/signup" target="_blank" rel="noreferrer">accounts.google.com/signup</a> (&ldquo;Use my current email address instead&rdquo;). It&rsquo;s shared with them by itself within a few hours.
+          </span>
+        </p>
+      )}
+    </>
   );
 }
