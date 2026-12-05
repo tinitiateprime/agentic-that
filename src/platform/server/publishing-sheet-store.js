@@ -889,14 +889,16 @@ export async function syncCompanyDriveSharing(workspaceId) {
     let failed = "";
 
     // 1. The folder and the sheet open by link, with any Google login or none.
+    // If Google won't allow that, the folders and email sharing still go ahead.
     let linkShared = document.linkShared;
+    let linkProblem = "";
     if (!linkShared) {
       try {
         await google.shareWithLink(token, folderId);
         await google.shareWithLink(token, document.sheet.spreadsheetId);
         linkShared = true;
       } catch (error) {
-        failed = message(error, "Opening the folder by link failed.");
+        linkProblem = message(error, "Opening the folder by link failed.");
       }
     }
 
@@ -937,6 +939,7 @@ export async function syncCompanyDriveSharing(workspaceId) {
         }
       }
     }
+    if (linkProblem) failed = failed ? `${linkProblem} ${failed}` : linkProblem;
     if (failed) console.warn("Sharing the company's Drive folder failed", failed);
     await store.mutate((current) => {
       if (current.sheet?.folderId !== folderId) return;

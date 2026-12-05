@@ -472,10 +472,25 @@ export async function unshareFile(token, fileId, permissionId) {
   throw googleError("Google Drive couldn't take the access away.", response.status >= 500 ? 503 : 400);
 }
 
-/** Anyone with the link can edit (it isn't listed or searchable). */
+/** Anyone with the link can edit (it isn't listed or searchable). Errors keep Google's reason. */
 export async function shareWithLink(token, fileId) {
   const url = new URL(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions`);
   url.searchParams.set("fields", "id");
-  const data = await call(token, url.toString(), { method: "POST", body: { type: "anyone", role: "writer", allowFileDiscovery: false } });
-  return String(data.id || "");
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ type: "anyone", role: "writer", allowFileDiscovery: false }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    throw googleError("Google didn't answer in time.", 503);
+  }
+  const data = await response.json().catch(() => ({}));
+  if (response.ok) return String(data.id || "");
+  if (response.status === 401) throw googleError("Google access expired or was removed. Connect Google again on the Sheet page.", 401);
+  const reason = String(data?.error?.message || "").slice(0, 200);
+  const code = (data?.error?.errors || []).map((item) => String(item?.reason || "")).filter(Boolean).join(", ");
+  throw googleError(`Google Drive wouldn't let anyone with the link open it. Google said: "${reason || "no reason given"}"${code ? ` (${code})` : ""} (${response.status}).`, response.status >= 500 ? 503 : 400);
 }
