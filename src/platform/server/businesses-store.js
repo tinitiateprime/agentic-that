@@ -21,6 +21,18 @@ import {
   updateBusiness,
 } from "../personas/business-model.js";
 import { businessTypeChoices } from "../personas/business-types.js";
+import {
+  applyPlainAnswer,
+  askedBefore,
+  draftFromInterview,
+  emptyInterviewProfile,
+  fallbackQuestion,
+  interviewDone,
+  interviewPrompt,
+  MAX_QUESTIONS,
+  mergeProfile,
+  readInterviewTurn,
+} from "../personas/interview-model.js";
 import { listPersonaViews, personaAccountChoices, personaCalendar } from "./personas-store.js";
 
 const DOCUMENT_PREFIX = "platform.businesses.v1";
@@ -254,6 +266,72 @@ async function firstAnswer(send) {
     clearTimeout(backup);
     controllers.forEach((controller) => controller.abort());
   }
+}
+
+// ---------------------------------------------------------------------------
+// Setting up by talking: one question at a time. The browser keeps the
+// conversation and sends it each turn; nothing is saved until "Create".
+
+const FIRST_QUESTION = {
+  question: "Hi! What does your business do? Say it the way you'd tell a friend.",
+  field: "about",
+  placeholder: "We make fresh idli and dosa every morning in Hebbal",
+  suggestions: [],
+  multi: false,
+};
+
+function cleanTurns(turns) {
+  return (Array.isArray(turns) ? turns : []).slice(0, MAX_QUESTIONS).map((turn) => ({
+    question: String(turn?.question || "").slice(0, 200),
+    answer: String(turn?.answer || "").slice(0, 1200),
+    field: String(turn?.field || "").slice(0, 40),
+  }));
+}
+
+/**
+ * One turn of the interview: the profile so far with the last answer read
+ * into it, and the next question (or the finished draft for "Meet <name>").
+ */
+export async function interviewTurn(input = {}) {
+  const turns = cleanTurns(input.turns);
+  let profile = mergeProfile(emptyInterviewProfile(), input.profile || {});
+  if (!turns.length) return { profile, reply: "", next: FIRST_QUESTION, done: false };
+
+  const finish = turns.length >= MAX_QUESTIONS;
+  let reply = "";
+  let next = null;
+  let samples = [];
+  let read = null;
+  try {
+    read = readInterviewTurn(await deps.ai(interviewPrompt({ profile, turns, finish })), profile);
+  } catch {
+    read = null;
+  }
+  if (read) {
+    ({ profile, reply, next, samples } = read);
+  } else {
+    // No AI (slow, busy or no key): the last answer goes straight into its field.
+    const last = turns[turns.length - 1];
+    profile = applyPlainAnswer(profile, last.field, last.answer);
+  }
+  // The AI mustn't stop before what matters is known, nor go on past the limit.
+  const enough = interviewDone(profile, turns.length);
+  const done = finish || (enough && (!read || read.done || !next));
+  // Never the same thing twice, even in other words (a phone after "WhatsApp later").
+  if (!done && (!next || askedBefore(turns, next.field) || turns.some((turn) => turn.question === next.question))) {
+    next = fallbackQuestion(profile, turns);
+  }
+  if (done || !next) {
+    if (!samples.length && profile.about) {
+      try {
+        samples = readBusinessDraft(await deps.ai(businessDraftPrompt(`${profile.name ? `${profile.name}: ` : ""}${profile.about}`, profile.type)), profile.about)?.samples || [];
+      } catch {
+        samples = [];
+      }
+    }
+    return { profile, reply, next: null, done: true, draft: draftFromInterview(profile, samples, turns[0]?.answer) };
+  }
+  return { profile, reply, next, done: false };
 }
 
 /** Asks Gemini for JSON with the server's key (also used for review replies). */

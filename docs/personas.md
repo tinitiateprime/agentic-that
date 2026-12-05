@@ -35,11 +35,25 @@ are its **People**.
    question, **Tell us about your business or brand**, with three plain
    promises. Every other tool is under **All tools** (`/apps/all`). People
    without Publishing (messaging only) still get the tool list on Home.
-2. **Making one** (Home, or the switcher's **+ Add another business**): one
-   line → Gemini works out the kind and drafts the profile **and three sample
-   posts** in its voice → **Meet <name>**: who it is, how it sounds, and how it
-   could post this week (examples only; nothing is posted). **Looks right,
-   create it**, or **Change something**. People not yet posting for a
+2. **Making one** (Home, or the switcher's **+ Add another business**) is a
+   short conversation, not a form (`PersonaInterview.jsx`). AgenticThat asks
+   one easy question at a time, in plain words; the owner taps a suggested
+   answer, types a few words, or taps the microphone and says it (the
+   browser's speech recognition, where it has one). "Skip this one" is always
+   there, and a card beside the chat fills in as they answer. The AI
+   (`POST /api/businesses/interview`, `interview-model.js`) reads each answer
+   into the profile, works out the kind of business, and picks the next most
+   useful question with tap-able guesses (several can be picked for "what do
+   you sell"). It never asks the same thing twice, even in other words (no
+   phone after "WhatsApp later"). It ends after 4 to 8 questions, once it
+   knows what they do, the name, the kind and what they sell. If the AI is
+   slow, busy or not set up, plain questions take over and answers go straight
+   into their field, so nobody is ever stuck. Then **Meet <name>**: who it
+   is, how it sounds, what it sells, when it's open, and three sample posts
+   in its voice (written in the background if the AI was busy; left out if it
+   still is). **Looks right, create it**, or **Change something**; "Back"
+   returns to the conversation as it was. "Prefer a form? Fill it in
+   yourself" stays for those who want it. People not yet posting for a
    business come along.
 3. **Its home** (`/personas/<id>`), four places:
    - **Today**: "Good evening, Jay", the one next step (step N of M, about how

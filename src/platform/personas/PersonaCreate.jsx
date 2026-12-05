@@ -3,25 +3,20 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, CalendarDays, Loader2, MapPin, PencilLine, Star, Store } from "lucide-react";
+import { ArrowLeft, Loader2, PencilLine, Store } from "lucide-react";
+import PersonaInterview from "./PersonaInterview";
 import { browserTimeZone, businessApi, personaHref, rememberPersona } from "./persona-api";
 import personaStyles from "./personas.module.css";
 import styles from "./business.module.css";
 
 // Making a business persona, in two short screens:
-//   1. Tell us about your business: one line (and what it'll get)
+//   1. Let's set up your business: a few easy questions, one at a time
+//      (PersonaInterview), or a form for those who prefer one
 //   2. Meet <name>: who the AI thinks it is, and how it could post this week.
 //      "Looks right, create it", or change something first.
 // Nothing is posted until the owner says so.
 
 const cx = (...names) => names.filter(Boolean).join(" ");
-const EXAMPLE = "Saffron Table, a South Indian restaurant in Koramangala, Bengaluru, known for ghee roast dosa";
-const BENEFITS = [
-  [CalendarDays, "Posts written for you", "In your voice, for every app"],
-  [MapPin, "Found on Google", "Your listing, map and updates"],
-  [Star, "Replies handled", "Reviews answered in your voice"],
-];
-
 export function Monogram({ name, large = false }) {
   const letters = String(name || "?").split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
   return <span className={cx(styles.monogram, large && styles.large)} aria-hidden="true">{letters || "?"}</span>;
@@ -48,6 +43,19 @@ export default function PersonaCreate({ first = false, firstName = "", home = fa
     businessApi().then(setMeta).catch((reason) => setError(reason.message));
   }, []);
 
+  // A preview without sample posts (the AI was busy at the end of the interview): write them now, quietly.
+  const [samplesState, setSamplesState] = useState("");
+  useEffect(() => {
+    if (step !== "preview" || editing || !draft?.about || draft.samples?.length || samplesState) return;
+    setSamplesState("writing");
+    businessApi("/draft", { method: "POST", body: { oneLine: `${draft.name ? `${draft.name}: ` : ""}${draft.about}`, type: draft.type } })
+      .then(({ draft: made }) => {
+        setDraft((current) => (current ? { ...current, samples: made.samples || [] } : current));
+        setSamplesState("done");
+      })
+      .catch(() => setSamplesState("failed"));
+  }, [step, editing, draft, samplesState]);
+
   const types = meta?.types || [];
   // People who don't post for a business yet: they come along with this one.
   const freePeople = (meta?.personas || []).filter((person) => !person.businessId);
@@ -56,19 +64,6 @@ export default function PersonaCreate({ first = false, firstName = "", home = fa
     setDraft({ name: "", type: "other", city: "", about: "", offerings: "", voice: "", themes: "", samples: [], ...fields });
     setEditing(edit);
     setStep("preview");
-  };
-
-  const fillWithAi = async () => {
-    setBusy("draft");
-    setError("");
-    try {
-      const { draft: made } = await businessApi("/draft", { method: "POST", body: { oneLine } });
-      startDraft({ ...made, offerings: lines(made.offerings), themes: lines(made.themes) }, false);
-    } catch (reason) {
-      setError(reason.message);
-    } finally {
-      setBusy("");
-    }
   };
 
   const create = async () => {
@@ -83,7 +78,13 @@ export default function PersonaCreate({ first = false, firstName = "", home = fa
           oneLine,
           timeZone: browserTimeZone(),
           // Who it's for and what to avoid come from the AI's draft (or the kind of business).
-          profile: { city: draft.city, about: draft.about, offerings: draft.offerings, voice: draft.voice, themes: draft.themes, audience: draft.audience || "", avoid: draft.avoid || "" },
+          profile: {
+            city: draft.city, about: draft.about, offerings: draft.offerings, voice: draft.voice, themes: draft.themes,
+            audience: draft.audience || "", avoid: draft.avoid || "",
+            // What the interview learned about where, when and how to reach them.
+            address: draft.address || "", hours: draft.hours || "", whatsapp: draft.whatsapp || "",
+            phone: draft.phone || "", email: draft.email || "", website: draft.website || "",
+          },
           staffPersonaIds: bringPeople ? freePeople.map((person) => person.id) : [],
         },
       });
@@ -96,62 +97,49 @@ export default function PersonaCreate({ first = false, firstName = "", home = fa
   };
 
   const set = (field) => (event) => setDraft({ ...draft, [field]: event.target.value });
+  const name = firstName ? `${firstName.charAt(0).toUpperCase()}${firstName.slice(1)}` : "";
   const type = types.find((item) => item.id === draft?.type);
   const peopleNames = freePeople.map((person) => person.name);
   const peopleLine = peopleNames.length <= 2 ? peopleNames.join(" and ") : `${peopleNames.slice(0, 2).join(", ")} and ${peopleNames.length - 2} more`;
   const offerings = String(draft?.offerings || "").split("\n").map((item) => item.trim()).filter(Boolean);
 
-  if (step === "describe") {
-    return (
-      <div className={personaStyles.shell}>
-        <div className={styles.createWrap}>
+  // The conversation stays mounted behind the preview, so "Back" returns to it as it was.
+  const describe = (
+      <div className={personaStyles.shell} hidden={step !== "describe"}>
+        <div className={styles.createWide}>
           {!first && <button type="button" className={styles.back} onClick={() => router.back()}><ArrowLeft size={14} />Back</button>}
-          <p className={styles.kicker}>{first ? `Welcome${firstName ? `, ${firstName.charAt(0).toUpperCase()}${firstName.slice(1)}` : ""}` : "Add another business"}</p>
-          <h1 className={styles.bigTitle}>Tell us about your business or brand</h1>
-          <p className={styles.lead}>A café, a clothing label, or you as a creator: one line is enough. AgenticThat gets to know it, writes its posts in its own voice, and keeps everything in one place.</p>
-          <form
-            className={styles.oneLine}
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (oneLine.trim().length >= 4 && !busy) void fillWithAi();
-            }}
-          >
-            <input value={oneLine} onChange={(event) => setOneLine(event.target.value)} placeholder={EXAMPLE} maxLength={300} autoFocus aria-label="Your business in one line" disabled={busy === "draft"} />
-            <button type="submit" className={personaStyles.primary} disabled={oneLine.trim().length < 4 || Boolean(busy) || !meta}>
-              {busy === "draft" ? <><Loader2 className={personaStyles.spin} size={16} />Getting to know it…</> : <>Continue<ArrowRight size={16} /></>}
-            </button>
-          </form>
-          <p className={styles.hint}>
-            Include its name and city.
+          <p className={styles.kicker}>{first ? `Welcome${name ? `, ${name}` : ""}` : "Add another business"}</p>
+          <h1 className={styles.bigTitle}>Let&apos;s set up your business</h1>
+          <p className={styles.lead}>
+            A few easy questions, one at a time. Tap an answer, type a few words, or tap the microphone and say it.
             {first && freePeople.length > 0 && <> {peopleLine} will post for it too.</>}
           </p>
-          {error && (
-            <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert">
-              <span className={personaStyles.grow}>{error}</span>
-              <button type="button" className={personaStyles.secondary} onClick={() => startDraft({ about: oneLine }, true)}><PencilLine size={15} />Fill it in myself</button>
-            </p>
+          {error && <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert">{error}</p>}
+          {meta ? (
+            <PersonaInterview
+              types={types}
+              firstName={name}
+              onDone={(made) => {
+                setOneLine(made.oneLine || "");
+                startDraft({ ...made, offerings: lines(made.offerings), themes: lines(made.themes) }, false);
+              }}
+            />
+          ) : (
+            <div className={personaStyles.panel} style={{ marginTop: 22 }}><div className={personaStyles.empty}><Loader2 className={personaStyles.spin} size={20} />Getting ready…</div></div>
           )}
-
-          <div className={styles.benefitGrid}>
-            {BENEFITS.map(([Icon, title, detail]) => (
-              <div key={title} className={styles.benefit}>
-                <Icon size={18} />
-                <strong>{title}</strong>
-                <small>{detail}</small>
-              </div>
-            ))}
-          </div>
-
           <p className={styles.footLinks}>
-            {!error && <button type="button" className={styles.linkButton} disabled={!meta} onClick={() => startDraft({ about: oneLine }, true)}>Fill it in myself</button>}
+            <button type="button" className={styles.linkButton} disabled={!meta} onClick={() => startDraft({}, true)}>Prefer a form? Fill it in yourself</button>
             {home && <Link className={styles.linkButton} href="/apps/all">Looking for something else? See all tools</Link>}
           </p>
         </div>
       </div>
-    );
-  }
+  );
+  // Same shape in both steps (the conversation first), so React keeps it.
+  if (step === "describe") return <>{describe}{null}</>;
 
   return (
+    <>
+    {describe}
     <div className={personaStyles.shell}>
       <div className={styles.createWrap}>
         <button type="button" className={styles.back} onClick={() => setStep("describe")}><ArrowLeft size={14} />Back</button>
@@ -174,6 +162,11 @@ export default function PersonaCreate({ first = false, firstName = "", home = fa
                 {draft.voice && <p className={styles.meetVoice}><strong>How it sounds:</strong> {draft.voice}</p>}
                 {offerings.length > 0 && (
                   <p className={styles.meetVoice}><strong>{type?.offeringsLabel || "What it offers"}:</strong> {offerings.slice(0, 6).join(", ")}</p>
+                )}
+                {draft.hours && <p className={styles.meetVoice}><strong>Open:</strong> {draft.hours}</p>}
+                {(draft.whatsapp || draft.phone) && <p className={styles.meetVoice}><strong>WhatsApp:</strong> {draft.whatsapp || draft.phone}</p>}
+                {samplesState === "writing" && !draft.samples?.length && (
+                  <p className={styles.hint} style={{ marginTop: 16 }}><Loader2 className={personaStyles.spin} size={13} style={{ verticalAlign: -2 }} /> Writing a few sample posts in its voice…</p>
                 )}
                 {draft.samples?.length > 0 && (
                   <>
@@ -242,8 +235,9 @@ export default function PersonaCreate({ first = false, firstName = "", home = fa
           </button>
           {!editing && <button type="button" className={personaStyles.secondary} onClick={() => setEditing(true)}><PencilLine size={15} />Change something</button>}
         </p>
-        <p className={styles.hint}>You&apos;ll add hours, phone and links on its home, or bring them in from Google.</p>
+        <p className={styles.hint}>You can add or change anything later, on its home.</p>
       </div>
     </div>
+    </>
   );
 }
