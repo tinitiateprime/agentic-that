@@ -28,16 +28,16 @@ businessPostsTestHooks.use({
 const owner = { workspaceId: "ws_p", userId: "u_1" };
 let id;
 
-test("channels: its own text-friendly accounts and Google, never Instagram", async () => {
+test("channels: its own accounts and Google; Instagram only with a photo or video", async () => {
   const { business } = await createBusiness(owner, {
     name: "Saffron Table",
     type: "restaurant",
     accounts: { facebook: { accountId: "acc_fb" }, instagram: { accountId: "acc_ig" }, linkedin: { accountId: "acc_li", linkedinPageId: "page_1" } },
   });
   id = business.id;
-  assert.deepEqual((await postChannels("ws_p", id)).map((channel) => channel.id).sort(), ["acc_fb", "acc_li"]);
+  assert.deepEqual((await postChannels("ws_p", id)).map((channel) => [channel.id, channel.needs || ""]).sort(), [["acc_fb", ""], ["acc_ig", "media"], ["acc_li", ""]]);
   await changeBusinessRecord("ws_p", id, (target) => { target.google = { accountId: "z1", name: "Saffron Table" }; });
-  assert.deepEqual((await postChannels("ws_p", id)).map((channel) => channel.id).sort(), ["acc_fb", "acc_li", "google"]);
+  assert.deepEqual((await postChannels("ws_p", id)).map((channel) => channel.id).sort(), ["acc_fb", "acc_ig", "acc_li", "google"]);
 });
 
 test("the AI drafts in the persona's voice, about the idea given", async () => {
@@ -61,7 +61,9 @@ test("sending: Publishing posts for accounts, an update for Google, with the Lin
 test("sending is checked first", async () => {
   await assert.rejects(publishBusinessPost(owner, id, { text: " ", channels: ["acc_fb"] }), /Write the post/);
   await assert.rejects(publishBusinessPost(owner, id, { text: "Hi", channels: [] }), /Choose where/);
-  await assert.rejects(publishBusinessPost(owner, id, { text: "Hi", channels: ["acc_ig"] }), /isn't this persona's/);
+  await assert.rejects(publishBusinessPost(owner, id, { text: "Hi", channels: ["acc_other"] }), /isn't this persona's/);
+  await assert.rejects(publishBusinessPost(owner, id, { text: "Hi", channels: ["acc_ig"] }), /Add a photo or video to post on Instagram/);
+  await assert.rejects(publishBusinessPost(owner, id, { text: "Hi", channels: ["acc_ig"], media: { stagedUploadId: "stage_1", kind: "photo" } }), /yours to post/);
   await assert.rejects(publishBusinessPost(owner, id, { text: "x".repeat(1600), channels: ["acc_li", "google"] }), /too long for Saffron Table \(at most 1500/);
   await assert.rejects(publishBusinessPost(owner, id, { text: "Hi", channels: ["acc_fb"], scheduledAt: new Date(Date.now() - 1000).toISOString() }), /in the future/);
 });
@@ -102,4 +104,25 @@ test("video scripts need the avatar, and fall back to a plain script", async () 
   const plain = await writeVideoScript("ws_p", id, { idea: "Weekend thali" });
   assert.match(plain.script.script, /^Hi, I'm Asha from Saffron Table\. Today it's all about Weekend thali\./);
   assert.equal((await clearBusinessAvatar(owner, id)).business.avatar, null);
+});
+
+test("a photo goes with the post to its accounts (Instagram too); Google gets the words", async () => {
+  sent.uploads.length = 0;
+  sent.google.length = 0;
+  const finished = [];
+  businessPostsTestHooks.use({
+    finishMedia: async (_principal, stagedUploadId) => {
+      finished.push(stagedUploadId);
+      return { originalName: "dosa.jpg", fileName: "f_dosa.jpg", mimeType: "image/jpeg", size: 1234, extension: ".jpg", url: "", artifact: { key: "a" }, previewArtifact: null };
+    },
+  });
+  const { results } = await publishBusinessPost(owner, id, {
+    text: "Fresh dosa today.",
+    channels: ["acc_ig", "acc_fb", "google"],
+    media: { stagedUploadId: "stage_1", kind: "photo", rightsConfirmed: true },
+  });
+  assert.ok(results.every((result) => result.ok));
+  assert.deepEqual(finished, ["stage_1"]);
+  assert.deepEqual(sent.uploads.map((upload) => [upload.accountId, upload.postFormat, upload.fileName, upload.rightsConfirmed]), [["acc_ig", undefined, "f_dosa.jpg", true], ["acc_fb", undefined, "f_dosa.jpg", true]]);
+  assert.equal(sent.google[0].text, "Fresh dosa today.");
 });

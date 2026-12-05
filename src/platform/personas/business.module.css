@@ -211,3 +211,16 @@
 .previewMono { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #fde68a; color: #7a4b00; font-size: 13px; font-weight: 800; }
 .preview p { margin: 0; color: #111827; font-size: 13.5px; line-height: 1.5; white-space: pre-line; }
 .previewButton { justify-self: start; padding: 4px 12px; border-radius: 999px; background: #e8f0fe; color: #1a56db; font-size: 12.5px; font-weight: 700; }
+
+/* A photo or video with the post. */
+.mediaRow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.mediaChip { display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 6px; border: 1px solid #e1e5ec; border-radius: 12px; background: #fff; max-width: 360px; }
+.mediaChip img, .mediaChip video { width: 48px; height: 48px; flex: 0 0 48px; border-radius: 8px; object-fit: cover; background: #f3f4f6; }
+.mediaCopy { display: grid; min-width: 0; }
+.mediaCopy strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.mediaCopy small { color: #5b6574; font-size: 12px; }
+.mediaRemove { display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: none; color: #7c8796; cursor: pointer; }
+.mediaRemove:hover { background: #f3f4f6; color: #111827; }
+.channelOff { opacity: .6; cursor: not-allowed; border-style: dashed; }
+.previewMedia { display: block; width: 100%; max-height: 260px; border-radius: 10px; object-fit: cover; background: #f3f4f6; }
+.previewNote { color: #7c8796; font-size: 12px; }

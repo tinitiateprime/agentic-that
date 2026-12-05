@@ -5,20 +5,24 @@ import { fallbackIdeas, fallbackVideoScript, ideasPrompt, readIdeas, readVideoSc
 import { geminiJson, getBusiness, readBusinessRecord } from "./businesses-store.js";
 import { postGoogleUpdate } from "./google-business-store.js";
 import { createCentralUploads, publishingWorkspaceSnapshot } from "./publishing-central-store.js";
+import { finishStagedMedia } from "./publishing-staged-media.js";
 
 // Writing a post from inside a persona: the AI drafts it in the persona's
 // voice, and it goes to the persona's own accounts (as a normal Publishing
 // post) and, if connected, to its Google Business Profile.
 
-/** Apps a post of words alone can go to (Instagram and YouTube need a photo or video, made in Publishing). */
+/** Apps a post of words alone can go to. */
 export const TEXT_POST_APPS = ["facebook", "linkedin", "x"];
-const LIMITS = { facebook: 2000, linkedin: 3000, x: 280, google: 1500 };
+/** Apps that only take a post with a photo or video ("media"), or only a video. */
+export const MEDIA_POST_APPS = { instagram: "media", youtube: "video" };
+const LIMITS = { facebook: 2000, linkedin: 3000, x: 280, google: 1500, instagram: 2200, youtube: 5000 };
 
 let deps = {
   ai: geminiJson,
   snapshot: publishingWorkspaceSnapshot,
   createUploads: createCentralUploads,
   google: postGoogleUpdate,
+  finishMedia: finishStagedMedia,
 };
 
 export const businessPostsTestHooks = {
@@ -31,14 +35,23 @@ function postError(message, status = 400) {
   return Object.assign(new Error(message), { status });
 }
 
-/** Where this persona can post words right now: its own text-friendly accounts, and Google. */
+/**
+ * Where this persona can post right now: its own accounts and Google.
+ * Instagram (`needs: "media"`) and YouTube (`needs: "video"`) only take a post
+ * with a photo or video attached.
+ */
 export async function postChannels(workspaceId, businessId) {
   const business = await readBusinessRecord(workspaceId, businessId);
   const snapshot = await deps.snapshot(workspaceId);
   const byId = new Map(snapshot.accounts.map((account) => [account.id, account]));
   const channels = Object.entries(business.accounts || {})
-    .filter(([app, link]) => TEXT_POST_APPS.includes(app) && byId.get(link.accountId)?.enabled !== false && byId.has(link.accountId))
-    .map(([app, link]) => ({ id: link.accountId, app, name: byId.get(link.accountId).displayName || byId.get(link.accountId).handle || app }));
+    .filter(([app, link]) => (TEXT_POST_APPS.includes(app) || MEDIA_POST_APPS[app]) && byId.get(link.accountId)?.enabled !== false && byId.has(link.accountId))
+    .map(([app, link]) => ({
+      id: link.accountId,
+      app,
+      name: byId.get(link.accountId).displayName || byId.get(link.accountId).handle || app,
+      ...(MEDIA_POST_APPS[app] ? { needs: MEDIA_POST_APPS[app] } : {}),
+    }));
   if (business.google?.accountId) channels.push({ id: "google", app: "google", name: business.google.name || "Google Business" });
   return channels;
 }
@@ -78,7 +91,12 @@ export async function draftBusinessPost(workspaceId, businessId, { idea = "", ap
  * `scheduledAt`. Each account's post is a normal Publishing post.
  * @returns {Promise<{ results: Array<{ channel: string, ok: boolean, message?: string }> }>}
  */
-export async function publishBusinessPost(principal, businessId, { text = "", channels = [], scheduledAt = null, google = {} } = {}) {
+/**
+ * `media`: a photo or video uploaded for this post ({ stagedUploadId, kind:
+ * "photo"|"video", rightsConfirmed }). It goes with the post to its own
+ * accounts; Google gets the words.
+ */
+export async function publishBusinessPost(principal, businessId, { text = "", channels = [], scheduledAt = null, google = {}, media = null } = {}) {
   const body = String(text || "").trim();
   if (!body) throw postError("Write the post first.");
   const available = await postChannels(principal.workspaceId, businessId);
@@ -92,15 +110,21 @@ export async function publishBusinessPost(principal, businessId, { text = "", ch
     if (!Number.isFinite(time) || time <= Date.now() + 60_000) throw postError("Choose a time in the future, or post it now.");
     when = new Date(time).toISOString();
   }
+  const attached = media?.stagedUploadId ? { id: String(media.stagedUploadId), kind: media.kind === "video" ? "video" : "photo" } : null;
   for (const id of chosen) {
     const channel = available.find((item) => item.id === id);
     if (body.length > LIMITS[channel.app]) throw postError(`This post is too long for ${channel.app === "x" ? "X" : channel.name} (at most ${LIMITS[channel.app]} characters).`);
+    if (channel.needs === "media" && !attached) throw postError(`Add a photo or video to post on ${channel.app === "instagram" ? "Instagram" : channel.name}.`);
+    if (channel.needs === "video" && attached?.kind !== "video") throw postError("YouTube only takes videos. Add a video, or leave YouTube out.");
   }
+  if (attached && media.rightsConfirmed !== true) throw postError("Tick that the photo or video is yours to post (you took it, or have the right to use it).");
 
   const results = [];
   const accountIds = chosen.filter((id) => id !== "google");
   if (accountIds.length) {
     const [business, snapshot] = await Promise.all([readBusinessRecord(principal.workspaceId, businessId), deps.snapshot(principal.workspaceId)]);
+    // The stored photo or video, once for every account it goes to.
+    const file = attached ? await deps.finishMedia(principal, attached.id) : null;
     const accountsById = new Map(snapshot.accounts.map((account) => [account.id, account]));
     const send = randomUUID();
     const inputs = accountIds.map((accountId) => {
@@ -109,8 +133,9 @@ export async function publishBusinessPost(principal, businessId, { text = "", ch
         accountId,
         caption: body,
         ...(when ? { scheduledAt: when } : {}),
-        postFormat: "text",
-        originalName: "Text post",
+        ...(file
+          ? { ...file, rightsConfirmed: true, ...(accountsById.get(accountId)?.platform === "youtube" ? { title: body.split("\n")[0].slice(0, 100) } : {}) }
+          : { postFormat: "text", originalName: "Text post" }),
         // Posting as a LinkedIn Page: Publishing takes the page itself.
         ...(link.linkedinPageId ? { linkedinTarget: accountsById.get(accountId)?.linkedinManagedPages?.find((page) => page.id === link.linkedinPageId) } : {}),
         sourceSubmissionId: `business:${businessId}:${send}:${accountId}`,
@@ -149,7 +174,7 @@ export async function postIdeas(workspaceId, businessId, { skip = [] } = {}) {
     postChannels(workspaceId, businessId),
   ]);
   // Only apps it can post words to right now (Instagram and YouTube need a photo or video).
-  const apps = [...new Set(channels.map((channel) => channel.app))];
+  const apps = [...new Set(channels.filter((channel) => !channel.needs).map((channel) => channel.app))];
   const skipped = (Array.isArray(skip) ? skip : []).map((item) => String(item).slice(0, 120)).slice(0, 12);
   let ideas = [];
   try {
