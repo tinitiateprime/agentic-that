@@ -101,3 +101,48 @@ test("deleting a business leaves its people alone", async () => {
   assert.equal(after.personas.length, 2);
   await assert.rejects(getBusiness("ws_1", businesses[1].id), /no longer exists/);
 });
+
+test("the interview: first question without the AI, then the AI's questions, then the draft", async () => {
+  const { interviewTurn } = await import("./businesses-store.js");
+  const first = await interviewTurn({});
+  assert.equal(first.next.field, "about");
+  assert.equal(first.done, false);
+
+  businessesTestHooks.use({
+    ai: async (prompt) => {
+      if (prompt.includes("set up the marketing profile")) return { name: "Annapoorna Tiffins", samples: [{ app: "instagram", day: "Mon", text: "Fresh idli at 5 am." }] };
+      return {
+        profile: { about: "Fresh tiffins 5 to 9 am", name: "Annapoorna Tiffins", type: "restaurant", offerings: ["Idli", "Dosa"] },
+        reply: "Lovely!",
+        next: { question: "When are you open?", field: "hours", suggestions: ["Every day 5–9 am"] },
+        done: false,
+      };
+    },
+  });
+  const turns = [{ question: first.next.question, answer: "annapoorna tiffins, idli dosa 5 to 9 am", field: "about" }];
+  const second = await interviewTurn({ profile: first.profile, turns });
+  assert.equal(second.profile.name, "Annapoorna Tiffins");
+  assert.equal(second.next.field, "hours");
+  assert.equal(second.reply, "Lovely!");
+
+  // Enough known after 4 answers: the AI says done, and the draft comes with sample posts.
+  businessesTestHooks.use({
+    ai: async (prompt) => (prompt.includes("set up the marketing profile")
+      ? { name: "x", samples: [{ app: "instagram", day: "Mon", text: "Fresh idli at 5 am." }] }
+      : { profile: { hours: "Every day 5–9 am" }, next: null, done: true }),
+  });
+  const four = Array.from({ length: 4 }, (_, index) => ({ question: `Q${index}`, answer: "a", field: "x" }));
+  const last = await interviewTurn({ profile: second.profile, turns: four });
+  assert.equal(last.done, true);
+  assert.equal(last.draft.hours, "Every day 5–9 am");
+  assert.deepEqual(last.draft.samples.map((sample) => sample.text), ["Fresh idli at 5 am."]);
+});
+
+test("the interview keeps going with plain questions when the AI fails", async () => {
+  const { interviewTurn } = await import("./businesses-store.js");
+  businessesTestHooks.use({ ai: async () => { throw new Error("Gemini is busy"); } });
+  const turn = await interviewTurn({ turns: [{ question: "What does your business do?", answer: "Morning tiffins in Hebbal", field: "about" }] });
+  assert.equal(turn.profile.about, "Morning tiffins in Hebbal");
+  assert.equal(turn.next.field, "name");
+  assert.equal(turn.done, false);
+});

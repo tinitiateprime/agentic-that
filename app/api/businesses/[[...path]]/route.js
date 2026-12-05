@@ -17,6 +17,7 @@ import {
   deleteBusiness,
   draftBusiness,
   getBusiness,
+  interviewTurn,
   listBusinesses,
   setStaffVoices,
 } from "@platform/server/businesses-store";
@@ -29,6 +30,7 @@ import {
 //   GET    /api/businesses/<id>            one business and its coming week of posts
 //   POST   /api/businesses                 make one
 //   POST   /api/businesses/draft           one line → a profile to check (AI)
+//   POST   /api/businesses/interview       one question at a time → a profile to check (AI, with plain fallback questions)
 //   PATCH  /api/businesses/<id>            change it
 //   PUT    /api/businesses/<id>/staff      who posts for it
 //   DELETE /api/businesses/<id>            remove it (its people and posts stay)
@@ -183,6 +185,7 @@ export async function POST(request, context) {
     const principal = await editor();
     const input = await body(request);
     if (id === "draft") return Response.json({ draft: await draftBusiness(input) });
+    if (id === "interview") return Response.json(await interviewTurn(input));
     if (id && extra === "posts" && third === "draft") return Response.json(await draftBusinessPost(principal.workspaceId, id, input));
     if (id && extra === "posts" && !third) {
       const channels = await postChannels(principal.workspaceId, id);
