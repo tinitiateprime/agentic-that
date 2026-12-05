@@ -80,7 +80,7 @@ let publishing = {
 };
 let google = { ...sheetsApi, refresh: refreshGoogleGrant };
 // Who the company's Drive folder is shared with (loaded only when needed).
-let team = { emails: async (workspaceId) => (await import("./workspace-team-store.js")).driveTeamEmails(workspaceId) };
+let team = { members: async (workspaceId) => (await import("./workspace-team-store.js")).driveTeamMembers(workspaceId) };
 let clock = () => Date.now();
 
 export const sheetTestHooks = {
@@ -94,7 +94,7 @@ export const sheetTestHooks = {
 };
 
 function emptyDocument() {
-  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null, again: false, watch: null, sharing: {}, sharingAt: null, sharingProblem: "" };
+  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null, again: false, watch: null, sharing: {}, sharingAt: null, sharingProblem: "", linkShared: false, memberFolders: {} };
 }
 
 function coerceDocument(value) {
@@ -115,6 +115,8 @@ function coerceDocument(value) {
     sharing: object(document.sharing),
     sharingAt: typeof document.sharingAt === "string" ? document.sharingAt : null,
     sharingProblem: String(document.sharingProblem || ""),
+    linkShared: document.linkShared === true,
+    memberFolders: object(document.memberFolders),
   };
 }
 
@@ -184,7 +186,7 @@ export async function saveSheetsConnection(principal, grant) {
       expiresAt: iso(clock() + grant.expiresIn * 1000),
       problem: "",
     };
-    if (changedAccount) Object.assign(document, { sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, sharing: {}, sharingAt: null });
+    if (changedAccount) Object.assign(document, { sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, sharing: {}, sharingAt: null, linkShared: false, memberFolders: {} });
   });
 }
 
@@ -274,6 +276,8 @@ export async function createPostingSheet(principal, { companyName, timeZone, lan
     current.lastCheck = null;
     current.sharing = {};
     current.sharingAt = null;
+    current.linkShared = false;
+    current.memberFolders = {};
   });
   await syncCompanyDriveSharing(principal.workspaceId);
   return sheetOverview(principal.workspaceId);
@@ -801,12 +805,15 @@ export async function companyDriveStatus(workspaceId) {
  * Saves files into folders under the company's AgenticThat folder,
  * e.g. ["Personas", "Riya Sharma"]. Returns the last folder and the files.
  */
-export async function saveToCompanyDrive(workspaceId, folderNames, files) {
+export async function saveToCompanyDrive(workspaceId, folderNames, files, { member = null } = {}) {
   const status = await companyDriveStatus(workspaceId);
   if (!status.ready) throw new SheetInputError(status.reason, 409);
   const document = await storeFor(workspaceId).read();
   const token = await accessToken(workspaceId);
-  let folder = { id: document.sheet.folderId, url: document.sheet.folderUrl || "" };
+  // Saved by a member: into their own folder.
+  let folder = member?.userId
+    ? await memberFolder(workspaceId, token, member)
+    : { id: document.sheet.folderId, url: document.sheet.folderUrl || "" };
   for (const name of folderNames) folder = await google.ensureFolder(token, name, folder.id);
   const saved = [];
   for (const file of files) saved.push(await google.uploadFile(token, { ...file, parentId: folder.id }));
@@ -819,28 +826,58 @@ export async function companyDriveFile(workspaceId, fileId) {
 }
 
 // ---------------------------------------------------------------------------
-// Sharing the company's AgenticThat folder with the team. Everyone who works
-// in Publishing can edit it (the sheet, the media, persona photos); someone
-// who leaves the company or loses that role loses the access again.
+// The team in the company's AgenticThat folder. The folder (the sheet, the
+// media, the persona photos) opens for anyone with its link, whatever Google
+// login they use or none, and only members see the links, in AgenticThat.
+// Each member also gets a folder with their name (in "Team"), and what they
+// save to Drive goes there. Members with a Google login for their email are
+// also added by email, so it shows in their "Shared with me".
 
 /** Addresses without a Google account are tried again this often. */
 const SHARE_RETRY_MS = 6 * 60 * 60_000;
 /** The full check runs at least this often (joins and removals run it at once). */
 const SHARING_EVERY_MS = 60 * 60_000;
 const SHARE_MESSAGE = "Your company's AgenticThat folder: the posting sheet, the media and the persona photos.";
+const TEAM_FOLDER = "Team";
 
 function sharingSummary(document) {
   const entries = Object.entries(document.sharing || {});
   return {
+    linkShared: document.linkShared === true,
     shared: entries.filter(([, entry]) => entry.state === "shared").map(([email]) => email).sort(),
     needsGoogle: entries.filter(([, entry]) => entry.state === "no_google").map(([email]) => email).sort(),
     problem: document.sharingProblem || "",
   };
 }
 
+function folderNameOf(member) {
+  const name = String(member.name || "").replace(/[\\/]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80);
+  return name || String(member.email || "Member").split("@")[0];
+}
+
+/** The member's own folder, made the first time. */
+async function memberFolder(workspaceId, token, member) {
+  const store = storeFor(workspaceId);
+  const document = await store.read();
+  if (!document.sheet?.folderId) throw new SheetInputError("Make the posting sheet first.", 409);
+  const known = document.memberFolders[member.userId];
+  if (known?.id && known.rootId === document.sheet.folderId) return { id: known.id, url: known.url };
+  // Two members with the same name: the second gets their email in the name too.
+  let name = folderNameOf(member);
+  const taken = Object.entries(document.memberFolders).some(([userId, entry]) => userId !== member.userId && entry.name?.toLowerCase() === name.toLowerCase());
+  if (taken && member.email) name = `${name} (${member.email})`;
+  const teamFolder = await google.ensureFolder(token, TEAM_FOLDER, document.sheet.folderId);
+  const folder = await google.ensureFolder(token, name, teamFolder.id);
+  await store.mutate((current) => {
+    if (current.sheet?.folderId !== document.sheet.folderId) return;
+    current.memberFolders[member.userId] = { name, id: folder.id, url: folder.url, rootId: document.sheet.folderId, at: iso(clock()) };
+  });
+  return folder;
+}
+
 /**
- * Shares the folder with every member who should have it and takes it away
- * from those who shouldn't. Never throws: a failure is tried again later.
+ * Opens the folder by link, makes each member's folder, and adds members by
+ * email (and takes that away when they leave). Never throws.
  */
 export async function syncCompanyDriveSharing(workspaceId) {
   try {
@@ -848,12 +885,36 @@ export async function syncCompanyDriveSharing(workspaceId) {
     const document = await store.read();
     if (!document.google || document.google.problem || !document.sheet?.folderId) return null;
     const folderId = document.sheet.folderId;
-    const owner = String(document.google.email || "").toLowerCase();
-    const wanted = new Set((await team.emails(workspaceId)).map((email) => String(email).trim().toLowerCase()).filter((email) => email && email !== owner));
-    const sharing = { ...document.sharing };
     const token = await accessToken(workspaceId);
     let failed = "";
+
+    // 1. The folder and the sheet open by link, with any Google login or none.
+    let linkShared = document.linkShared;
+    if (!linkShared) {
+      try {
+        await google.shareWithLink(token, folderId);
+        await google.shareWithLink(token, document.sheet.spreadsheetId);
+        linkShared = true;
+      } catch (error) {
+        failed = message(error, "Opening the folder by link failed.");
+      }
+    }
+
+    // 2. A folder with each member's name.
+    const members = (await team.members(workspaceId))
+      .map((member) => ({ ...member, email: String(member.email || "").trim().toLowerCase() }))
+      .filter((member) => member.userId && member.email);
+    for (const member of members) {
+      if (failed) break;
+      try { await memberFolder(workspaceId, token, member); } catch (error) { failed = message(error, "Making a member's folder failed."); }
+    }
+
+    // 3. By email too, for those with a Google login (their "Shared with me").
+    const owner = String(document.google.email || "").toLowerCase();
+    const wanted = new Set(members.map((member) => member.email).filter((email) => email !== owner));
+    const sharing = { ...document.sharing };
     for (const email of wanted) {
+      if (failed) break;
       const entry = sharing[email];
       if (entry?.state === "shared") continue;
       if (entry?.state === "no_google" && Date.parse(entry.at) > clock() - SHARE_RETRY_MS) continue;
@@ -861,7 +922,7 @@ export async function syncCompanyDriveSharing(workspaceId) {
         sharing[email] = { state: "shared", permissionId: await google.shareFile(token, folderId, email, { message: SHARE_MESSAGE }), at: iso(clock()) };
       } catch (error) {
         if (error?.code === "no_google") sharing[email] = { state: "no_google", at: iso(clock()) };
-        else { failed = message(error, "Sharing failed."); break; }
+        else failed = message(error, "Sharing failed.");
       }
     }
     if (!failed) {
@@ -880,10 +941,11 @@ export async function syncCompanyDriveSharing(workspaceId) {
     await store.mutate((current) => {
       if (current.sheet?.folderId !== folderId) return;
       current.sharing = sharing;
+      current.linkShared = linkShared;
       current.sharingAt = failed ? current.sharingAt : iso(clock());
       current.sharingProblem = failed;
     });
-    return sharingSummary({ sharing, sharingProblem: failed });
+    return sharingSummary({ sharing, linkShared, sharingProblem: failed });
   } catch (error) {
     const problem = message(error, "Sharing failed.");
     console.warn("Sharing the company's Drive folder failed", problem);
@@ -898,4 +960,18 @@ export async function syncCompanyDriveSharingIfDue(workspaceId) {
   const document = await storeFor(workspaceId).read();
   if (document.sharingAt && Date.parse(document.sharingAt) > clock() - SHARING_EVERY_MS) return;
   await syncCompanyDriveSharing(workspaceId);
+}
+
+/** The links a member opens: their own folder and the company's. Null without a sheet. */
+export async function myDriveFolders(principal) {
+  try {
+    const document = await storeFor(principal.workspaceId).read();
+    if (!document.google || document.google.problem || !document.sheet?.folderId) return null;
+    const token = await accessToken(principal.workspaceId);
+    const mine = await memberFolder(principal.workspaceId, token, { userId: principal.userId, name: principal.name, email: principal.email });
+    return { mine: mine.url, company: document.sheet.folderUrl || "" };
+  } catch (error) {
+    console.warn("The member's Drive folder couldn't be opened", message(error, ""));
+    return null;
+  }
 }

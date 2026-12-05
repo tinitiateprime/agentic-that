@@ -557,7 +557,8 @@ export async function saveDraft(principal, draftId, { timeZone } = {}) {
       bytes: image.bytes,
     }));
     files.push({ name: `${name} - profile.txt`, mimeType: "text/plain", bytes: Buffer.from(profileText(draft.profile), "utf8") });
-    const saved = await deps.drive.save(workspaceId, ["Personas", name], files);
+    // Into the folder of whoever saves, in the company's Drive.
+    const saved = await deps.drive.save(workspaceId, ["Personas", name], files, { member: { userId: principal.userId, name: principal.name || "", email: principal.email || "" } });
 
     const persona = await deps.personas.create(principal, {
       name: draft.profile.name,

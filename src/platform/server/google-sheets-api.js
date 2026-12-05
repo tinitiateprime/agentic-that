@@ -471,3 +471,11 @@ export async function unshareFile(token, fileId, permissionId) {
   if (response.status === 401) throw googleError("Google access expired or was removed. Connect Google again on the Sheet page.", 401);
   throw googleError("Google Drive couldn't take the access away.", response.status >= 500 ? 503 : 400);
 }
+
+/** Anyone with the link can edit (it isn't listed or searchable). */
+export async function shareWithLink(token, fileId) {
+  const url = new URL(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions`);
+  url.searchParams.set("fields", "id");
+  const data = await call(token, url.toString(), { method: "POST", body: { type: "anyone", role: "writer", allowFileDiscovery: false } });
+  return String(data.id || "");
+}

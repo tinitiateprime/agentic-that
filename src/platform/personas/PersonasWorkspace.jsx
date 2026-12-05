@@ -424,13 +424,7 @@ function PersonaProfile({ persona }) {
           <a className={styles.secondary} href={profile.folderUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} />Open in Google Drive</a>
         </span>
       )}
-      <small className={styles.note}>The profile photo, the photos and a profile.txt with the bio are in your Google Drive, in AgenticThat → Personas → {persona.name}. Use them on the accounts and in posts.</small>
-      {profile.folderUrl && (
-        <small className={styles.note}>
-          Google asks you to &ldquo;Request access&rdquo;? Open it signed in to Google with the email you use here. No Google login with that email yet? Make one free at{" "}
-          <a href="https://accounts.google.com/signup" target="_blank" rel="noreferrer">accounts.google.com/signup</a> (&ldquo;Use my current email address instead&rdquo;). The folder is shared with you by itself.
-        </small>
-      )}
+      <small className={styles.note}>The profile photo, the photos and a profile.txt with the bio are in the company&rsquo;s Google Drive, in the folder of whoever saved them (Team → their name → Personas → {persona.name}). Open in Google Drive works with any Google login. Use them on the accounts and in posts.</small>
     </div>
   );
 }

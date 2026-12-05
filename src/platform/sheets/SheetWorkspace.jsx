@@ -335,6 +335,8 @@ export default function SheetWorkspace({ canEdit }) {
               </div>
               <div className={styles.actions}>
                 <a className={styles.primary} href={sheet.url} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Open sheet</a>
+                {overview.myDrive?.mine && <a className={styles.secondary} href={overview.myDrive.mine} target="_blank" rel="noreferrer"><FolderOpen size={16} /> My folder</a>}
+                {sheet.folderUrl && <a className={styles.secondary} href={sheet.folderUrl} target="_blank" rel="noreferrer"><FolderOpen size={16} /> Company folder</a>}
                 <a className={styles.secondary} href={sheet.mediaFolderUrl} target="_blank" rel="noreferrer"><FolderOpen size={16} /> Media folder</a>
                 <button type="button" className={styles.secondary} onClick={() => check()} disabled={Boolean(busy) || overview.checking}>
                   <RefreshCw size={16} className={busy === "check" ? styles.spin : ""} /> Check now
@@ -429,28 +431,16 @@ export default function SheetWorkspace({ canEdit }) {
   );
 }
 
-/** Who the company's AgenticThat folder in Google Drive is shared with. */
+/** How the team gets into the company's AgenticThat folder in Google Drive. */
 function DriveSharing({ sharing }) {
-  const problem = sharing?.problem
-    ? <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> Couldn&rsquo;t share this folder with the team yet: {sharing.problem} It&rsquo;s tried again each time this page opens.</p>
-    : null;
-  if (!sharing || (!sharing.shared.length && !sharing.needsGoogle.length)) {
-    if (problem) return problem;
-    return <p className={styles.muted}>Everyone you add to the company (except &ldquo;Persona&rdquo; logins) can open this folder in Google Drive. It&rsquo;s shared with them by itself.</p>;
+  if (sharing?.problem) {
+    return <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> Couldn&rsquo;t open this folder to the team yet: {sharing.problem} It&rsquo;s tried again each time this page opens.</p>;
   }
   return (
-    <>
-      {problem}
-      {sharing.shared.length > 0 && <p className={styles.muted}>Shared in Google Drive with: {sharing.shared.join(", ")}.</p>}
-      {sharing.needsGoogle.length > 0 && (
-        <p className={`${styles.note} ${styles.warn}`}>
-          <AlertTriangle size={16} />
-          <span>
-            {sharing.needsGoogle.join(", ")} {sharing.needsGoogle.length === 1 ? "has" : "have"} no Google login yet, so the folder can&rsquo;t open for them.
-            {" "}Each makes a free one with their work email at <a href="https://accounts.google.com/signup" target="_blank" rel="noreferrer">accounts.google.com/signup</a> (&ldquo;Use my current email address instead&rdquo;). It&rsquo;s shared with them by itself within a few hours.
-          </span>
-        </p>
-      )}
-    </>
+    <p className={styles.muted}>
+      {sharing?.linkShared
+        ? "Everyone in the company opens the sheet and the folders from here, with any Google login (or none). Each person has their own folder with their name, and what they save to Drive goes there. Only people in AgenticThat see these links: don't share them outside the company."
+        : "Everyone in the company will open the sheet and the folders from here, each with their own folder."}
+    </p>
   );
 }

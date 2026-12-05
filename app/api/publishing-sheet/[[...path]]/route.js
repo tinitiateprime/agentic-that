@@ -14,6 +14,7 @@ import {
   importRowsToSheet,
   sheetOverview,
   syncCompanyDriveSharingIfDue,
+  myDriveFolders,
 } from "@platform/server/publishing-sheet-store";
 import { parseCsv, parseXlsx } from "@platform/social-analytics/parse-export";
 
@@ -68,9 +69,10 @@ export async function GET(request, context) {
   try {
     const [first] = await parts(context);
     if (!first) {
-      const { workspaceId } = await viewer();
-      await syncCompanyDriveSharingIfDue(workspaceId);
-      return Response.json(await sheetOverview(workspaceId));
+      const principal = await viewer();
+      await syncCompanyDriveSharingIfDue(principal.workspaceId);
+      // This person's own folder and the company's, to open in Google Drive.
+      return Response.json({ ...(await sheetOverview(principal.workspaceId)), myDrive: await myDriveFolders(principal) });
     }
     if (first === "connect") {
       // Opened in the whole window (Google's sign-in can't show in a frame).

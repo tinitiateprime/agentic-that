@@ -604,14 +604,14 @@ export async function switchAccountWorkspace(principal, workspaceIdInput) {
 }
 
 /**
- * The emails of the company's active members who work in Publishing (every
- * role that can see it, not "Persona (own posts only)"): the people the
- * company's AgenticThat folder in Google Drive is shared with.
+ * The company's active members who work in Publishing (every role that can
+ * see it, not "Persona (own posts only)"): each gets a folder in the
+ * company's AgenticThat folder in Google Drive. [{ userId, email, name }]
  */
-export async function driveTeamEmails(workspaceId) {
+export async function driveTeamMembers(workspaceId) {
   const sql = await getPlatformSql();
   const rows = await sql`
-    SELECT LOWER(u.email) AS email, assignment.role_id
+    SELECT u.id, LOWER(u.email) AS email, u.name, assignment.role_id
       FROM workspace_memberships membership
       JOIN platform_users u ON u.id = membership.user_id
       JOIN user_role_assignments assignment
@@ -621,5 +621,10 @@ export async function driveTeamEmails(workspaceId) {
   const publishingRoles = new Set(OPERATIONAL_ROLE_CATALOG
     .filter((role) => role.capabilities.includes("publishing.view"))
     .map((role) => role.id));
-  return [...new Set(rows.filter((row) => publishingRoles.has(String(row.role_id))).map((row) => String(row.email)))];
+  const members = new Map();
+  for (const row of rows) {
+    if (!publishingRoles.has(String(row.role_id))) continue;
+    members.set(String(row.id), { userId: String(row.id), email: String(row.email), name: String(row.name || "") });
+  }
+  return [...members.values()];
 }
