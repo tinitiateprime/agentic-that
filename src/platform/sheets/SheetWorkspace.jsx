@@ -84,13 +84,16 @@ function loadPicker() {
   return pickerReady;
 }
 
-/** Google's own file picker on the Media folder: the files picked there become visible to AgenticThat. */
-async function allowFiles({ token, mediaFolderId, picker }, onPicked) {
+/**
+ * Google's own file picker on the company's AgenticThat folder (Media, and
+ * Team → each person's folder): the files picked there become visible to AgenticThat.
+ */
+async function allowFiles({ token, mediaFolderId, folderId, picker }, onPicked) {
   await loadPicker();
   const { google } = window;
   const view = new google.picker.DocsView(google.picker.ViewId.DOCS)
-    .setParent(mediaFolderId)
-    .setIncludeFolders(false)
+    .setParent(folderId || mediaFolderId)
+    .setIncludeFolders(true)
     .setMimeTypes("image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm");
   new google.picker.PickerBuilder()
     .addView(view)
@@ -374,7 +377,7 @@ export default function SheetWorkspace({ canEdit }) {
           <div className={styles.grid}>
             <section className={styles.card}>
               <h2><ImagePlus size={18} /> Photos and videos</h2>
-              <p className={styles.muted}>Put each file in the Media folder and write its full name (like <code>menu.jpg</code>) in the row's Media column.</p>
+              <p className={styles.muted}>Put each file in the Media folder or in My folder and write its full name (like <code>menu.jpg</code>) in the row's Media column, or pick it from the Media dropdown.</p>
               {canEdit && (
                 <div className={styles.actions}>
                   <button type="button" className={styles.secondary} onClick={() => fileInput.current?.click()} disabled={Boolean(busy)}>
@@ -391,7 +394,7 @@ export default function SheetWorkspace({ canEdit }) {
               {upload && <p className={styles.muted}>Uploading {upload.name} ({upload.index} of {upload.total})… {upload.percent}%</p>}
               <small className={styles.muted}>
                 {overview.picker
-                  ? "Added files in Google Drive yourself (from your phone, say)? Press Allow new files once and select them, so AgenticThat can open them."
+                  ? "Added files in Google Drive yourself (in My folder or the Media folder, from your phone, say)? Press Allow new files once and select them, so AgenticThat can open them."
                   : "Files uploaded here go straight into the Media folder in your Drive."}
               </small>
             </section>

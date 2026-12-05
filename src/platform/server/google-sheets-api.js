@@ -337,6 +337,26 @@ export async function listMediaFiles(token, folderId) {
   return files;
 }
 
+/** The files in a folder and the folders inside it (a few levels, a limited number of folders). */
+export async function listFolderTree(token, folderId, { depth = 3, maxFolders = 25 } = {}) {
+  const files = [];
+  let level = [folderId];
+  let seen = 0;
+  for (let step = 0; step <= depth && level.length; step += 1) {
+    const next = [];
+    for (const id of level) {
+      if (seen >= maxFolders) break;
+      seen += 1;
+      for (const item of await listMediaFiles(token, id)) {
+        if (item.mimeType === FOLDER_TYPE) next.push(item.id);
+        else files.push(item);
+      }
+    }
+    level = next;
+  }
+  return files;
+}
+
 export async function getDriveFile(token, fileId) {
   return fileOf(await call(token, `${DRIVE}/files/${encodeURIComponent(fileId)}?fields=${FILE_FIELDS}`));
 }

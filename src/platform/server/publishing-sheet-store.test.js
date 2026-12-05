@@ -147,6 +147,8 @@ function fakeWorld() {
     if (!google.folders.has(key)) google.folders.set(key, { id: `f${google.folders.size + 1}`, url: `https://drive.google.com/drive/folders/f${google.folders.size + 1}` });
     return google.folders.get(key);
   };
+  google.memberFiles = new Map();
+  google.listFolderTree = async (_token, folderId) => google.memberFiles.get(folderId) || [];
   google.uploads = [];
   google.uploadFile = async (_token, file) => { google.uploads.push(file); return { id: `file_${google.uploads.length}`, name: file.name, url: "" }; };
   const team = { members: [] };
@@ -490,4 +492,23 @@ test("a folder opened by link by hand in Drive counts, even if Google refuses th
   overview = await sheetOverview(principal.workspaceId);
   assert.equal(overview.sharing.linkShared, true);
   assert.equal(overview.sharing.problem, "");
+});
+
+test("photos in someone's own folder show in the Media dropdown and can be posted", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_my_folder", (fresh) => {
+    fresh.team.members = [member("Riya", "riya@tinitiateai.com")];
+  });
+  await syncCompanyDriveSharing(principal.workspaceId);
+  const riyaFolder = world.google.folders.get("f1/Riya").id;
+  world.google.memberFiles.set(riyaFolder, [{ id: "riya_pic", name: "diwali.jpg", mimeType: "image/jpeg", size: 6, version: "2026-12-05T10:00:00.000Z", parents: ["sub"], content: "abcdef" }]);
+  world.files.push({ id: "media_pic", name: "menu.jpg", mimeType: "image/jpeg", size: 6, version: "2026-12-04T10:00:00.000Z", parents: ["media"], content: "ghijkl" });
+  world.google.getDriveFile = async (_token, id) => [...world.files, ...world.google.memberFiles.get(riyaFolder)].find((file) => file.id === id);
+  world.google.downloadRange = async (_token, id, start, end) => Buffer.from([...world.files, ...world.google.memberFiles.get(riyaFolder)].find((file) => file.id === id).content.slice(start, end + 1));
+  sheetTestHooks.use({ google: { getDriveFile: world.google.getDriveFile, downloadRange: world.google.downloadRange } });
+  world.grid.push(row({ media: "diwali.jpg" }));
+  const result = await checkSheet(principal.workspaceId, { force: true });
+  assert.deepEqual(world.google.lists.mediaNames, ["diwali.jpg", "menu.jpg"], "both folders are in the dropdown, newest first");
+  assert.equal(result.lastCheck.ok, true, result.lastCheck.error);
 });

@@ -234,7 +234,7 @@ export async function browserGoogleAccess(workspaceId) {
   const document = await storeFor(workspaceId).read();
   if (!document.sheet) throw new SheetInputError("Make the posting sheet first.", 409);
   const token = await accessToken(workspaceId);
-  return { token, mediaFolderId: document.sheet.mediaFolderId, picker: pickerSettings() };
+  return { token, mediaFolderId: document.sheet.mediaFolderId, folderId: document.sheet.folderId, picker: pickerSettings() };
 }
 
 // ---------------------------------------------------------------------------
@@ -599,8 +599,17 @@ async function runCheck(workspaceId, startedAt) {
       });
   }
 
-  // New or renamed accounts, or new files in the Media folder: refresh the dropdowns.
+  // New or renamed accounts, or new files in the Media folder or in someone's
+  // own folder (Team → their name, and the folders in it): refresh the dropdowns.
   const folderFiles = await google.listMediaFiles(token, mediaFolderId);
+  for (const folder of Object.values(document.memberFolders)) {
+    if (!folder?.id || folder.rootId !== document.sheet.folderId) continue;
+    try {
+      folderFiles.push(...await google.listFolderTree(token, folder.id));
+    } catch (error) {
+      console.warn("A member's Drive folder couldn't be read", message(error, ""));
+    }
+  }
   const mediaNames = mediaNamesOf(folderFiles);
   const labels = accountLabels(snapshot.accounts);
   const accountsKey = accountsKeyOf(labels, mediaNames);
