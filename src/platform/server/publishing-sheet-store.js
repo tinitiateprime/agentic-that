@@ -279,7 +279,8 @@ export async function createPostingSheet(principal, { companyName, timeZone, lan
     current.linkShared = false;
     current.memberFolders = {};
   });
-  await syncCompanyDriveSharing(principal.workspaceId);
+  // The team's folders and sharing follow when the Sheet page loads next
+  // (right after this), so making the sheet stays quick.
   return sheetOverview(principal.workspaceId);
 }
 

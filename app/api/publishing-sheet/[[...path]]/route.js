@@ -14,6 +14,7 @@ import {
   importRowsToSheet,
   sheetOverview,
   syncCompanyDriveSharingIfDue,
+  syncCompanyDriveSharing,
   myDriveFolders,
 } from "@platform/server/publishing-sheet-store";
 import { parseCsv, parseXlsx } from "@platform/social-analytics/parse-export";
@@ -124,7 +125,10 @@ export async function POST(request, context) {
     if (first === "create") {
       const principal = await editor();
       const input = await request.json().catch(() => ({}));
-      return Response.json(await createPostingSheet(principal, { companyName: principal.businessName || principal.name, timeZone: input.timeZone, language: input.language }), { status: 201 });
+      const made = await createPostingSheet(principal, { companyName: principal.businessName || principal.name, timeZone: input.timeZone, language: input.language });
+      // The team's folders and sharing, after the answer.
+      after(() => syncCompanyDriveSharing(principal.workspaceId));
+      return Response.json(made, { status: 201 });
     }
     if (first === "import") {
       const principal = await editor();
