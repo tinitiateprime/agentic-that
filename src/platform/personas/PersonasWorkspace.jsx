@@ -424,7 +424,7 @@ function PersonaProfile({ persona }) {
           <a className={styles.secondary} href={profile.folderUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} />Open in Google Drive</a>
         </span>
       )}
-      <small className={styles.note}>The profile photo, the photos and a profile.txt with the bio are in the company&rsquo;s Google Drive, in the folder of whoever saved them (Team → their name → Personas → {persona.name}). Open in Google Drive works with any Google login. Use them on the accounts and in posts.</small>
+      <small className={styles.note}>The profile photo, the photos and a profile.txt with the bio are in the company&rsquo;s Google Drive, in the folder of whoever saved them (Team → their name → Personas → {persona.name}). Open them signed in to Google with the account you gave on Publishing → Google Sheet. Use them on the accounts and in posts.</small>
     </div>
   );
 }

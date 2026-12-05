@@ -16,6 +16,8 @@ import {
   syncCompanyDriveSharingIfDue,
   syncCompanyDriveSharing,
   myDriveFolders,
+  setDriveEmail,
+  driveTeam,
 } from "@platform/server/publishing-sheet-store";
 import { parseCsv, parseXlsx } from "@platform/social-analytics/parse-export";
 
@@ -49,6 +51,10 @@ async function editor() {
   return assertPrincipalCapability(await assertPrincipalCapability(principal, "publishing.content.create"), "publishing.schedule.manage");
 }
 
+function managesTeam(principal) {
+  return Array.isArray(principal.capabilities) && principal.capabilities.includes("workspace.team.manage");
+}
+
 async function parts(context) {
   const params = await context.params;
   return (params?.path || []).map((value) => decodeURIComponent(String(value)));
@@ -73,7 +79,12 @@ export async function GET(request, context) {
       const principal = await viewer();
       await syncCompanyDriveSharingIfDue(principal.workspaceId);
       // This person's own folder and the company's, to open in Google Drive.
-      return Response.json({ ...(await sheetOverview(principal.workspaceId)), myDrive: await myDriveFolders(principal) });
+      return Response.json({
+        ...(await sheetOverview(principal.workspaceId)),
+        myDrive: await myDriveFolders(principal),
+        // Who manages the team sees each member's Google account for Drive.
+        driveTeam: managesTeam(principal) ? await driveTeam(principal.workspaceId).catch(() => []) : null,
+      });
     }
     if (first === "connect") {
       // Opened in the whole window (Google's sign-in can't show in a frame).
@@ -122,6 +133,22 @@ export async function POST(request, context) {
       if (second && third === "finish") return Response.json(await finishSheetUpload(principal, second, input));
     }
     if (first === "check") return Response.json(await checkSheet((await viewer()).workspaceId, { force: true }));
+    // The Google account someone opens the company's Drive folder with: their
+    // own, or (for who manages the team) anyone's.
+    if (first === "drive-email") {
+      const principal = await viewer();
+      const input = await request.json().catch(() => ({}));
+      const userId = input.userId && input.userId !== principal.userId ? String(input.userId) : principal.userId;
+      if (userId !== principal.userId && !managesTeam(principal)) {
+        return Response.json({ message: "Only who manages the team can set someone else's Google account." }, { status: 403 });
+      }
+      await setDriveEmail(principal.workspaceId, userId, input.email);
+      return Response.json({
+        ...(await sheetOverview(principal.workspaceId)),
+        myDrive: await myDriveFolders(principal),
+        driveTeam: managesTeam(principal) ? await driveTeam(principal.workspaceId).catch(() => []) : null,
+      });
+    }
     if (first === "create") {
       const principal = await editor();
       const input = await request.json().catch(() => ({}));

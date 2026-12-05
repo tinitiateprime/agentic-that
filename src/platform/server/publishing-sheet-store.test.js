@@ -15,7 +15,7 @@ process.env.PLATFORM_PUBLIC_URL = "https://www.agenticthat.com";
 const {
   checkSheet, checkSheetIfDue, createPostingSheet, disconnectSheets, finishSheetUpload, importRowsToSheet,
   saveSheetsConnection, sheetHookWorkspace, sheetOverview, sheetTestHooks, startSheetUpload,
-  syncCompanyDriveSharing, syncCompanyDriveSharingIfDue, myDriveFolders, saveToCompanyDrive,
+  syncCompanyDriveSharing, syncCompanyDriveSharingIfDue, myDriveFolders, saveToCompanyDrive, setDriveEmail, driveTeam,
 } = await import("./publishing-sheet-store.js");
 const { SHEET_HEADERS } = await import("../sheets/sheet-model.js");
 
@@ -136,12 +136,7 @@ function fakeWorld() {
   };
   google.links = [];
   google.folders = new Map();
-  google.shareWithLink = async (_token, fileId) => {
-    if (google.refuseLink) throw new Error('Google said: "not allowed"');
-    google.links.push(fileId);
-    return `anyone_${fileId}`;
-  };
-  google.openByLink = async () => Boolean(google.linkedByHand);
+  google.closeLinkAccess = async (_token, fileId) => { google.links.push(fileId); };
   google.ensureFolder = async (_token, name, parentId) => {
     const key = `${parentId}/${name}`;
     if (!google.folders.has(key)) google.folders.set(key, { id: `f${google.folders.size + 1}`, url: `https://drive.google.com/drive/folders/f${google.folders.size + 1}` });
@@ -436,7 +431,7 @@ test("if Google refuses the new look, the Sheet page says so", async (t) => {
 
 const member = (name, email) => ({ userId: `u_${email.split("@")[0]}`, name, email });
 
-test("the team opens the company folder by link, each with a folder of their own", async () => {
+test("only each member's own Google account opens the folder; each has a folder of their own", async () => {
   const { world, principal } = await setUp("ws_sheet_sharing");
   const ws = principal.workspaceId;
   const owner = member("Owner", "owner@example.com");
@@ -446,27 +441,42 @@ test("the team opens the company folder by link, each with a folder of their own
   world.google.noGoogle.add("arun@tinitiateai.com");
   await syncCompanyDriveSharing(ws);
 
-  // Open by link: the folder and the sheet, once.
+  // No access by link: closed on the folder and the sheet, once.
   assert.deepEqual(world.google.links, ["folder", "sheet1"]);
   // A folder with each person's name, in Team.
   assert.deepEqual([...world.google.folders.keys()], ["folder/Team", "f1/Owner", "f1/Riya", "f1/Arun"]);
-  // Added by email too where there's a Google login (never the owner themselves).
+  // Their work email until they say otherwise (never the owner themselves).
   assert.deepEqual([...world.google.shared.keys()], ["riya@tinitiateai.com"]);
-  let overview = await sheetOverview(ws);
-  assert.deepEqual(overview.sharing, { linkShared: true, shared: ["riya@tinitiateai.com"], needsGoogle: ["arun@tinitiateai.com"], problem: "" });
+  let mine = await myDriveFolders({ workspaceId: ws, userId: arun.userId, name: "Arun", email: arun.email });
+  assert.deepEqual({ email: mine.email, access: mine.access, chosen: mine.chosen }, { email: "arun@tinitiateai.com", access: "no_google", chosen: false });
+
+  // Arun gives his Gmail: shared with it at once.
+  await setDriveEmail(ws, arun.userId, "Arun.K@gmail.com");
+  assert.equal(world.google.shared.has("arun.k@gmail.com"), true);
+  mine = await myDriveFolders({ workspaceId: ws, userId: arun.userId, name: "Arun", email: arun.email });
+  assert.deepEqual({ email: mine.email, access: mine.access, chosen: mine.chosen }, { email: "arun.k@gmail.com", access: "shared", chosen: true });
+
+  // Riya switches to her Gmail: the work address loses it.
+  await setDriveEmail(ws, riya.userId, "riya@gmail.com");
+  assert.deepEqual([...world.google.shared.keys()].sort(), ["arun.k@gmail.com", "riya@gmail.com"]);
+
+  // The team list for whoever manages the team.
+  const list = await driveTeam(ws);
+  assert.deepEqual(list.map((item) => [item.name, item.email, item.access]), [["Arun", "arun.k@gmail.com", "shared"], ["Owner", "owner@example.com", "owner"], ["Riya", "riya@gmail.com", "shared"]]);
+
+  // Only members, and only real emails.
+  await assert.rejects(() => setDriveEmail(ws, "u_stranger", "x@gmail.com"), /Publishing access/);
+  await assert.rejects(() => setDriveEmail(ws, riya.userId, "not an email"), /Google account's email/);
 
   // What Riya saves goes into her folder.
-  const saved = await saveToCompanyDrive(ws, ["Personas", "Chef Ravi"], [{ name: "a.jpg", mimeType: "image/jpeg", bytes: Buffer.from("x") }], { member: riya });
+  await saveToCompanyDrive(ws, ["Personas", "Chef Ravi"], [{ name: "a.jpg", mimeType: "image/jpeg", bytes: Buffer.from("x") }], { member: riya });
   assert.equal(world.google.uploads[0].parentId, world.google.folders.get(`${world.google.folders.get("f3/Personas").id}/Chef Ravi`).id);
-  assert.equal(saved.files.length, 1);
-  const mine = await myDriveFolders({ workspaceId: ws, userId: riya.userId, name: "Riya", email: riya.email });
-  assert.equal(mine.mine, world.google.folders.get("f1/Riya").url);
-  assert.equal(world.google.links.length, 2, "nothing opened twice");
 
-  // Riya leaves: her email access goes (her folder stays with the company's files).
+  // Riya leaves: her Google account loses it.
   world.team.members = [owner, arun];
   await syncCompanyDriveSharing(ws);
-  assert.deepEqual([...world.google.shared.keys()], []);
+  assert.deepEqual([...world.google.shared.keys()], ["arun.k@gmail.com"]);
+  assert.equal(world.google.links.length, 2, "link access is closed once");
 
   // The regular check waits an hour between runs.
   world.team.members = [owner, arun, member("Neha", "neha@tinitiateai.com")];
@@ -475,23 +485,6 @@ test("the team opens the company folder by link, each with a folder of their own
   now += 61 * 60_000;
   await syncCompanyDriveSharingIfDue(ws);
   assert.equal(world.google.folders.has("f1/Neha"), true);
-});
-
-test("a folder opened by link by hand in Drive counts, even if Google refuses the app", async () => {
-  const { world, principal } = await setUp("ws_sheet_link_by_hand", (fresh) => {
-    fresh.google.refuseLink = true;
-    fresh.team.members = [member("Owner", "owner@example.com")];
-  });
-  await syncCompanyDriveSharing(principal.workspaceId);
-  let overview = await sheetOverview(principal.workspaceId);
-  assert.match(overview.sharing.problem, /not allowed.*Anyone with the link/);
-  assert.equal(world.google.folders.has("f1/Owner"), true, "folders are made anyway");
-
-  world.google.linkedByHand = true;
-  await syncCompanyDriveSharing(principal.workspaceId);
-  overview = await sheetOverview(principal.workspaceId);
-  assert.equal(overview.sharing.linkShared, true);
-  assert.equal(overview.sharing.problem, "");
 });
 
 test("photos in someone's own folder show in the Media dropdown and can be posted", async (t) => {

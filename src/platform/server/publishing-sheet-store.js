@@ -94,7 +94,7 @@ export const sheetTestHooks = {
 };
 
 function emptyDocument() {
-  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null, again: false, watch: null, sharing: {}, sharingAt: null, sharingProblem: "", linkShared: false, memberFolders: {} };
+  return { version: 1, google: null, sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, lease: null, lastAttemptAt: null, again: false, watch: null, sharing: {}, sharingAt: null, sharingProblem: "", linkClosed: false, memberFolders: {}, driveEmails: {} };
 }
 
 function coerceDocument(value) {
@@ -115,8 +115,9 @@ function coerceDocument(value) {
     sharing: object(document.sharing),
     sharingAt: typeof document.sharingAt === "string" ? document.sharingAt : null,
     sharingProblem: String(document.sharingProblem || ""),
-    linkShared: document.linkShared === true,
+    linkClosed: document.linkClosed === true,
     memberFolders: object(document.memberFolders),
+    driveEmails: object(document.driveEmails),
   };
 }
 
@@ -186,7 +187,7 @@ export async function saveSheetsConnection(principal, grant) {
       expiresAt: iso(clock() + grant.expiresIn * 1000),
       problem: "",
     };
-    if (changedAccount) Object.assign(document, { sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, sharing: {}, sharingAt: null, linkShared: false, memberFolders: {} });
+    if (changedAccount) Object.assign(document, { sheet: null, rows: {}, media: {}, accountsKey: "", lastCheck: null, sharing: {}, sharingAt: null, linkClosed: false, memberFolders: {} });
   });
 }
 
@@ -276,7 +277,7 @@ export async function createPostingSheet(principal, { companyName, timeZone, lan
     current.lastCheck = null;
     current.sharing = {};
     current.sharingAt = null;
-    current.linkShared = false;
+    current.linkClosed = false;
     current.memberFolders = {};
   });
   // The team's folders and sharing follow when the Sheet page loads next
@@ -836,12 +837,13 @@ export async function companyDriveFile(workspaceId, fileId) {
 }
 
 // ---------------------------------------------------------------------------
-// The team in the company's AgenticThat folder. The folder (the sheet, the
-// media, the persona photos) opens for anyone with its link, whatever Google
-// login they use or none, and only members see the links, in AgenticThat.
-// Each member also gets a folder with their name (in "Team"), and what they
-// save to Drive goes there. Members with a Google login for their email are
-// also added by email, so it shows in their "Shared with me".
+// The team in the company's AgenticThat folder. Each member says once which
+// Google account they use for Drive (any Google login; their work email if
+// they say nothing), and the folder (the sheet, the media, the persona
+// photos) is shared with that account only, as Editor. Nobody else gets in:
+// it doesn't open by link. Leaving the company, losing the Publishing role or
+// changing the Google account takes the access away again. Each member also
+// gets a folder with their name (in "Team"), and what they save goes there.
 
 /** Addresses without a Google account are tried again this often. */
 const SHARE_RETRY_MS = 6 * 60 * 60_000;
@@ -849,15 +851,26 @@ const SHARE_RETRY_MS = 6 * 60 * 60_000;
 const SHARING_EVERY_MS = 60 * 60_000;
 const SHARE_MESSAGE = "Your company's AgenticThat folder: the posting sheet, the media and the persona photos.";
 const TEAM_FOLDER = "Team";
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function sharingSummary(document) {
   const entries = Object.entries(document.sharing || {});
   return {
-    linkShared: document.linkShared === true,
     shared: entries.filter(([, entry]) => entry.state === "shared").map(([email]) => email).sort(),
     needsGoogle: entries.filter(([, entry]) => entry.state === "no_google").map(([email]) => email).sort(),
     problem: document.sharingProblem || "",
   };
+}
+
+/** The Google account a member opens Drive with: the one they gave, or their login email. */
+function driveEmailOf(document, member) {
+  return String(document.driveEmails?.[member.userId] || member.email || "").trim().toLowerCase();
+}
+
+/** Where a member's access stands: shared, no_google (not a Google account), owner, or waiting. */
+function accessOf(document, email) {
+  if (email && email === String(document.google?.email || "").toLowerCase()) return "owner";
+  return document.sharing?.[email]?.state || "waiting";
 }
 
 function folderNameOf(member) {
@@ -886,8 +899,9 @@ async function memberFolder(workspaceId, token, member) {
 }
 
 /**
- * Opens the folder by link, makes each member's folder, and adds members by
- * email (and takes that away when they leave). Never throws.
+ * Shares the folder with each member's Google account, takes it away from
+ * accounts that shouldn't have it, closes link access, and makes each
+ * member's folder. Never throws.
  */
 export async function syncCompanyDriveSharing(workspaceId) {
   try {
@@ -898,21 +912,15 @@ export async function syncCompanyDriveSharing(workspaceId) {
     const token = await accessToken(workspaceId);
     let failed = "";
 
-    // 1. The folder and the sheet open by link, with any Google login or none.
-    // If Google won't allow that, the folders and email sharing still go ahead.
-    let linkShared = document.linkShared;
-    let linkProblem = "";
-    if (!linkShared) {
+    // 1. Only the members' own Google accounts get in: no access by link.
+    let linkClosed = document.linkClosed;
+    if (!linkClosed) {
       try {
-        await google.shareWithLink(token, folderId);
-        await google.shareWithLink(token, document.sheet.spreadsheetId);
-        linkShared = true;
+        await google.closeLinkAccess(token, folderId);
+        await google.closeLinkAccess(token, document.sheet.spreadsheetId);
+        linkClosed = true;
       } catch (error) {
-        // Already opened by hand in Drive (Share → Anyone with the link → Editor)? Then that's it.
-        let already = false;
-        try { already = await google.openByLink(token, folderId); } catch { /* not known */ }
-        if (already) linkShared = true;
-        else linkProblem = `${message(error, "Opening the folder by link failed.")} Or open it by hand once: Company folder → Share → General access → Anyone with the link → Editor.`;
+        failed = message(error, "Closing access by link failed.");
       }
     }
 
@@ -925,9 +933,9 @@ export async function syncCompanyDriveSharing(workspaceId) {
       try { await memberFolder(workspaceId, token, member); } catch (error) { failed = message(error, "Making a member's folder failed."); }
     }
 
-    // 3. By email too, for those with a Google login (their "Shared with me").
+    // 3. Each member's Google account, as Editor; the rest lose it.
     const owner = String(document.google.email || "").toLowerCase();
-    const wanted = new Set(members.map((member) => member.email).filter((email) => email !== owner));
+    const wanted = new Set(members.map((member) => driveEmailOf(document, member)).filter((email) => email && email !== owner));
     const sharing = { ...document.sharing };
     for (const email of wanted) {
       if (failed) break;
@@ -953,16 +961,15 @@ export async function syncCompanyDriveSharing(workspaceId) {
         }
       }
     }
-    if (linkProblem) failed = failed ? `${linkProblem} ${failed}` : linkProblem;
     if (failed) console.warn("Sharing the company's Drive folder failed", failed);
     await store.mutate((current) => {
       if (current.sheet?.folderId !== folderId) return;
       current.sharing = sharing;
-      current.linkShared = linkShared;
+      current.linkClosed = linkClosed;
       current.sharingAt = failed ? current.sharingAt : iso(clock());
       current.sharingProblem = failed;
     });
-    return sharingSummary({ sharing, linkShared, sharingProblem: failed });
+    return sharingSummary({ sharing, sharingProblem: failed });
   } catch (error) {
     const problem = message(error, "Sharing failed.");
     console.warn("Sharing the company's Drive folder failed", problem);
@@ -979,16 +986,52 @@ export async function syncCompanyDriveSharingIfDue(workspaceId) {
   await syncCompanyDriveSharing(workspaceId);
 }
 
-/** The links a member opens: their own folder and the company's. Null without a sheet. */
+/**
+ * What a member sees: their own folder, the company's, the Google account
+ * they open them with and whether it's in yet. Null without a sheet.
+ */
 export async function myDriveFolders(principal) {
   try {
     const document = await storeFor(principal.workspaceId).read();
     if (!document.google || document.google.problem || !document.sheet?.folderId) return null;
     const token = await accessToken(principal.workspaceId);
     const mine = await memberFolder(principal.workspaceId, token, { userId: principal.userId, name: principal.name, email: principal.email });
-    return { mine: mine.url, company: document.sheet.folderUrl || "" };
+    const email = driveEmailOf(document, { userId: principal.userId, email: principal.email });
+    return { mine: mine.url, company: document.sheet.folderUrl || "", email, chosen: Boolean(document.driveEmails[principal.userId]), access: accessOf(document, email) };
   } catch (error) {
     console.warn("The member's Drive folder couldn't be opened", message(error, ""));
     return null;
   }
+}
+
+/**
+ * Sets the Google account a member opens Drive with (their own, or anyone's
+ * for someone who manages the team), then shares the folder with it at once
+ * and takes it away from the old one.
+ */
+export async function setDriveEmail(workspaceId, userId, email) {
+  const value = String(email || "").trim().toLowerCase();
+  if (!EMAIL.test(value) || value.length > 254) throw new SheetInputError("Enter the Google account's email, like name@gmail.com.");
+  const store = storeFor(workspaceId);
+  const document = await store.read();
+  if (!document.sheet) throw new SheetInputError("Make the posting sheet first.", 409);
+  const members = await team.members(workspaceId);
+  if (!members.some((member) => member.userId === userId)) throw new SheetInputError("Only people in the company with Publishing access can open the folder.", 403);
+  await store.mutate((current) => {
+    current.driveEmails[userId] = value;
+    // A new try for this address, even if it had no Google account before.
+    if (current.sharing[value]?.state === "no_google") delete current.sharing[value];
+  });
+  await syncCompanyDriveSharing(workspaceId);
+}
+
+/** For the team's managers: each member, the Google account they use and whether it's in. */
+export async function driveTeam(workspaceId) {
+  const document = await storeFor(workspaceId).read();
+  if (!document.sheet) return [];
+  const members = await team.members(workspaceId);
+  return members.map((member) => {
+    const email = driveEmailOf(document, { ...member, email: String(member.email || "").toLowerCase() });
+    return { userId: member.userId, name: member.name || member.email, login: String(member.email || "").toLowerCase(), email, chosen: Boolean(document.driveEmails[member.userId]), access: accessOf(document, email) };
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }

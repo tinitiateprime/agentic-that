@@ -347,7 +347,13 @@ export default function SheetWorkspace({ canEdit }) {
               </div>
             </div>
 
-            <DriveSharing sharing={overview.sharing} />
+            <DriveAccess
+              overview={overview}
+              busy={busy}
+              onSave={(email, userId) => run("drive", async () => {
+                setOverview(await request("/drive-email", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, userId }) }));
+              })}
+            />
             {lastCheck?.ok === false && <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> {lastCheck.error}</p>}
             {lastCheck?.warning && <p className={`${styles.note} ${styles.warn}`}><AlertTriangle size={16} /> {lastCheck.warning}</p>}
             {lastCheck?.counts ? <Counts counts={lastCheck.counts} /> : <p className={styles.muted}>No posts yet. Open the sheet, add a row and tick Ready.</p>}
@@ -434,16 +440,67 @@ export default function SheetWorkspace({ canEdit }) {
   );
 }
 
-/** How the team gets into the company's AgenticThat folder in Google Drive. */
-function DriveSharing({ sharing }) {
-  if (sharing?.problem) {
-    return <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> Couldn&rsquo;t open this folder to the team yet: {sharing.problem} It&rsquo;s tried again each time this page opens.</p>;
-  }
+const ACCESS_TEXT = {
+  shared: "In: open the folders and the sheet signed in to Google with this account.",
+  owner: "This is the Google account the company's Drive belongs to.",
+  no_google: "This email isn't a Google account. Enter a Google account (Gmail is fine), or make one with this email at accounts.google.com/signup.",
+  waiting: "Being shared now. Reload in a moment.",
+};
+
+/** One Google account email, with a Save button. */
+function DriveEmailForm({ value, busy, onSave, label }) {
+  const [email, setEmail] = useState(value || "");
+  useEffect(() => { setEmail(value || ""); }, [value]);
   return (
-    <p className={styles.muted}>
-      {sharing?.linkShared
-        ? "Everyone in the company opens the sheet and the folders from here, with any Google login (or none). Each person has their own folder with their name, and what they save to Drive goes there. Only people in AgenticThat see these links: don't share them outside the company."
-        : "Everyone in the company will open the sheet and the folders from here, each with their own folder."}
-    </p>
+    <form className={styles.actions} style={{ alignItems: "center" }} onSubmit={(event) => { event.preventDefault(); if (email.trim()) onSave(email.trim()); }}>
+      <input
+        type="email"
+        aria-label={label}
+        value={email}
+        onChange={(event) => setEmail(event.target.value)}
+        placeholder="name@gmail.com"
+        style={{ minWidth: 240, padding: "8px 10px", border: "1px solid #d2d7e0", borderRadius: 10 }}
+      />
+      <button type="submit" className={styles.secondary} disabled={Boolean(busy) || !email.trim() || email.trim().toLowerCase() === value}>Save</button>
+    </form>
+  );
+}
+
+/**
+ * Who gets into the company's AgenticThat folder in Google Drive: each
+ * member's own Google account, and nobody else.
+ */
+function DriveAccess({ overview, busy, onSave }) {
+  const sharing = overview.sharing;
+  const mine = overview.myDrive;
+  const team = overview.driveTeam;
+  return (
+    <>
+      {sharing?.problem && (
+        <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> Couldn&rsquo;t update who can open the folder in Google Drive: {sharing.problem} It&rsquo;s tried again each time this page opens.</p>
+      )}
+      {mine && (
+        <div className={`${styles.note} ${mine.access === "shared" || mine.access === "owner" ? "" : styles.warn}`} style={{ display: "grid", gap: 8 }}>
+          <strong>Your Google account for Drive</strong>
+          <span>Only the Google account you give here opens the sheet, My folder and the Company folder. Use any Google login (Gmail is fine).</span>
+          <DriveEmailForm value={mine.email} busy={busy} label="Your Google account for Drive" onSave={(email) => onSave(email)} />
+          <small>{mine.email}: {ACCESS_TEXT[mine.access] || ACCESS_TEXT.waiting}</small>
+        </div>
+      )}
+      {Array.isArray(team) && team.length > 0 && (
+        <details>
+          <summary className={styles.muted} style={{ cursor: "pointer" }}>The team in Google Drive ({team.filter((member) => member.access === "shared" || member.access === "owner").length} of {team.length} in)</summary>
+          <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+            {team.map((member) => (
+              <div key={member.userId} style={{ display: "grid", gap: 4 }}>
+                <span><strong>{member.name}</strong> <small className={styles.muted}>({member.login})</small></span>
+                <DriveEmailForm value={member.email} busy={busy} label={`${member.name}'s Google account`} onSave={(email) => onSave(email, member.userId)} />
+                <small className={styles.muted}>{ACCESS_TEXT[member.access] || ACCESS_TEXT.waiting}</small>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+    </>
   );
 }
