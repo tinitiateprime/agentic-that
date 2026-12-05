@@ -65,3 +65,41 @@ test("sending is checked first", async () => {
   await assert.rejects(publishBusinessPost(owner, id, { text: "x".repeat(1600), channels: ["acc_li", "google"] }), /too long for Saffron Table \(at most 1500/);
   await assert.rejects(publishBusinessPost(owner, id, { text: "Hi", channels: ["acc_fb"], scheduledAt: new Date(Date.now() - 1000).toISOString() }), /in the future/);
 });
+
+test("ideas for this week: from the AI, or plain ones from the business when it's busy", async () => {
+  const { postIdeas } = await import("./business-posts-store.js");
+  businessPostsTestHooks.use({ ai: async (prompt) => {
+    assert.match(prompt, /Suggest 3 social media post ideas/);
+    return { ideas: [{ title: "Weekend thali is back", why: "Weekends are busy", day: "Fri", app: "facebook", brief: "Thali post" }, { title: "", why: "x" }] };
+  } });
+  const fromAi = await postIdeas("ws_p", id);
+  assert.equal(fromAi.fromAi, true);
+  assert.deepEqual(fromAi.ideas.map((idea) => idea.title), ["Weekend thali is back"]);
+
+  businessPostsTestHooks.use({ ai: async () => { throw new Error("busy"); } });
+  const plain = await postIdeas("ws_p", id, { skip: ["Dish of the day"] });
+  assert.equal(plain.fromAi, false);
+  assert.equal(plain.ideas.length, 3);
+  assert.ok(plain.ideas.every((idea) => idea.title !== "Dish of the day" && idea.why && idea.day));
+});
+
+test("video scripts need the avatar, and fall back to a plain script", async () => {
+  const { writeVideoScript } = await import("./business-posts-store.js");
+  const { setBusinessAvatar, clearBusinessAvatar } = await import("./businesses-store.js");
+  await assert.rejects(writeVideoScript("ws_p", id, { idea: "Weekend thali" }), /Create the AI avatar first/);
+  const stopped = [];
+  businessesTestHooks.use({ personas: async () => [{ id: "p_avatar", name: "Asha" }], stopPosting: async (_principal, personaId) => { stopped.push(personaId); } });
+  const { business } = await setBusinessAvatar(owner, id, "p_avatar");
+  assert.deepEqual(stopped, ["p_avatar"], "the avatar never posts by itself");
+  assert.equal(business.avatar.name, "Asha");
+  await assert.rejects(setBusinessAvatar(owner, id, "p_gone"), /doesn't exist/);
+
+  businessPostsTestHooks.use({ ai: async () => ({ title: "Thali time", script: "Hi, I'm Asha from Saffron Table. Our weekend thali is back.", caption: "Weekend thali" }) });
+  const written = await writeVideoScript("ws_p", id, { idea: "Weekend thali" });
+  assert.equal(written.fromAi, true);
+  assert.match(written.script.script, /I'm Asha/);
+  businessPostsTestHooks.use({ ai: async () => { throw new Error("busy"); } });
+  const plain = await writeVideoScript("ws_p", id, { idea: "Weekend thali" });
+  assert.match(plain.script.script, /^Hi, I'm Asha from Saffron Table\. Today it's all about Weekend thali\./);
+  assert.equal((await clearBusinessAvatar(owner, id)).business.avatar, null);
+});

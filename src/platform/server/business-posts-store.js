@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { businessSkill } from "../personas/business-model.js";
 import { businessType } from "../personas/business-types.js";
-import { geminiJson, readBusinessRecord } from "./businesses-store.js";
+import { fallbackIdeas, fallbackVideoScript, ideasPrompt, readIdeas, readVideoScript, videoScriptPrompt } from "../personas/posts-model.js";
+import { geminiJson, getBusiness, readBusinessRecord } from "./businesses-store.js";
 import { postGoogleUpdate } from "./google-business-store.js";
 import { createCentralUploads, publishingWorkspaceSnapshot } from "./publishing-central-store.js";
 
@@ -131,4 +132,44 @@ export async function publishBusinessPost(principal, businessId, { text = "", ch
     }
   }
   return { results, scheduledAt: when };
+}
+
+// ---------------------------------------------------------------------------
+// Ideas for this week, and video scripts for the business's AI avatar
+
+/**
+ * Three ideas for the rest of this week, from what the business told us and
+ * what's already planned. Without the AI, plain ideas from its own themes.
+ * `skip`: titles the owner passed on.
+ */
+export async function postIdeas(workspaceId, businessId, { skip = [] } = {}) {
+  const [{ business: view, upcoming }, business, channels] = await Promise.all([
+    getBusiness(workspaceId, businessId),
+    readBusinessRecord(workspaceId, businessId),
+    postChannels(workspaceId, businessId),
+  ]);
+  // Only apps it can post words to right now (Instagram and YouTube need a photo or video).
+  const apps = [...new Set(channels.map((channel) => channel.app))];
+  const skipped = (Array.isArray(skip) ? skip : []).map((item) => String(item).slice(0, 120)).slice(0, 12);
+  let ideas = [];
+  try {
+    ideas = readIdeas(await deps.ai(ideasPrompt({ business, apps, planned: upcoming.map((post) => post.text).filter(Boolean), skip: skipped })), { apps, timeZone: business.timeZone });
+  } catch {
+    ideas = [];
+  }
+  return { ideas: ideas.length ? ideas : fallbackIdeas(business, { apps, skip: skipped }), fromAi: ideas.length > 0, avatar: view.avatar };
+}
+
+/** A short spoken script for the AI avatar to present (the video itself is made with HeyGen or Higgsfield). */
+export async function writeVideoScript(workspaceId, businessId, { idea = "" } = {}) {
+  const business = await readBusinessRecord(workspaceId, businessId);
+  if (!business.avatar?.personaId) throw postError("Create the AI avatar first.", 409);
+  const avatarName = business.avatar.name || "our presenter";
+  let script = null;
+  try {
+    script = readVideoScript(await deps.ai(videoScriptPrompt({ business, avatarName, idea })));
+  } catch {
+    script = null;
+  }
+  return { script: script || fallbackVideoScript(business, avatarName, idea), fromAi: Boolean(script) };
 }

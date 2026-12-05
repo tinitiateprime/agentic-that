@@ -437,6 +437,8 @@ export function businessView(business, { staff = [], linkedApps = [], upcoming =
     cadence: business.cadence,
     accounts: business.accounts,
     google: business.google?.accountId ? { name: business.google.name || "", connectedAt: business.google.connectedAt || null } : null,
+    // The AI presenter for its marketing videos (made with the avatar maker; never posts by itself).
+    avatar: business.avatar?.personaId ? { personaId: business.avatar.personaId, name: business.avatar.name || "", linkedAt: business.avatar.linkedAt || null } : null,
     staff,
     skill: businessSkill(business),
     gaps: profileGaps(business),

@@ -33,7 +33,7 @@ import {
   mergeProfile,
   readInterviewTurn,
 } from "../personas/interview-model.js";
-import { listPersonaViews, personaAccountChoices, personaCalendar } from "./personas-store.js";
+import { listPersonaViews, personaAccountChoices, personaCalendar, updatePersona } from "./personas-store.js";
 
 const DOCUMENT_PREFIX = "platform.businesses.v1";
 const UPCOMING_DAYS = 7;
@@ -46,6 +46,7 @@ let deps = {
   personas: (workspaceId) => listPersonaViews(workspaceId),
   accounts: (workspaceId) => personaAccountChoices(workspaceId),
   calendar: (workspaceId, options) => personaCalendar(workspaceId, options),
+  stopPosting: (principal, personaId) => updatePersona(principal, personaId, { autoFill: false, cadence: {} }),
   ai: geminiJson,
 };
 
@@ -203,6 +204,32 @@ export async function setStaffVoices(principal, businessId, personaIds) {
   const personas = await deps.personas(principal.workspaceId);
   await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
     setBusinessStaff(document, businessId, personaIds, { knownPersonaIds: personas.map((persona) => persona.id) });
+  }));
+  return getBusiness(principal.workspaceId, businessId);
+}
+
+/**
+ * Makes an avatar (made with the avatar maker) the business's AI presenter
+ * for marketing videos. It never posts by itself, so its own AI writing and
+ * plan are switched off; it isn't one of the business's people.
+ */
+export async function setBusinessAvatar(principal, businessId, personaId) {
+  const personas = await deps.personas(principal.workspaceId);
+  const persona = personas.find((item) => item.id === personaId);
+  if (!persona) throw new BusinessInputError("That avatar doesn't exist any more. Make it again.");
+  await deps.stopPosting(principal, persona.id);
+  await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
+    const business = findBusiness(document, businessId);
+    business.avatar = { personaId: persona.id, name: persona.name, linkedAt: new Date().toISOString() };
+    business.staffPersonaIds = business.staffPersonaIds.filter((id) => id !== persona.id);
+  }));
+  return getBusiness(principal.workspaceId, businessId);
+}
+
+/** Unlinks the avatar (it stays in the workspace and in Drive). */
+export async function clearBusinessAvatar(principal, businessId) {
+  await serialized(principal.workspaceId, () => storeFor(principal.workspaceId).mutate((document) => {
+    delete findBusiness(document, businessId).avatar;
   }));
   return getBusiness(principal.workspaceId, businessId);
 }

@@ -199,3 +199,15 @@
 .channelOn { border-color: #b07a06; background: #fffbea; }
 .whenRow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .whenRow .person { border: 0; padding: 0; background: none; }
+
+/* Reviewing a post before it goes out */
+.reviewWhen { margin: -4px 0 12px; color: #5b6574; font-size: 13.5px; }
+.previews { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.preview { display: grid; gap: 8px; align-content: start; padding: 12px; border: 1px solid #e1e5ec; border-radius: 12px; background: #fff; }
+.preview header { display: flex; gap: 8px; align-items: center; }
+.preview header span:last-child { display: grid; }
+.preview header strong { font-size: 13.5px; }
+.preview header small { color: #7c8796; font-size: 11.5px; }
+.previewMono { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #fde68a; color: #7a4b00; font-size: 13px; font-weight: 800; }
+.preview p { margin: 0; color: #111827; font-size: 13.5px; line-height: 1.5; white-space: pre-line; }
+.previewButton { justify-self: start; padding: 4px 12px; border-radius: 999px; background: #e8f0fe; color: #1a56db; font-size: 12.5px; font-weight: 700; }
