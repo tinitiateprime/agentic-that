@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Check, Loader2, Plus, RotateCcw, Sparkles, UserRound } from "lucide-react";
+import { ArrowLeft, Camera, Check, Clapperboard, ExternalLink, Loader2, Plus, RotateCcw, Sparkles, UserRound } from "lucide-react";
 import PersonasWorkspace from "./PersonasWorkspace";
 import { businessApi } from "./persona-api";
 import personaStyles from "./personas.module.css";
@@ -18,7 +18,15 @@ const APP_LABELS = { instagram: "Instagram", facebook: "Facebook", linkedin: "Li
 // Letters only: "Arjun (test chef)" is AT, not A(.
 const initials = (name) => (String(name || "").match(/\p{L}[\p{L}'-]*/gu) || []).slice(0, 2).map((word) => word[0]).join("").toUpperCase() || "?";
 
-export default function PersonaPeople({ business, canEdit, canInvite, firstName = "", onAdded, onRemove, children }) {
+/** A person's photo, or their initials when there's none (or it can't be loaded). */
+function PersonPhoto({ person, className }) {
+  const [failed, setFailed] = useState(false);
+  if (!person.photo || failed) return <span className={className} aria-hidden="true">{initials(person.name)}</span>;
+  const src = `/api/personas/${encodeURIComponent(person.id)}/photo/0${person.photoVersion ? `?v=${encodeURIComponent(person.photoVersion)}` : ""}`;
+  return <img className={cx(className, styles.photo)} src={src} alt="" onError={() => setFailed(true)} />;
+}
+
+export default function PersonaPeople({ business, canEdit, canInvite, firstName = "", onAdded, onChanged, onRemove, children }) {
   const [removing, setRemoving] = useState("");
   const [overview, setOverview] = useState(null);
   const [mode, setMode] = useState({ name: "list" });
@@ -54,8 +62,12 @@ export default function PersonaPeople({ business, canEdit, canInvite, firstName 
 
   if (mode.name === "open" || mode.name === "detailed") {
     return (
-      <div>
+      <div className={styles.page}>
         <button type="button" className={styles.back} onClick={() => setMode({ name: "list" })}><ArrowLeft size={14} />All people</button>
+        {mode.name === "open" && (
+          <PersonProfile key={mode.id} business={business} personId={mode.id} canEdit={canEdit} onChanged={onChanged} />
+        )}
+        {mode.name === "open" && <h3 className={styles.title}>Their posts and settings</h3>}
         <PersonasWorkspace
           canEdit={canEdit}
           canInvite={canInvite}
@@ -80,7 +92,7 @@ export default function PersonaPeople({ business, canEdit, canInvite, firstName 
           <div className={styles.grid}>
             {people.map((person) => (
               <article key={person.id} className={styles.person}>
-                <span className={styles.avatar} aria-hidden="true">{initials(person.name)}</span>
+                <PersonPhoto person={person} className={styles.avatar} />
                 <div className={styles.personCopy}>
                   <strong>{person.name}</strong>
                   <small>{person.role || "Posts for the business"}</small>
@@ -376,5 +388,197 @@ function AddPerson({ business, role, overview, firstName, onCancel, onAdded }) {
         </aside>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// One person's profile: their photo, name, role and who writes, and (with
+// their OK) their photo as the business's presenter for marketing videos.
+
+/** A photo made small enough to upload (at most 1024 px on the long side), as a JPEG data URL. */
+async function shrinkPhoto(file) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) throw new Error("Choose a JPG, PNG or WebP photo.");
+  const url = URL.createObjectURL(file);
+  try {
+    const image = await new Promise((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("That photo couldn't be opened. Choose another."));
+      element.src = url;
+    });
+    const scale = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(image.naturalWidth * scale);
+    canvas.height = Math.round(image.naturalHeight * scale);
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.88);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function PersonProfile({ business, personId, canEdit, onChanged }) {
+  const path = `/${encodeURIComponent(business.id)}/people/${encodeURIComponent(personId)}`;
+  const [data, setData] = useState(null);
+  const [form, setForm] = useState(null);
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState(null);
+  const [consent, setConsent] = useState(false);
+  const fileInput = useRef(null);
+
+  const take = (result) => {
+    setData(result);
+    setForm({ name: result.person.name, role: result.person.role, writer: result.person.writer });
+  };
+  useEffect(() => {
+    businessApi(path).then(take).catch((reason) => setNote({ kind: "bad", text: reason.message }));
+  }, [path]);
+
+  if (!data) {
+    return note
+      ? <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert">{note.text}</p>
+      : <section className={personaStyles.panel}><div className={personaStyles.empty}><Loader2 className={personaStyles.spin} size={20} />Opening their profile…</div></section>;
+  }
+
+  const { person, drive } = data;
+  const first = person.name.split(" ")[0];
+  const changed = form.name.trim() !== person.name || form.role.trim() !== person.role || form.writer !== person.writer;
+  const otherAvatar = business.avatar && business.avatar.personaId !== person.id ? business.avatar.name : "";
+
+  const run = async (kind, work) => {
+    setBusy(kind);
+    setNote(null);
+    try {
+      await work();
+    } catch (reason) {
+      setNote({ kind: "bad", text: reason.message });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const save = () => run("save", async () => {
+    take(await businessApi(path, { method: "PATCH", body: { name: form.name, role: form.role, writer: form.writer } }));
+    onChanged?.();
+    setNote({ kind: "good", text: "Saved." });
+  });
+
+  const upload = (file) => run("photo", async () => {
+    const dataUrl = await shrinkPhoto(file);
+    take(await businessApi(`${path}/photo`, { method: "POST", body: { dataUrl } }));
+    onChanged?.();
+    setNote({ kind: "good", text: `Photo saved in your Google Drive, in Personas / ${person.name}.` });
+  });
+
+  const makeAvatar = () => run("avatar", async () => {
+    await businessApi(`${path}/avatar`, { method: "POST", body: { consent: true } });
+    const fresh = await businessApi(path);
+    take(fresh);
+    onChanged?.();
+    setNote({ kind: "good", text: `${first} is now ${business.name}'s video presenter. Write a video script on the Posts tab.` });
+  });
+
+  return (
+    <section className={styles.profile}>
+      <div className={styles.profileHead}>
+        <div className={styles.photoBox}>
+          <PersonPhoto key={person.photoVersion} person={person} className={styles.bigPhoto} />
+          {canEdit && (
+            <>
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                hidden
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) void upload(file);
+                }}
+              />
+              <button type="button" className={personaStyles.secondary} disabled={Boolean(busy) || !drive.ready} onClick={() => fileInput.current?.click()}>
+                {busy === "photo" ? <Loader2 className={personaStyles.spin} size={14} /> : <Camera size={14} />}{person.photo ? "Change photo" : "Add a photo"}
+              </button>
+            </>
+          )}
+        </div>
+        <div className={styles.profileForm}>
+          {canEdit ? (
+            <>
+              <label className={personaStyles.field}>
+                <span>Name</span>
+                <input value={form.name} maxLength={80} onChange={(event) => setForm({ ...form, name: event.target.value })} />
+              </label>
+              <label className={personaStyles.field}>
+                <span>What they do at {business.name}</span>
+                <input value={form.role} maxLength={80} placeholder="Like “Head chef”" onChange={(event) => setForm({ ...form, role: event.target.value })} />
+              </label>
+              <div className={styles.writer} role="radiogroup" aria-label="Who writes their posts">
+                <span>Who writes their posts</span>
+                <label><input type="radio" checked={form.writer === "ai"} onChange={() => setForm({ ...form, writer: "ai" })} />The AI writes, {first} checks</label>
+                <label><input type="radio" checked={form.writer === "self"} onChange={() => setForm({ ...form, writer: "self" })} />{first} writes their own</label>
+              </div>
+              <span className={personaStyles.actions}>
+                <button type="button" className={personaStyles.primary} disabled={!changed || !form.name.trim() || Boolean(busy)} onClick={() => void save()}>
+                  {busy === "save" ? <Loader2 className={personaStyles.spin} size={14} /> : <Check size={14} />}Save changes
+                </button>
+                {person.folderUrl && <a className={personaStyles.ghost} href={person.folderUrl} target="_blank" rel="noreferrer"><ExternalLink size={14} />Their Drive folder</a>}
+              </span>
+            </>
+          ) : (
+            <div className={styles.personCopy}>
+              <strong>{person.name}</strong>
+              <small>{person.role || "Posts for the business"}</small>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {canEdit && !drive.ready && (
+        <p className={personaStyles.notice}>
+          <span className={personaStyles.grow}>Photos are kept in your company&apos;s Google Drive. {drive.reason}</span>
+          <a className={personaStyles.secondary} href="/publishing/sheet" target="_top">Set up Google Drive</a>
+        </p>
+      )}
+
+      {canEdit && (
+        <div className={styles.avatarCard}>
+          <span className={styles.avatarIcon} aria-hidden="true"><Clapperboard size={20} /></span>
+          <div className={styles.avatarCopy}>
+            {person.isAvatar ? (
+              <>
+                <h4>{first} presents {business.name}&apos;s videos</h4>
+                <p>Their photo is the presenter for your marketing videos, made with HeyGen or Higgsfield. Write a script on the Posts tab. Mark the videos as AI-made when you post them.</p>
+              </>
+            ) : (
+              <>
+                <h4>Make an AI avatar of {first}</h4>
+                <p>
+                  An AI video version of {first}, made from their photo, to present {business.name}&apos;s short marketing videos (HeyGen or Higgsfield).
+                  {" "}{first} keeps posting as themselves.{otherAvatar && ` This replaces ${otherAvatar} as your video presenter.`}
+                </p>
+                {!person.photo ? (
+                  <p className={styles.needs}>Add a clear, front-facing photo of {first} first.</p>
+                ) : (
+                  <>
+                    <label className={styles.consent}>
+                      <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+                      {first} agrees to an AI video version of them, and that the videos are posted for {business.name}.
+                    </label>
+                    <span className={personaStyles.actions}>
+                      <button type="button" className={personaStyles.primary} disabled={!consent || Boolean(busy)} onClick={() => void makeAvatar()}>
+                        {busy === "avatar" ? <Loader2 className={personaStyles.spin} size={14} /> : <Sparkles size={14} />}Make the avatar
+                      </button>
+                    </span>
+                  </>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {note && <p className={cx(personaStyles.notice, personaStyles[note.kind])} role={note.kind === "bad" ? "alert" : "status"}>{note.text}</p>}
+    </section>
   );
 }

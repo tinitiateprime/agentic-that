@@ -201,6 +201,7 @@ export default function PersonaHome({ businessId, initialTab = "today", initialP
               canInvite={canInvite}
               firstName={firstName}
               onRemove={(id) => void changeStaff(staffIds.filter((item) => item !== id))}
+              onChanged={() => void load()}
               onAdded={(result) => {
                 setHome({ business: result.business, upcoming: result.upcoming });
                 void load();
