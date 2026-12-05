@@ -61,9 +61,26 @@ are its **People**.
      connect accounts → put it on Google Maps (optional; only for a place
      people visit) → add how <diners> reach you → add people (optional) →
      plan this week's posts.
-   - **Posts**: **Write a post** (say what it's about, the AI drafts it in the
-     persona's voice, choose its accounts and Google, now or later; sent as
-     normal Publishing posts and a Google update), then the calendar.
+   - **Posts** (`PersonaPosts.jsx`, `posts-model.js`): **Ideas for this
+     week**, three suggestions from what the business told us (its themes,
+     what it sells, what's already planned), each with why it works and a
+     day and app it can post words to ("Other ideas" swaps them; without the
+     AI, plain ideas from its own themes and items). **Write this post**
+     fills in the composer and the AI drafts it in the business's voice; the
+     owner changes anything, picks where it goes and when, then **Review
+     before sending** shows how it will look on each account. Only "Looks
+     good, send it" sends it (as normal Publishing posts and a Google
+     update). Then the business's **AI avatar** and, behind "See the
+     calendar", the calendar.
+   - **AI avatar** (on Posts): a presenter for the business's marketing
+     videos (HeyGen or Higgsfield). It's made with the avatar maker
+     (`PersonaProfileMaker`, pre-filled from the business), linked as
+     `business.avatar`, never posts by itself (its AI writing and plan are
+     switched off) and isn't one of the business's People. The AI writes
+     short video scripts for it (about 30 seconds, `POST
+     /api/businesses/<id>/video-script`, a plain one when the AI is busy) to
+     copy into HeyGen or Higgsfield; making the video here is next. Videos
+     made with it should be marked as AI-made when posted.
    - **<Diners / Shoppers / Followers…>**: what they say (Google reviews).
    - **Your business**: Details, Google, Accounts, People.
      **People** (`PersonaPeople.jsx`, `people-model.js`, `people-store.js`) is

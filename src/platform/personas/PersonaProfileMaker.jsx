@@ -38,10 +38,12 @@ const WORKING = {
   photos: "Making 4 photos of them…",
 };
 
-export default function PersonaProfileMaker({ onCancel, onCreated }) {
+// `initialDescription`, `heading` and `intro`: when a business makes its AI
+// avatar from Posts, the role comes filled in from the business.
+export default function PersonaProfileMaker({ onCancel, onCreated, initialDescription = "", heading = "Create a persona from a role", intro = "" }) {
   const [overview, setOverview] = useState(null);
   const [draft, setDraft] = useState(null);
-  const [description, setDescription] = useState("");
+  const [description, setDescription] = useState(initialDescription);
   const [provider, setProvider] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -90,11 +92,11 @@ export default function PersonaProfileMaker({ onCancel, onCreated }) {
   const blocked = ready && (!ready.ai || !ready.images);
 
   return (
-    <section className={styles.panel} aria-label="Create a persona from a role">
+    <section className={styles.panel} aria-label={heading}>
       <div className={styles.panelHead}>
         <div>
-          <h2>Create a persona from a role</h2>
-          <small>Describe the role. The AI writes their profile and makes their photos. Check it, then save it to your Google Drive.</small>
+          <h2>{heading}</h2>
+          <small>{intro || "Describe the role. The AI writes their profile and makes their photos. Check it, then save it to your Google Drive."}</small>
         </div>
         <button type="button" className={styles.ghost} onClick={onCancel}><X size={16} />Close</button>
       </div>

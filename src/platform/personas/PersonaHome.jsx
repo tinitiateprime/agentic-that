@@ -5,11 +5,10 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Check, Circle, Link2, Loader2, Plus, Save, Sparkles, Trash2 } from "lucide-react";
 import BusinessForm, { formInput, formValues } from "./BusinessForm";
-import PersonaCalendar from "./PersonaCalendar";
 import { Monogram } from "./PersonaCreate";
 import PersonaGoogle from "./PersonaGoogle";
 import PersonaPeople from "./PersonaPeople";
-import PostComposer from "./PostComposer";
+import PersonaPosts from "./PersonaPosts";
 import { businessApi, personaHref, rememberPersona } from "./persona-api";
 import personaStyles from "./personas.module.css";
 import styles from "./business.module.css";
@@ -157,11 +156,14 @@ export default function PersonaHome({ businessId, initialTab = "today", initialP
       )}
 
       {place.tab === "posts" && (
-        <div className={styles.stack}>
-          {canEdit && <PostComposer business={business} onSent={load} onOpenAccounts={() => go("business", "accounts")} />}
-          <h3 className={styles.sectionTitle}>Calendar</h3>
-          <PersonaCalendar canEdit={canEdit} companyName={business.name} businessId={business.id} onAddPeople={() => go("business", "people")} />
-        </div>
+        <PersonaPosts
+          business={business}
+          canEdit={canEdit}
+          onSent={load}
+          onChanged={setHome}
+          onOpenAccounts={() => go("business", "accounts")}
+          onOpenPeople={() => go("business", "people")}
+        />
       )}
 
       {place.tab === "customers" && (

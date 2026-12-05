@@ -10,16 +10,18 @@ import {
   suggestReviewReply,
   takeFromGoogle,
 } from "@platform/server/google-business-store";
-import { draftBusinessPost, postChannels, publishBusinessPost } from "@platform/server/business-posts-store";
+import { draftBusinessPost, postChannels, postIdeas, publishBusinessPost, writeVideoScript } from "@platform/server/business-posts-store";
 import { addPerson, draftPerson, peopleOverview } from "@platform/server/people-store";
 import {
   changeBusiness,
+  clearBusinessAvatar,
   createBusiness,
   deleteBusiness,
   draftBusiness,
   getBusiness,
   interviewTurn,
   listBusinesses,
+  setBusinessAvatar,
   setStaffVoices,
 } from "@platform/server/businesses-store";
 
@@ -54,7 +56,13 @@ import {
 // Writing a post from inside the persona:
 //   GET    /api/businesses/<id>/posts/channels             where it can post words now
 //   POST   /api/businesses/<id>/posts/draft                the AI drafts one in its voice
-//   POST   /api/businesses/<id>/posts                      send it (now or scheduled)
+//   POST   /api/businesses/<id>/posts                      send it (now or scheduled), after the owner's review
+//   POST   /api/businesses/<id>/posts/ideas                three ideas for this week ({ skip: [titles passed on] })
+//
+// Its AI avatar (a presenter for marketing videos, made with the avatar maker):
+//   PUT    /api/businesses/<id>/avatar                     { personaId } link it (it never posts by itself)
+//   DELETE /api/businesses/<id>/avatar                     unlink it
+//   POST   /api/businesses/<id>/video-script               a short script for it to present ({ idea })
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -197,6 +205,8 @@ export async function POST(request, context) {
     if (id && extra === "people" && !third) {
       return Response.json(await addPerson(principal, id, input, { canUseApp: (app) => principalHasAccess(principal, `publishing.${app}`, "operate") }), { status: 201 });
     }
+    if (id && extra === "posts" && third === "ideas") return Response.json(await postIdeas(principal.workspaceId, id, input));
+    if (id && extra === "video-script") return Response.json(await writeVideoScript(principal.workspaceId, id, input));
     if (id && extra === "posts" && third === "draft") return Response.json(await draftBusinessPost(principal.workspaceId, id, input));
     if (id && extra === "posts" && !third) {
       const channels = await postChannels(principal.workspaceId, id);
@@ -239,9 +249,10 @@ export async function PATCH(request, context) {
 export async function PUT(request, context) {
   try {
     const [id, extra] = await parts(context);
-    if (!id || extra !== "staff") return Response.json({ message: "Not found." }, { status: 404 });
     const principal = await editor();
     const input = await body(request);
+    if (id && extra === "avatar") return Response.json(await setBusinessAvatar(principal, id, String(input.personaId || "")));
+    if (!id || extra !== "staff") return Response.json({ message: "Not found." }, { status: 404 });
     return Response.json(await setStaffVoices(principal, id, input.personaIds));
   } catch (error) {
     return fail(error);
@@ -252,6 +263,7 @@ export async function DELETE(_request, context) {
   try {
     const [id, extra] = await parts(context);
     if (id && extra === "google") return Response.json(await disconnectGoogle(await connector(), id));
+    if (id && extra === "avatar") return Response.json(await clearBusinessAvatar(await editor(), id));
     if (!id || extra) return Response.json({ message: "Not found." }, { status: 404 });
     const principal = await editor();
     return Response.json(await deleteBusiness(principal, id));
