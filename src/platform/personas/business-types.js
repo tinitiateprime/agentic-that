@@ -11,6 +11,7 @@
  * @typedef {{
  *   id: string, label: string, example: string,
  *   local: boolean,
+ *   team: Array<{ id: string, title: string, role: string, why: string, topics: string[] }>,
  *   words: { people: string, peopleTitle: string, offer: string, thing: string },
  *   offeringsLabel: string, offeringsPlaceholder: string,
  *   audience: string, voice: string, avoid: string,
@@ -24,6 +25,7 @@
 export const BUSINESS_TYPES = [
   {
     id: "restaurant",
+    team: [{"id": "owner", "title": "You, the owner", "role": "Owner", "why": "People love the story behind a place, and the face that runs it.", "topics": ["Why I started", "A day at the shop", "Thank-you to regulars"]}, {"id": "cook", "title": "Your cook or head chef", "role": "Head chef", "why": "Behind-the-kitchen posts are what diners love most.", "topics": ["How we make it", "Today's special", "Kitchen tips"]}, {"id": "server", "title": "Someone who serves or delivers", "role": "Front of house", "why": "Friendly faces and happy-customer moments build trust.", "topics": ["Customer moments", "Busy-day stories", "What diners order most"]}],
     local: true,
     words: { people: "diners", peopleTitle: "Diners", offer: "your menu", thing: "a dish" },
     label: "Restaurant or café",
@@ -50,6 +52,7 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "clothing",
+    team: [{"id": "owner", "title": "You, the owner", "role": "Owner", "why": "Shoppers like buying from a person, not just a shop.", "topics": ["Why I started", "Finding new pieces", "Thank-you to customers"]}, {"id": "maker", "title": "Your tailor or designer", "role": "Designer", "why": "Seeing how a piece is made makes it worth more.", "topics": ["How a piece is made", "Fabrics and prints", "Fitting tips"]}, {"id": "stylist", "title": "Someone who helps shoppers choose", "role": "Stylist", "why": "Outfit ideas from a real person get saved and shared.", "topics": ["Outfit ideas", "What to wear when", "New arrivals"]}],
     local: true,
     words: { people: "shoppers", peopleTitle: "Shoppers", offer: "your collection", thing: "a new arrival" },
     label: "Clothing or fashion shop",
@@ -76,6 +79,7 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "salon",
+    team: [{"id": "owner", "title": "You, the owner", "role": "Owner", "why": "Clients come back for people they trust.", "topics": ["Why I started", "Behind the chair", "Thank-you to clients"]}, {"id": "stylist", "title": "Your stylist or beautician", "role": "Stylist", "why": "Before-and-after posts from the person who did it win new clients.", "topics": ["Before and after", "Care tips", "Trending looks"]}],
     local: true,
     words: { people: "clients", peopleTitle: "Clients", offer: "your services", thing: "a look" },
     label: "Salon, spa or beauty",
@@ -101,6 +105,7 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "fitness",
+    team: [{"id": "owner", "title": "You, the owner", "role": "Owner", "why": "Members join for the people as much as the place.", "topics": ["Why I started", "Member stories", "Behind the scenes"]}, {"id": "trainer", "title": "Your trainer", "role": "Trainer", "why": "Tips from a real trainer get followed and shared.", "topics": ["Workout tips", "Form and safety", "Small wins"]}],
     local: true,
     words: { people: "members", peopleTitle: "Members", offer: "your classes", thing: "a workout" },
     label: "Gym or fitness studio",
@@ -127,6 +132,7 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "shop",
+    team: [{"id": "owner", "title": "You, the owner", "role": "Owner", "why": "Customers like knowing who runs their local shop.", "topics": ["Why I started", "New in store", "Thank-you to regulars"]}, {"id": "helper", "title": "Someone who knows the products", "role": "Shop assistant", "why": "Honest tips from the counter help people choose.", "topics": ["Product tips", "What's popular", "How to use it"]}],
     local: true,
     words: { people: "customers", peopleTitle: "Customers", offer: "your products", thing: "a product" },
     label: "Shop or local store",
@@ -152,6 +158,7 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "services",
+    team: [{"id": "owner", "title": "You, the owner", "role": "Owner", "why": "People hire people: your story builds trust.", "topics": ["Why I started", "Lessons learned", "Client wins"]}, {"id": "expert", "title": "An expert on your team", "role": "Expert", "why": "Clear advice from an expert brings in new clients.", "topics": ["Expert tips", "Common mistakes", "Questions clients ask"]}],
     local: true,
     words: { people: "clients", peopleTitle: "Clients", offer: "your services", thing: "a tip" },
     label: "Professional service or coaching",
@@ -178,6 +185,7 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "creator",
+    team: [{"id": "owner", "title": "You", "role": "Creator", "why": "Your own voice is what your followers come for.", "topics": ["Behind the scenes", "Your story", "Answering questions"]}, {"id": "collab", "title": "A collaborator or editor", "role": "Collaborator", "why": "A second voice adds variety and reach.", "topics": ["Making of", "Collab stories", "Tips"]}],
     local: false,
     words: { people: "followers", peopleTitle: "Followers", offer: "your content", thing: "a content idea" },
     label: "Creator or influencer",
@@ -204,6 +212,7 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "brand",
+    team: [{"id": "owner", "title": "You, the owner", "role": "Owner", "why": "Founders' stories sell products better than ads.", "topics": ["Why I started", "How it's made", "Thank-you to customers"]}, {"id": "maker", "title": "The person who makes your products", "role": "Maker", "why": "Seeing hands at work makes products feel special.", "topics": ["How it's made", "Materials", "Care tips"]}],
     local: false,
     words: { people: "customers", peopleTitle: "Customers", offer: "your products", thing: "a product" },
     label: "Online brand",
@@ -230,6 +239,7 @@ export const BUSINESS_TYPES = [
   },
   {
     id: "other",
+    team: [{"id": "owner", "title": "You, the owner", "role": "Owner", "why": "People trust a business more when they know who's behind it.", "topics": ["Why I started", "A day at work", "Thank-you to customers"]}, {"id": "team", "title": "Someone on your team", "role": "Team member", "why": "Different voices make your posts feel real.", "topics": ["Behind the scenes", "Tips", "Customer moments"]}],
     local: true,
     words: { people: "customers", peopleTitle: "Customers", offer: "what you offer", thing: "something new" },
     label: "Other business",
@@ -268,5 +278,5 @@ export function isBusinessType(id) {
 
 /** What the website needs to show the types (the form and the home page). */
 export function businessTypeChoices() {
-  return BUSINESS_TYPES.map(({ id, label, example, local, words, offeringsLabel, offeringsPlaceholder, themes, uses }) => ({ id, label, example, local, words, offeringsLabel, offeringsPlaceholder, themes, uses }));
+  return BUSINESS_TYPES.map(({ id, label, example, local, words, team, offeringsLabel, offeringsPlaceholder, themes, uses }) => ({ id, label, example, local, words, team, offeringsLabel, offeringsPlaceholder, themes, uses }));
 }

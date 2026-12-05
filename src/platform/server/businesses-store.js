@@ -114,7 +114,15 @@ function upcomingOf(business, businesses, posts, now = Date.now()) {
 
 function viewWith(business, { businesses, personas, calendarPosts }) {
   const byId = new Map(personas.map((persona) => [persona.id, persona]));
-  const staff = business.staffPersonaIds.map((id) => byId.get(id)).filter(Boolean).map((persona) => ({ id: persona.id, name: persona.name }));
+  const staff = business.staffPersonaIds.map((id) => byId.get(id)).filter(Boolean).map((persona) => ({
+    id: persona.id,
+    name: persona.name,
+    role: business.staffRoles?.[persona.id]?.role || "",
+    // Who writes their posts, which of their own apps, and how many are coming.
+    writer: persona.autoFill === false ? "self" : "ai",
+    apps: persona.linkedApps || [],
+    photo: Boolean(persona.profile?.hasPhoto),
+  }));
   const upcoming = upcomingOf(business, businesses, calendarPosts);
   return {
     view: businessView(business, { staff, linkedApps: Object.keys(business.accounts || {}), upcoming: upcoming.length }),

@@ -66,6 +66,21 @@ are its **People**.
      normal Publishing posts and a Google update), then the calendar.
    - **<Diners / Shoppers / Followers…>**: what they say (Google reviews).
    - **Your business**: Details, Google, Accounts, People.
+     **People** (`PersonaPeople.jsx`, `people-model.js`, `people-store.js`) is
+     made simple the same way: who posts now (role, who writes, their apps;
+     Open for the detailed editor, Remove), and **who could post**, suggested
+     from the kind of business with why it helps and what they'd post about
+     (a restaurant: you, your cook, someone who serves; a clothes shop: you,
+     your tailor or designer, someone who helps shoppers choose), plus
+     "Someone else". Adding someone is a few tap-able questions: their name,
+     what they'd post about, which of *their own* accounts (never the
+     business's page), who writes their posts, and whether they've said yes
+     (required; "Not yet" stops there). Then **Meet <name>**: how they'll
+     sound and a sample post (AI; a plain voice from the business when the AI
+     is busy). AI-written people post 3 times a week on their own apps at the
+     business's usual time, and their first week waits for a check. Each
+     person's role is kept on the business (`staffRoles`), so a filled role
+     isn't suggested again.
    Older links (`?tab=home|calendar|people|accounts|google|profile`) still work.
 
 Kinds of business and their words (`business-types.js`): restaurant (diners),

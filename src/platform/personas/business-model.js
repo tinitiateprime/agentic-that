@@ -176,9 +176,12 @@ export function setBusinessStaff(document, businessId, personaIds, { knownPerson
     if (other.id === businessId) continue;
     const before = other.staffPersonaIds.length;
     other.staffPersonaIds = other.staffPersonaIds.filter((id) => !wanted.includes(id));
+    if (other.staffRoles) for (const id of wanted) delete other.staffRoles[id];
     if (other.staffPersonaIds.length !== before) other.updatedAt = nowIso(now);
   }
   business.staffPersonaIds = wanted;
+  // Each person's role here ("Head chef"), kept only for people still here.
+  business.staffRoles = Object.fromEntries(Object.entries(business.staffRoles || {}).filter(([id]) => wanted.includes(id)));
   business.updatedAt = nowIso(now);
   return business;
 }

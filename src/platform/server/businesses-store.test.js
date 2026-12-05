@@ -52,7 +52,7 @@ test("a business is made, and its home shows only its own coming posts", async (
   assert.equal(business.typeLabel, "Restaurant or café");
   await setStaffVoices(owner, business.id, ["p_chef"]);
   const home = await getBusiness("ws_1", business.id);
-  assert.deepEqual(home.business.staff, [{ id: "p_chef", name: "Arjun" }]);
+  assert.deepEqual(home.business.staff.map((person) => [person.id, person.name]), [["p_chef", "Arjun"]]);
   // The only persona: Arjun's post and every brand post, not Meera's, nor past or far-off ones.
   assert.deepEqual(home.upcoming.map((post) => post.id), ["row:p_chef:1", "upload:1", "upload:2"]);
   assert.equal(home.business.next.id, "google");

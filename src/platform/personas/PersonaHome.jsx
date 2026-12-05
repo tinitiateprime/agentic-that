@@ -8,7 +8,7 @@ import BusinessForm, { formInput, formValues } from "./BusinessForm";
 import PersonaCalendar from "./PersonaCalendar";
 import { Monogram } from "./PersonaCreate";
 import PersonaGoogle from "./PersonaGoogle";
-import PersonasWorkspace from "./PersonasWorkspace";
+import PersonaPeople from "./PersonaPeople";
 import PostComposer from "./PostComposer";
 import { businessApi, personaHref, rememberPersona } from "./persona-api";
 import personaStyles from "./personas.module.css";
@@ -183,17 +183,19 @@ export default function PersonaHome({ businessId, initialTab = "today", initialP
           {place.part === "google" && <PersonaGoogle part="listing" business={business} canEdit={canEdit} canConnect={canConnect} outcome={googleOutcome} onChanged={setHome} />}
           {place.part === "accounts" && <AccountsTab business={business} accounts={all?.accounts || []} canEdit={canEdit} onSaved={setHome} />}
           {place.part === "people" && (
-            <>
-              <p className={styles.lead} style={{ marginBottom: 14 }}>The real people who post for {business.name} in their own voice, like the head chef or the store manager. Optional.</p>
-              <PersonasWorkspace
-                canEdit={canEdit}
-                canInvite={canInvite}
-                onlyIds={staffIds}
-                inside
-                onCreated={(persona) => void changeStaff([...staffIds, persona.id])}
-              />
-              {canEdit && <PeopleElsewhere business={business} people={all?.personas || []} businesses={all?.businesses || []} onAdd={(id) => void changeStaff([...staffIds, id])} onRemove={(id) => void changeStaff(staffIds.filter((item) => item !== id))} />}
-            </>
+            <PersonaPeople
+              business={business}
+              canEdit={canEdit}
+              canInvite={canInvite}
+              firstName={firstName}
+              onRemove={(id) => void changeStaff(staffIds.filter((item) => item !== id))}
+              onAdded={(result) => {
+                setHome({ business: result.business, upcoming: result.upcoming });
+                void load();
+              }}
+            >
+              {canEdit && <PeopleElsewhere business={business} people={all?.personas || []} businesses={all?.businesses || []} onAdd={(id) => void changeStaff([...staffIds, id])} />}
+            </PersonaPeople>
           )}
         </>
       )}
@@ -310,29 +312,22 @@ function TodayTab({ business, upcoming, firstName, canEdit, onStep, onGo, onChan
   );
 }
 
-/** People in the workspace who don't post for this persona: add them here. */
-function PeopleElsewhere({ business, people, businesses, onAdd, onRemove }) {
+/** People in the workspace who don't post for this persona yet: add them here. */
+function PeopleElsewhere({ business, people, businesses, onAdd }) {
   const mine = new Set(business.staff.map((person) => person.id));
   const others = people.filter((person) => !mine.has(person.id));
   const nameOf = (id) => businesses.find((item) => item.id === id)?.name || "";
-  if (!others.length && !business.staff.length) return null;
+  if (!others.length) return null;
   return (
-    <section className={personaStyles.panel} style={{ marginTop: 18 }}>
+    <section className={personaStyles.panel}>
       <div className={personaStyles.panelBody}>
         <h3 className={styles.sideTitle}>Already in your workspace</h3>
         <div className={styles.people}>
           {others.map((person) => (
             <div key={person.id} className={styles.person}>
               {person.name}
-              <small>{person.businessId ? `Posts for ${nameOf(person.businessId)}` : "Not posting for a persona yet"}</small>
+              <small>{person.businessId ? `Posts for ${nameOf(person.businessId)}` : "Not posting for a business yet"}</small>
               <button type="button" className={personaStyles.secondary} onClick={() => onAdd(person.id)}><Plus size={14} />{person.businessId ? "Move here" : "Add"}</button>
-            </div>
-          ))}
-          {business.staff.map((person) => (
-            <div key={person.id} className={styles.person}>
-              {person.name}
-              <small>Posts for {business.name}</small>
-              <button type="button" className={personaStyles.ghost} onClick={() => onRemove(person.id)}>Remove from {business.name}</button>
             </div>
           ))}
         </div>

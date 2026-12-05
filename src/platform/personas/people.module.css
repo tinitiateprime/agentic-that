@@ -1,0 +1,38 @@
+/* Your business → People: who posts, who could, and adding someone. */
+.page { display: grid; gap: 22px; }
+.lead { margin: 0; max-width: 760px; color: #5b6574; font-size: 15px; line-height: 1.6; }
+.title { margin: 0 0 10px; font-size: 16px; font-weight: 720; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+
+.person { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px solid #e1e5ec; border-radius: 14px; background: #fff; }
+.avatar { display: inline-grid; place-items: center; width: 44px; height: 44px; flex: 0 0 44px; border-radius: 50%; background: #fde68a; color: #7a4b00; font-weight: 800; }
+.personCopy { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.personCopy strong { font-size: 15px; }
+.personCopy small { color: #5b6574; font-size: 13px; }
+.meta { overflow: hidden; color: #7c8796; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+
+.suggestion { display: grid; gap: 8px; align-content: start; justify-items: start; padding: 16px; border: 1px solid rgba(190, 139, 14, .3); border-radius: 14px; background: linear-gradient(160deg, #fffbea, #fff 65%); }
+.suggestion strong { font-size: 15.5px; }
+.suggestion p { margin: 0; color: #5b6574; font-size: 13.5px; line-height: 1.5; }
+.someone { border-style: dashed; border-color: #d2d7e0; background: #fafbfc; }
+.suggestIcon { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: #fff; border: 1px solid #f1d9a6; color: #a56f05; }
+.topics { display: flex; flex-wrap: wrap; gap: 5px; }
+.topics span { padding: 2px 9px; border-radius: 999px; background: #fff; border: 1px solid #eef1f5; color: #5b6574; font-size: 12px; font-weight: 600; }
+
+.back { display: inline-flex; align-items: center; gap: 4px; margin-bottom: 12px; padding: 0; border: 0; background: none; color: #5b6574; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
+.back:hover { color: #111827; }
+.linkButton { justify-self: start; padding: 0; border: 0; background: none; color: #9a6a06; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.linkButton:hover { text-decoration: underline; }
+
+.sample { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #eef1f5; border-radius: 12px; background: #fff; }
+.sample small { color: #a56f05; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.sample p { margin: 0; color: #374151; font-size: 13.5px; line-height: 1.5; }
+.cardActions { display: grid; justify-items: end; gap: 4px; }
+.remove { padding: 0; border: 0; background: none; color: #7c8796; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.remove:hover { color: #b42318; text-decoration: underline; }
+.confirm { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 150px; color: #5b6574; font-size: 12px; text-align: right; }
+.confirm .linkButton { font-size: 12px; }
+.page .linkButton,
+.cardActions .remove,
+.confirm .linkButton { font-size: 13px; }
+.cardActions .remove { font-size: 12px; }
