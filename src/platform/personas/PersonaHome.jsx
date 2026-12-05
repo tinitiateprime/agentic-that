@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, Check, Circle, Link2, Loader2, Plus, Save, Sparkles, Trash2 } from "lucide-react";
 import BusinessForm, { formInput, formValues } from "./BusinessForm";
 import { Monogram } from "./PersonaCreate";
+import PersonaCustomers from "./PersonaCustomers";
 import PersonaGoogle from "./PersonaGoogle";
 import PersonaPeople from "./PersonaPeople";
 import PersonaPosts from "./PersonaPosts";
@@ -57,6 +58,8 @@ export default function PersonaHome({ businessId, initialTab = "today", initialP
   const [all, setAll] = useState(null);
   const [place, setPlace] = useState(() => placeFrom(initialTab, initialPart));
   const [error, setError] = useState("");
+  // An idea handed over from another tab ("Write the post" on a suggestion).
+  const [postIdea, setPostIdea] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -158,6 +161,7 @@ export default function PersonaHome({ businessId, initialTab = "today", initialP
       {place.tab === "posts" && (
         <PersonaPosts
           business={business}
+          initialIdea={postIdea}
           canEdit={canEdit}
           onSent={load}
           onChanged={setHome}
@@ -167,7 +171,13 @@ export default function PersonaHome({ businessId, initialTab = "today", initialP
       )}
 
       {place.tab === "customers" && (
-        <PersonaGoogle part="reviews" business={business} canEdit={canEdit} canConnect={canConnect} onChanged={setHome} onOpenListing={() => go("business", "google")} />
+        <PersonaCustomers
+          business={business}
+          canEdit={canEdit}
+          onOpenGoogle={() => go("business", "google")}
+          onOpenAccounts={() => go("business", "accounts")}
+          onWritePost={(idea) => { setPostIdea({ key: `${Date.now()}`, idea }); go("posts"); }}
+        />
       )}
 
       {place.tab === "business" && (

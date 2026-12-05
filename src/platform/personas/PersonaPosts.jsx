@@ -16,7 +16,7 @@ import styles from "./posts.module.css";
 const cx = (...names) => names.filter(Boolean).join(" ");
 const APP_LABELS = { instagram: "Instagram", facebook: "Facebook", linkedin: "LinkedIn", x: "X", google: "Google", youtube: "YouTube" };
 
-export default function PersonaPosts({ business, canEdit, onSent, onOpenAccounts, onOpenPeople, onChanged }) {
+export default function PersonaPosts({ business, canEdit, onSent, onOpenAccounts, onOpenPeople, onChanged, initialIdea = null }) {
   const path = `/${encodeURIComponent(business.id)}`;
   const [ideas, setIdeas] = useState(null);
   const [skipped, setSkipped] = useState([]);
@@ -37,6 +37,13 @@ export default function PersonaPosts({ business, canEdit, onSent, onOpenAccounts
     }
   }, [path]);
   useEffect(() => { void loadIdeas(); }, [loadIdeas]);
+
+  // An idea from another tab ("Thank your regulars"): start writing it.
+  const handedKey = initialIdea?.key || "";
+  useEffect(() => {
+    if (!handedKey) return;
+    write({ id: `handed-${handedKey}`, brief: initialIdea.idea, title: initialIdea.idea, app: "" });
+  }, [handedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const otherIdeas = () => {
     const skip = [...skipped, ...(ideas || []).map((idea) => idea.title)];
