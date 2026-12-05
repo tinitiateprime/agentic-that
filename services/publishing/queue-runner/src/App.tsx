@@ -1712,6 +1712,9 @@ function Workboard({
   });
   const [selectedDay, setSelectedDay] = useState(() => toLocalDayKey(new Date()));
   const [activeView, setActiveView] = useState('overview');
+  // Reports links to one post's result: /publishing?post=<id>.
+  const [linkedPostId] = useState(() => typeof window === 'undefined' ? '' : new URLSearchParams(window.location.search).get('post') ?? '');
+  const linkedUploadId = linkedPostId ? uploads.find(upload => String(upload.id) === linkedPostId)?.id : undefined;
   const [schedulePlatform, setSchedulePlatform] = useState<Platform | null>(null);
   const accountById = useMemo(() => new Map(accounts.map(account => [account.id, account])), [accounts]);
   const metrics = useMemo(() => {
@@ -1781,8 +1784,9 @@ function Workboard({
       });
   }, [uploads]);
   const recentDeliveries = useMemo(() => [...uploads]
-    .sort((a, b) => Date.parse(b.postedAt ?? b.lastAttemptAt ?? b.updatedAt ?? b.uploadedAt) - Date.parse(a.postedAt ?? a.lastAttemptAt ?? a.updatedAt ?? a.uploadedAt))
-    .slice(0, 18), [uploads]);
+    .sort((a, b) => Number(b.id === linkedUploadId) - Number(a.id === linkedUploadId)
+      || Date.parse(b.postedAt ?? b.lastAttemptAt ?? b.updatedAt ?? b.uploadedAt) - Date.parse(a.postedAt ?? a.lastAttemptAt ?? a.updatedAt ?? a.uploadedAt))
+    .slice(0, 18), [uploads, linkedUploadId]);
   const waitingForCompanionUploads = useMemo(() => uploads.filter(isWaitingForCompanion), [uploads]);
   const overdueWaitingCount = waitingForCompanionUploads.filter(upload => isOverdueForCompanion(upload)).length;
   const earliestWaitingUpload = [...waitingForCompanionUploads]
@@ -1834,6 +1838,12 @@ function Workboard({
     const timer = window.setTimeout(() => document.getElementById(target)?.scrollIntoView({ block: 'start' }), 150);
     return () => window.clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (linkedUploadId === undefined) return;
+    const timer = window.setTimeout(() => document.getElementById('linked-post')?.scrollIntoView({ block: 'center' }), 200);
+    return () => window.clearTimeout(timer);
+  }, [linkedUploadId]);
 
   return (
     <main className='workboard-app'>
@@ -1950,6 +1960,7 @@ function Workboard({
             <span><strong>{metrics.total - metrics.posted - metrics.failed}</strong><small>Open</small></span>
           </div>
         </header>
+        {linkedPostId && !loading && !error && linkedUploadId === undefined && <p className='delivery-ledger-note' role='status'>The post you opened is no longer in Publishing, or your role can&apos;t see its account.</p>}
         {recentDeliveries.length === 0 ? (
           <div className='delivery-ledger-empty'><Send size={24} /><span><strong>No destination results yet</strong><small>Create a post to see separate results for every selected app and account.</small></span></div>
         ) : (
@@ -1957,7 +1968,7 @@ function Workboard({
             {recentDeliveries.map(upload => {
               const account = accountById.get(upload.accountId);
               const outcome = getDeliveryOutcome(upload, account);
-              return <button type='button' className={`delivery-ledger-row tone-${outcome.tone}`} key={upload.id} onClick={() => canEditPosts && onEdit(upload)} disabled={!canEditPosts}>
+              return <button type='button' id={upload.id === linkedUploadId ? 'linked-post' : undefined} className={`delivery-ledger-row tone-${outcome.tone} ${upload.id === linkedUploadId ? 'linked' : ''}`} key={upload.id} onClick={() => canEditPosts && onEdit(upload)} disabled={!canEditPosts}>
                 <span className='delivery-ledger-media'><PostMediaPreview upload={upload} compact /></span>
                 <span className='delivery-ledger-destination'><CustomIcon platform={upload.platform} size={20} /><span><strong>{upload.linkedinTarget?.name || account?.displayName || platformLabels[upload.platform]}</strong><small>{upload.linkedinTarget ? `Managed Page · ${account?.displayName || 'LinkedIn'}` : account?.handle || platformLabels[upload.platform]}</small></span></span>
                 <span className='delivery-ledger-content'><strong>{upload.title || upload.originalName}</strong><small title={outcome.detail}>{outcome.detail}</small><WaitingForCompanionTimeline upload={upload} account={account} /></span>
