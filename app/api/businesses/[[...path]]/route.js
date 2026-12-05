@@ -11,6 +11,7 @@ import {
   takeFromGoogle,
 } from "@platform/server/google-business-store";
 import { draftBusinessPost, postChannels, publishBusinessPost } from "@platform/server/business-posts-store";
+import { addPerson, draftPerson, peopleOverview } from "@platform/server/people-store";
 import {
   changeBusiness,
   createBusiness,
@@ -44,6 +45,11 @@ import {
 //   POST   /api/businesses/<id>/google/reviews/<r>/reply   post the reply (public)
 //   POST   /api/businesses/<id>/google/posts               post or schedule an update
 //   DELETE /api/businesses/<id>/google                     disconnect
+//
+// The people who post for it, the simple way:
+//   GET    /api/businesses/<id>/people                     who to add, and accounts that could be theirs
+//   POST   /api/businesses/<id>/people/draft               their voice and a sample post, to check
+//   POST   /api/businesses/<id>/people                     add them (only with their OK)
 //
 // Writing a post from inside the persona:
 //   GET    /api/businesses/<id>/posts/channels             where it can post words now
@@ -166,6 +172,7 @@ export async function GET(request, context) {
     }
     const principal = await viewer();
     if (id && extra === "google" && !more) return Response.json(await googleOverview(principal.workspaceId, id));
+    if (id && extra === "people" && !more) return Response.json(await peopleOverview(principal.workspaceId, id));
     if (id && extra === "posts" && more === "channels") {
       const channels = await postChannels(principal.workspaceId, id);
       // Only apps this person's role can post on.
@@ -186,6 +193,10 @@ export async function POST(request, context) {
     const input = await body(request);
     if (id === "draft") return Response.json({ draft: await draftBusiness(input) });
     if (id === "interview") return Response.json(await interviewTurn(input));
+    if (id && extra === "people" && third === "draft") return Response.json(await draftPerson(principal.workspaceId, id, input));
+    if (id && extra === "people" && !third) {
+      return Response.json(await addPerson(principal, id, input, { canUseApp: (app) => principalHasAccess(principal, `publishing.${app}`, "operate") }), { status: 201 });
+    }
     if (id && extra === "posts" && third === "draft") return Response.json(await draftBusinessPost(principal.workspaceId, id, input));
     if (id && extra === "posts" && !third) {
       const channels = await postChannels(principal.workspaceId, id);
