@@ -12,6 +12,7 @@ import {
 } from "@platform/server/google-business-store";
 import { draftBusinessPost, postChannels, postIdeas, publishBusinessPost, writeVideoScript } from "@platform/server/business-posts-store";
 import { addPerson, draftPerson, peopleOverview } from "@platform/server/people-store";
+import { customersOverview, draftCustomerReply, markCustomerDone, sendCustomerReply } from "@platform/server/customers-store";
 import {
   changeBusiness,
   clearBusinessAvatar,
@@ -47,6 +48,12 @@ import {
 //   POST   /api/businesses/<id>/google/reviews/<r>/reply   post the reply (public)
 //   POST   /api/businesses/<id>/google/posts               post or schedule an update
 //   DELETE /api/businesses/<id>/google                     disconnect
+//
+// Its customers (Diners, Shoppers…): what's waiting for an answer, in one list:
+//   GET    /api/businesses/<id>/customers                  Google reviews and comments on its accounts, and suggestions
+//   POST   /api/businesses/<id>/customers/draft            a reply in its voice, to check
+//   POST   /api/businesses/<id>/customers/reply            { id, text } send it (after the owner's review)
+//   POST   /api/businesses/<id>/customers/done             { id } a comment needs no reply
 //
 // The people who post for it, the simple way:
 //   GET    /api/businesses/<id>/people                     who to add, and accounts that could be theirs
@@ -181,6 +188,7 @@ export async function GET(request, context) {
     const principal = await viewer();
     if (id && extra === "google" && !more) return Response.json(await googleOverview(principal.workspaceId, id));
     if (id && extra === "people" && !more) return Response.json(await peopleOverview(principal.workspaceId, id));
+    if (id && extra === "customers" && !more) return Response.json(await customersOverview(principal, id));
     if (id && extra === "posts" && more === "channels") {
       const channels = await postChannels(principal.workspaceId, id);
       // Only apps this person's role can post on.
@@ -201,6 +209,9 @@ export async function POST(request, context) {
     const input = await body(request);
     if (id === "draft") return Response.json({ draft: await draftBusiness(input) });
     if (id === "interview") return Response.json(await interviewTurn(input));
+    if (id && extra === "customers" && third === "draft") return Response.json(await draftCustomerReply(principal.workspaceId, id, input));
+    if (id && extra === "customers" && third === "reply") return Response.json(await sendCustomerReply(principal, id, input));
+    if (id && extra === "customers" && third === "done") return Response.json(await markCustomerDone(principal, id, input));
     if (id && extra === "people" && third === "draft") return Response.json(await draftPerson(principal.workspaceId, id, input));
     if (id && extra === "people" && !third) {
       return Response.json(await addPerson(principal, id, input, { canUseApp: (app) => principalHasAccess(principal, `publishing.${app}`, "operate") }), { status: 201 });

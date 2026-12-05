@@ -51,6 +51,8 @@ function publicItem(row, userId, accounts) {
     body: row.body,
     contextText: row.context_text,
     permalink: row.permalink,
+    // Where it was collected ("instagram:account_…"): which account it came in on, when known.
+    source: row.source || "",
     receivedAt: iso(row.received_at),
     status: row.status,
     assignedTo: row.assigned_to || null,

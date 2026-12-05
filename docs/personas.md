@@ -81,7 +81,22 @@ are its **People**.
      /api/businesses/<id>/video-script`, a plain one when the AI is busy) to
      copy into HeyGen or Higgsfield; making the video here is next. Videos
      made with it should be marked as AI-made when posted.
-   - **<Diners / Shoppers / Followers…>**: what they say (Google reviews).
+   - **<Diners / Shoppers / Followers…>** (`PersonaCustomers.jsx`,
+     `customers-model.js`, `customers-store.js`): "N diners are waiting for a
+     reply" and the Google rating, then a few suggestions from the business's
+     own data (answer unhappy reviews first; put it on Google; ask happy
+     customers for a review, with a ready WhatsApp message and its review
+     link; connect accounts; thank regulars, which opens Posts with that
+     idea). Then one **Waiting for a reply** list: Google reviews without an
+     answer and open comments from the social inbox on its own accounts (with
+     a single business, every comment is its own), unhappy reviews first,
+     then oldest first. Each one: **Draft a reply** (in the business's voice;
+     a plain reply when the AI is busy, never greeting a handle as a name),
+     change it, **Check it** to see how it will look publicly, then **Looks
+     good, send it** (Google through the Google Business code, comments
+     through the inbox's own sending). Comments can be marked "No reply
+     needed"; ones the inbox can't answer link to the app. "Answered lately"
+     shows recent replies.
    - **Your business**: Details, Google, Accounts, People.
      **People** (`PersonaPeople.jsx`, `people-model.js`, `people-store.js`) is
      made simple the same way: who posts now (role, who writes, their apps;

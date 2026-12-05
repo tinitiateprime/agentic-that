@@ -243,6 +243,11 @@ export async function deleteBusiness(principal, businessId) {
   return { ok: true };
 }
 
+/** How many business personas the workspace has (with one, every brand post and comment is its own). */
+export async function countBusinesses(workspaceId) {
+  return (await storeFor(workspaceId).read()).businesses.length;
+}
+
 /** A persona as stored (for the Google Business code). */
 export async function readBusinessRecord(workspaceId, businessId) {
   return findBusiness(await storeFor(workspaceId).read(), businessId);
