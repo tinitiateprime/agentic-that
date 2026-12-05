@@ -136,7 +136,12 @@ function fakeWorld() {
   };
   google.links = [];
   google.folders = new Map();
-  google.shareWithLink = async (_token, fileId) => { google.links.push(fileId); return `anyone_${fileId}`; };
+  google.shareWithLink = async (_token, fileId) => {
+    if (google.refuseLink) throw new Error('Google said: "not allowed"');
+    google.links.push(fileId);
+    return `anyone_${fileId}`;
+  };
+  google.openByLink = async () => Boolean(google.linkedByHand);
   google.ensureFolder = async (_token, name, parentId) => {
     const key = `${parentId}/${name}`;
     if (!google.folders.has(key)) google.folders.set(key, { id: `f${google.folders.size + 1}`, url: `https://drive.google.com/drive/folders/f${google.folders.size + 1}` });
@@ -155,8 +160,9 @@ const row = (fields = {}) => {
 };
 const status = (world, number) => world.grid[number - 1][9];
 
-async function setUp(workspaceId) {
+async function setUp(workspaceId, prepare = () => {}) {
   const world = fakeWorld();
+  prepare(world);
   sheetTestHooks.use({ publishing: world.publishing, google: world.google, team: { members: async () => world.team.members }, now: () => now });
   const principal = { workspaceId, userId: "user_owner", name: "Owner" };
   await saveSheetsConnection(principal, { email: "owner@example.com", accessToken: "token", refreshToken: "refresh", expiresIn: 3600 });
@@ -467,4 +473,21 @@ test("the team opens the company folder by link, each with a folder of their own
   now += 61 * 60_000;
   await syncCompanyDriveSharingIfDue(ws);
   assert.equal(world.google.folders.has("f1/Neha"), true);
+});
+
+test("a folder opened by link by hand in Drive counts, even if Google refuses the app", async () => {
+  const { world, principal } = await setUp("ws_sheet_link_by_hand", (fresh) => {
+    fresh.google.refuseLink = true;
+    fresh.team.members = [member("Owner", "owner@example.com")];
+  });
+  await syncCompanyDriveSharing(principal.workspaceId);
+  let overview = await sheetOverview(principal.workspaceId);
+  assert.match(overview.sharing.problem, /not allowed.*Anyone with the link/);
+  assert.equal(world.google.folders.has("f1/Owner"), true, "folders are made anyway");
+
+  world.google.linkedByHand = true;
+  await syncCompanyDriveSharing(principal.workspaceId);
+  overview = await sheetOverview(principal.workspaceId);
+  assert.equal(overview.sharing.linkShared, true);
+  assert.equal(overview.sharing.problem, "");
 });

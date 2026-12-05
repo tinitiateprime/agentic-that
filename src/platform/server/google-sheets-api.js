@@ -494,3 +494,11 @@ export async function shareWithLink(token, fileId) {
   const code = (data?.error?.errors || []).map((item) => String(item?.reason || "")).filter(Boolean).join(", ");
   throw googleError(`Google Drive wouldn't let anyone with the link open it. Google said: "${reason || "no reason given"}"${code ? ` (${code})` : ""} (${response.status}).`, response.status >= 500 ? 503 : 400);
 }
+
+/** Whether anyone with the link can already open (and edit) the file. */
+export async function openByLink(token, fileId) {
+  const url = new URL(`${DRIVE}/files/${encodeURIComponent(fileId)}/permissions`);
+  url.searchParams.set("fields", "permissions(type,role)");
+  const data = await call(token, url.toString());
+  return (data.permissions || []).some((item) => item.type === "anyone" && ["writer", "fileOrganizer", "organizer"].includes(item.role));
+}

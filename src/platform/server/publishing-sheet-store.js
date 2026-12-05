@@ -898,7 +898,11 @@ export async function syncCompanyDriveSharing(workspaceId) {
         await google.shareWithLink(token, document.sheet.spreadsheetId);
         linkShared = true;
       } catch (error) {
-        linkProblem = message(error, "Opening the folder by link failed.");
+        // Already opened by hand in Drive (Share → Anyone with the link → Editor)? Then that's it.
+        let already = false;
+        try { already = await google.openByLink(token, folderId); } catch { /* not known */ }
+        if (already) linkShared = true;
+        else linkProblem = `${message(error, "Opening the folder by link failed.")} Or open it by hand once: Company folder → Share → General access → Anyone with the link → Editor.`;
       }
     }
 
