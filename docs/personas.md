@@ -40,18 +40,25 @@ are its **People**.
    one easy question at a time, in plain words; the owner taps a suggested
    answer, types a few words, or taps the microphone and says it (the
    browser's speech recognition, where it has one). "Skip this one" is always
-   there, and a card beside the chat fills in as they answer. The AI
-   (`POST /api/businesses/interview`, `interview-model.js`) reads each answer
-   into the profile, works out the kind of business, and picks the next most
-   useful question with tap-able guesses (several can be picked for "what do
-   you sell"). It never asks the same thing twice, even in other words (no
-   phone after "WhatsApp later"). It ends after 4 to 8 questions, once it
-   knows what they do, the name, the kind and what they sell. If the AI is
-   slow, busy or not set up, plain questions take over and answers go straight
-   into their field, so nobody is ever stuck. Then **Meet <name>**: who it
-   is, how it sounds, what it sells, when it's open, and three sample posts
-   in its voice (written in the background if the AI was busy; left out if it
-   still is). **Looks right, create it**, or **Change something**; "Back"
+   there, and a card beside the chat fills in as they answer. The interview
+   uses **no AI** (`POST /api/businesses/interview`, `interview-kits.js`).
+   The first question is a dropdown of kinds of business: social media
+   influencer, educational institutions, educational trainers, gyms, home
+   food, women's apparel, hospitals and clinics, CPAs and accountants, auto
+   care and repair, restaurants, hostels, or something else. Typing it instead
+   ("dental clinic") finds the closest kind by its keywords. Each kind's
+   questions, tap-able answers, who it's for, voice, things to avoid, post
+   topics and sample posts are written by hand in
+   `src/platform/personas/interview-questions.md` (the file says how to edit
+   it; edits show in the next interview without a restart). A small keyword
+   search (BM25) over that file picks the six tap-able answers, the five post
+   topics and the three sample posts that best match what the owner said; it
+   costs no AI credits. A tapped short answer can save a longer one ("Funny"
+   saves a full voice line). Nothing is asked twice, even in other words (no
+   phone after "WhatsApp later"). If the file can't be read, built-in plain
+   questions take over (`interview-model.js`), so nobody is ever stuck. Then
+   **Meet <name>**: who it is, how it sounds, what it sells, when it's open,
+   and three sample posts in its voice, filled from the owner's answers. **Looks right, create it**, or **Change something**; "Back"
    returns to the conversation as it was. "Prefer a form? Fill it in
    yourself" stays for those who want it. People not yet posting for a
    business come along.

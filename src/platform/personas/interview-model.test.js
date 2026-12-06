@@ -7,11 +7,9 @@ import {
   emptyInterviewProfile,
   fallbackQuestion,
   interviewDone,
-  interviewPrompt,
   MAX_QUESTIONS,
   mergeProfile,
   missingFields,
-  readInterviewTurn,
 } from "./interview-model.js";
 
 test("answers merge into the profile, and nonsense is left out", () => {
@@ -29,7 +27,7 @@ test("the most useful missing thing comes first; a creator isn't asked for hours
   assert.ok(!missingFields(creator).includes("hours"));
 });
 
-test("plain questions keep going without the AI, and answers go into their field", () => {
+test("plain questions keep going, and answers go into their field", () => {
   let profile = emptyInterviewProfile();
   const asked = [];
   let question = fallbackQuestion(profile, asked);
@@ -53,29 +51,6 @@ test("the interview ends when what matters is known, or at the limit", () => {
   assert.equal(interviewDone(emptyInterviewProfile(), MAX_QUESTIONS), true);
 });
 
-test("the AI's turn is read safely", () => {
-  const profile = emptyInterviewProfile();
-  assert.equal(readInterviewTurn(null, profile), null);
-  const turn = readInterviewTurn({
-    profile: { name: "Annapoorna Tiffins", type: "restaurant", about: "Fresh tiffins 5-9 am" },
-    reply: "Lovely, fresh every morning!",
-    next: { question: "What are your best items?", field: "offerings", suggestions: ["Idli", "Dosa", "Pongal", "Vada", "Chutney", "Coffee"] },
-    done: false,
-  }, profile);
-  assert.equal(turn.profile.type, "restaurant");
-  assert.equal(turn.next.suggestions.length, 5);
-  assert.equal(turn.done, false);
-  assert.equal(readInterviewTurn({ profile: {}, next: null }, profile).done, true);
-});
-
-test("the prompt keeps it simple and never asks in marketing words", () => {
-  const prompt = interviewPrompt({ profile: emptyInterviewProfile(), turns: [{ question: "What does your business do?", answer: "tiffins 5 to 9" }] });
-  assert.match(prompt, /ONE short, friendly question/);
-  assert.match(prompt, /don't use words like "profile", "audience", "brand voice"/);
-  assert.match(prompt, /A1: tiffins 5 to 9/);
-  assert.match(interviewPrompt({ profile: emptyInterviewProfile(), turns: [], finish: true }), /last turn/);
-});
-
 test("the finished interview becomes the preview's draft, keeping hours and WhatsApp", () => {
   const draft = draftFromInterview(mergeProfile(emptyInterviewProfile(), { name: "Annapoorna", about: "Tiffins", hours: "5–9 am", whatsapp: "+91 98450 12345" }), [], "tiffins 5 to 9");
   assert.equal(draft.type, "other");
@@ -92,8 +67,3 @@ test("never the same thing twice: a phone isn't asked after WhatsApp was skipped
   assert.equal(fallbackQuestion(profile, turns).field, "audience");
 });
 
-test("hints are examples, not instructions", () => {
-  const read = (placeholder) => readInterviewTurn({ profile: {}, next: { question: "Q?", field: "name", placeholder } }, emptyInterviewProfile()).next.placeholder;
-  assert.equal(read("e.g. Hebbal Tiffin Center"), "Hebbal Tiffin Center");
-  assert.equal(read("Enter your WhatsApp number"), "");
-});
