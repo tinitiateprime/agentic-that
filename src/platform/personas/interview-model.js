@@ -1,14 +1,14 @@
 // Setting up a business by talking, not by filling a form. AgenticThat asks
 // one simple question at a time, with answers to tap, and fills in the
-// profile from what the owner says. The AI picks the next question; if it's
-// slow or unsure, a fixed list of plain questions takes over, so the owner is
-// never stuck. Pure: businesses-store.js asks the AI.
+// profile from what the owner says. The questions come from
+// interview-questions.md (interview-kits.js), with no AI; the plain questions
+// here take over only if that file can't be read. Pure.
 
 import { BUSINESS_TYPES, businessType, isBusinessType } from "./business-types.js";
-import { listOf, readBusinessDraft } from "./business-model.js";
+import { listOf } from "./business-model.js";
 
-/** Never more than this many questions: then the preview, and the rest can come later. */
-export const MAX_QUESTIONS = 8;
+/** Never more than this many questions (the kind of business, then up to nine from its kit). */
+export const MAX_QUESTIONS = 10;
 /** Not before this many, unless everything that matters is known. */
 export const MIN_QUESTIONS = 4;
 
@@ -68,7 +68,7 @@ export function interviewDone(profile, asked) {
 }
 
 // ---------------------------------------------------------------------------
-// Plain questions for when the AI is slow or unsure. Each fills one field.
+// Plain questions for when interview-questions.md can't be read. Each fills one field.
 
 const FALLBACK = {
   about: { question: "What does your business do? Say it the way you'd tell a friend.", placeholder: "We make fresh idli and dosa every morning", suggestions: [] },
@@ -98,7 +98,7 @@ export function fallbackQuestion(profile, asked = []) {
   return { field, multi: false, ...FALLBACK[field] };
 }
 
-/** The owner's answer to a plain question, put straight into its field (no AI to read it). */
+/** The owner's answer, put straight into its field. */
 export function applyPlainAnswer(profile, field, answer) {
   const value = text(answer, 1200);
   if (!value || /^(skip|i'?m not sure|not sure|i'?ll add it later|it doesn'?t have a name yet)$/i.test(value)) return profile;
@@ -109,59 +109,6 @@ export function applyPlainAnswer(profile, field, answer) {
   if (field === "offerings") return mergeProfile(profile, { offerings: value.split(/\s*(?:,|;|\n| and )\s*/i) });
   if (field === "whatsapp" && !/\d{6,}/.test(value.replace(/[\s().-]/g, ""))) return profile;
   return mergeProfile(profile, { [field]: value });
-}
-
-// ---------------------------------------------------------------------------
-// The AI's turn
-
-/**
- * @param {{ profile: any, turns: Array<{ question: string, answer: string, field?: string }>, finish?: boolean }} input
- */
-export function interviewPrompt({ profile, turns, finish = false }) {
-  const asked = turns.length;
-  const missing = missingFields(profile);
-  return [
-    "You help a small business owner set up their business on AgenticThat, a tool that writes and posts their social media for them.",
-    "Many owners are not used to forms or marketing words. You ask ONE short, friendly question at a time, in very simple English (a 12-year-old should understand it), and turn their answers into a profile.",
-    "",
-    "The profile so far (JSON):",
-    JSON.stringify(profile),
-    "",
-    "The conversation so far:",
-    turns.length ? turns.map((turn, index) => `Q${index + 1}: ${turn.question}\nA${index + 1}: ${turn.answer || "(skipped)"}`).join("\n") : "(nothing yet)",
-    "",
-    "Do this:",
-    "1. Update the profile with facts from the answers. Never invent facts, names, prices, numbers or addresses. Fix obvious spelling. If they said the name, use it exactly.",
-    `2. "type" is one of: ${BUSINESS_TYPES.map((type) => `"${type.id}" (${type.label})`).join(", ")}. Work it out from what they do; a food stall or tiffin service is "restaurant".`,
-    "3. Fill what you can infer safely: audience, voice, themes (4-6 post topics) and avoid (what posts must never say), from what they told you.",
-    finish
-      ? "4. This is the last turn: set next to null and done to true."
-      : `4. Never ask again about something already asked, even in other words: if they skipped or said "later" to a WhatsApp number, don't ask for a phone, email or website either. Choose the most useful next question for what's still missing (${missing.join(", ") || "nothing important"}). Order of importance: what they do, the name, what they sell, where they are, when they're open, a WhatsApp number, who buys, how posts should sound. Don't ask what you already know, don't ask two things at once, and don't use words like "profile", "audience", "brand voice" or "offerings". ${asked + 1} of at most ${MAX_QUESTIONS} questions.`,
-    '5. "placeholder" is an example answer in their situation (like "+91 98450 12345" or "Idli, dosa, vada"), not an instruction and without "e.g.". Give 2 to 5 short "suggestions" the owner can tap, guessed from what they said (for example their likely items, hours or customers). Each under 6 words. For a phone number or a name, give at most one suggestion like "I\'ll add it later".',
-    `6. Set "done" to true when you know what they do, the name, the kind and what they sell, and at least ${MIN_QUESTIONS} questions were answered; or after ${MAX_QUESTIONS}.`,
-    "7. When done, also write \"samples\": 3 example posts for this week, as { \"app\", \"day\", \"text\" } (app: instagram, facebook, google, linkedin, x or youtube; day Mon-Sun; 25-60 words in their voice; never invent prices, offers or dates).",
-    "",
-    'Answer as JSON only: {"profile": {"name","type","about","offerings":[],"city","address","hours","whatsapp","phone","email","website","audience","voice","avoid","themes":[]}, "reply": "a warm 3-10 word reaction to their last answer, or empty", "next": {"question","field","placeholder","suggestions":[],"multi": false} or null, "done": false, "samples": []}',
-  ].join("\n");
-}
-
-/** The AI's answer, made safe. Returns null when it can't be used (then the plain questions take over). */
-export function readInterviewTurn(raw, profile) {
-  if (!raw || typeof raw !== "object") return null;
-  const merged = mergeProfile(profile, raw.profile || {});
-  const next = raw.next && typeof raw.next === "object" && text(raw.next.question, 200)
-    ? {
-      question: text(raw.next.question, 200),
-      field: text(raw.next.field, 40),
-      // An example answer, never "e.g. …" or "Enter your …".
-      placeholder: /^(enter|type|write|add|your)\b/i.test(text(raw.next.placeholder, 120)) ? "" : text(raw.next.placeholder, 120).replace(/^e\.?\s?g\.?[:,]?\s*/i, ""),
-      suggestions: listOf(raw.next.suggestions, 5, 60),
-      // What they sell is usually several things: tap a few, then Done.
-      multi: raw.next.multi === true || ["offerings", "themes"].includes(text(raw.next.field, 40)),
-    }
-    : null;
-  const samples = readBusinessDraft({ name: merged.name || "x", samples: raw.samples })?.samples || [];
-  return { profile: merged, reply: text(raw.reply, 80), next, done: raw.done === true || !next, samples };
 }
 
 /** The finished interview as the draft the "Meet <name>" preview shows. */

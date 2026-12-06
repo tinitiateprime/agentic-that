@@ -151,7 +151,7 @@ export default function PersonaCreate({ first = false, firstName = "", home = fa
               {editing
                 ? <input value={draft.name} onChange={set("name")} placeholder="Business name" maxLength={80} aria-label="Business name" />
                 : <h2 className={styles.meetName}>{draft.name || "Your business"}</h2>}
-              <p className={styles.meetLine}>{[type?.label, draft.city].filter(Boolean).join(" · ")}</p>
+              <p className={styles.meetLine}>{[draft.kindLabel || type?.label, draft.city].filter(Boolean).join(" · ")}</p>
             </div>
           </div>
 

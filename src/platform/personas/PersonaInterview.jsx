@@ -6,13 +6,13 @@ import { businessApi } from "./persona-api";
 import personaStyles from "./personas.module.css";
 import styles from "./interview.module.css";
 
-// Setting up a business by talking. AgenticThat asks one easy question at a
-// time; the owner taps an answer, types a few words or says it out loud, and
-// watches their business card fill in. "Skip" is always there. When enough is
-// known, onDone(draft) opens the "Meet <name>" preview.
+// Setting up a business by talking. The owner first picks their kind of
+// business from a dropdown; then AgenticThat asks that kind's questions (from
+// interview-questions.md, no AI), one at a time. The owner taps an answer,
+// types a few words or says it out loud, and watches their business card fill
+// in. "Skip" is always there. At the end, onDone(draft) opens "Meet <name>".
 
 const cx = (...names) => names.filter(Boolean).join(" ");
-const MAX_QUESTIONS = 8;
 
 function useSpeech(onText) {
   const recognition = useRef(null);
@@ -64,6 +64,11 @@ export default function PersonaInterview({ types, firstName = "", onDone }) {
   const [error, setError] = useState("");
   const [lastSent, setLastSent] = useState(null);
   const [finished, setFinished] = useState(null);
+  // The kinds of business in the first question's dropdown, the one picked, and how many questions it has.
+  const [kinds, setKinds] = useState([]);
+  const [choice, setChoice] = useState("");
+  const [kind, setKind] = useState("");
+  const [total, setTotal] = useState(0);
   const endRef = useRef(null);
   const inputRef = useRef(null);
   const speech = useSpeech(setAnswer);
@@ -74,6 +79,9 @@ export default function PersonaInterview({ types, firstName = "", onDone }) {
     try {
       const result = await businessApi("/interview", { method: "POST", body: { profile: currentProfile, turns: nextTurns } });
       setProfile(result.profile);
+      if (result.kit) setKind(result.kit);
+      if (result.next?.choices) setKinds(result.next.choices);
+      if (result.next?.total) setTotal(result.next.total);
       if (result.done) {
         setMessages((current) => [...current, { from: "ai", text: result.reply ? `${result.reply} I've got what I need.` : "Thanks, I've got what I need." }]);
         setQuestion(null);
@@ -125,6 +133,7 @@ export default function PersonaInterview({ types, firstName = "", onDone }) {
   };
 
   const type = types.find((item) => item.id === profile?.type);
+  const kindLabel = kinds.find((item) => item.id === kind)?.label;
   const asked = turns.length;
   const facts = [
     profile?.city && [MapPin, profile.city],
@@ -167,6 +176,22 @@ export default function PersonaInterview({ types, firstName = "", onDone }) {
         )}
         {question && !busy && (
           <div className={styles.answerArea}>
+            {question.choices?.length > 0 && (
+              <form
+                className={styles.picker}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const picked = question.choices.find((item) => item.id === choice);
+                  if (picked) send(picked.label);
+                }}
+              >
+                <select value={choice} onChange={(event) => setChoice(event.target.value)} aria-label={question.question}>
+                  <option value="" disabled>Choose your kind of business</option>
+                  {question.choices.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                </select>
+                <button type="submit" className={personaStyles.primary} disabled={!choice}>Next</button>
+              </form>
+            )}
             {question.suggestions?.length > 0 && (
               <div className={styles.chips} role="group" aria-label="Tap an answer">
                 {question.suggestions.map((suggestion) => (
@@ -209,7 +234,7 @@ export default function PersonaInterview({ types, firstName = "", onDone }) {
             </form>
             <div className={styles.answerFoot}>
               <button type="button" className={styles.skip} onClick={() => send("")}>Skip this one</button>
-              <span>Question {asked + 1} of up to {MAX_QUESTIONS}</span>
+              <span>Question {asked + 1}{total ? ` of ${total}` : ""}</span>
             </div>
           </div>
         )}
@@ -221,7 +246,7 @@ export default function PersonaInterview({ types, firstName = "", onDone }) {
           <span className={styles.cardMono} aria-hidden="true">{initials(profile?.name)}</span>
           <div>
             <strong className={cx(!profile?.name && styles.placeholder)}>{profile?.name || "Name coming up"}</strong>
-            <small>{type?.label || "Kind of business"}</small>
+            <small>{kindLabel || type?.label || "Kind of business"}</small>
           </div>
         </div>
         {profile?.about ? <p className={styles.cardAbout}>{profile.about}</p> : <p className={cx(styles.cardAbout, styles.placeholder)}>What you do will appear here as you answer.</p>}
@@ -233,7 +258,7 @@ export default function PersonaInterview({ types, firstName = "", onDone }) {
             {facts.map(([Icon, value]) => <li key={value}><Icon size={14} />{value}</li>)}
           </ul>
         )}
-        <div className={styles.progress} aria-hidden="true"><i style={{ width: `${Math.min(100, (asked / 5) * 100)}%` }} /></div>
+        <div className={styles.progress} aria-hidden="true"><i style={{ width: `${Math.min(100, (asked / (total || 8)) * 100)}%` }} /></div>
         <p className={styles.cardHint}>Nothing is saved or posted until you say so.</p>
       </aside>
     </div>

@@ -25,6 +25,10 @@
 .chip { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; padding: 0 16px; border: 1px solid #d2d7e0; border-radius: 999px; background: #fff; color: #111827; font: inherit; font-size: 14.5px; font-weight: 600; cursor: pointer; }
 .chip:hover { border-color: #b07a06; background: #fffbea; }
 .chipOn { border-color: #b07a06; background: #fffbea; color: #7a4b00; }
+.picker { display: flex; gap: 8px; align-items: center; }
+.picker select { flex: 1; min-width: 0; height: 48px; padding: 0 14px; border: 1px solid #d2d7e0; border-radius: 14px; background: #fff; color: #111827; font: inherit; font-size: 15.5px; cursor: pointer; }
+.picker select:focus { outline: 2px solid rgba(190, 139, 14, .45); outline-offset: 1px; }
+.picker button { height: 48px; }
 .composer { display: flex; gap: 8px; align-items: center; }
 .composer input { flex: 1; min-width: 0; height: 48px; padding: 0 16px; border: 1px solid #d2d7e0; border-radius: 14px; background: #fff; color: #111827; font: inherit; font-size: 15.5px; }
 .composer input:focus { outline: 2px solid rgba(190, 139, 14, .45); outline-offset: 1px; }

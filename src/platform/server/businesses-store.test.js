@@ -102,45 +102,48 @@ test("deleting a business leaves its people alone", async () => {
   await assert.rejects(getBusiness("ws_1", businesses[1].id), /no longer exists/);
 });
 
-test("the interview: first question without the AI, then the AI's questions, then the draft", async () => {
+test("the interview asks the kind of business, then that kind's questions, without the AI", async () => {
   const { interviewTurn } = await import("./businesses-store.js");
+  const { loadInterviewKits } = await import("./interview-kits-store.js");
+  let aiCalls = 0;
+  businessesTestHooks.use({ kits: loadInterviewKits, ai: async () => { aiCalls += 1; throw new Error("the interview must not call the AI"); } });
+
   const first = await interviewTurn({});
-  assert.equal(first.next.field, "about");
-  assert.equal(first.done, false);
+  assert.equal(first.next.field, "category");
+  assert.ok(first.next.choices.some((choice) => choice.label === "Gyms"));
 
-  businessesTestHooks.use({
-    ai: async (prompt) => {
-      if (prompt.includes("set up the marketing profile")) return { name: "Annapoorna Tiffins", samples: [{ app: "instagram", day: "Mon", text: "Fresh idli at 5 am." }] };
-      return {
-        profile: { about: "Fresh tiffins 5 to 9 am", name: "Annapoorna Tiffins", type: "restaurant", offerings: ["Idli", "Dosa"] },
-        reply: "Lovely!",
-        next: { question: "When are you open?", field: "hours", suggestions: ["Every day 5–9 am"] },
-        done: false,
-      };
-    },
-  });
-  const turns = [{ question: first.next.question, answer: "annapoorna tiffins, idli dosa 5 to 9 am", field: "about" }];
-  const second = await interviewTurn({ profile: first.profile, turns });
-  assert.equal(second.profile.name, "Annapoorna Tiffins");
-  assert.equal(second.next.field, "hours");
-  assert.equal(second.reply, "Lovely!");
-
-  // Enough known after 4 answers: the AI says done, and the draft comes with sample posts.
-  businessesTestHooks.use({
-    ai: async (prompt) => (prompt.includes("set up the marketing profile")
-      ? { name: "x", samples: [{ app: "instagram", day: "Mon", text: "Fresh idli at 5 am." }] }
-      : { profile: { hours: "Every day 5–9 am" }, next: null, done: true }),
-  });
-  const four = Array.from({ length: 4 }, (_, index) => ({ question: `Q${index}`, answer: "a", field: "x" }));
-  const last = await interviewTurn({ profile: second.profile, turns: four });
-  assert.equal(last.done, true);
-  assert.equal(last.draft.hours, "Every day 5–9 am");
-  assert.deepEqual(last.draft.samples.map((sample) => sample.text), ["Fresh idli at 5 am."]);
+  const turns = [{ question: first.next.question, field: "category", answer: "Gyms" }];
+  let turn = await interviewTurn({ profile: first.profile, turns });
+  assert.equal(turn.profile.type, "fitness");
+  assert.equal(turn.next.field, "about");
+  const answers = {
+    about: "CrossFit and strength gym with personal trainers",
+    name: "Iron House",
+    offerings: "Personal training, CrossFit",
+    city: "Indiranagar, Bengaluru",
+    hours: "5 am to 10 pm every day",
+    whatsapp: "+91 98450 12345",
+    audience: "Beginners",
+  };
+  while (!turn.done) {
+    turns.push({ question: turn.next.question, field: turn.next.field, answer: answers[turn.next.field] || "skip" });
+    turn = await interviewTurn({ profile: turn.profile, turns });
+  }
+  assert.equal(aiCalls, 0);
+  assert.equal(turn.draft.name, "Iron House");
+  assert.equal(turn.draft.type, "fitness");
+  assert.equal(turn.draft.whatsapp, "+91 98450 12345");
+  assert.equal(turn.draft.oneLine, answers.about);
+  assert.match(turn.draft.voice, /trainer/i, "the kind's voice fills what wasn't asked");
+  assert.equal(turn.draft.samples.length, 3);
+  assert.ok(turn.draft.samples.some((sample) => sample.text.includes("Iron House")));
 });
 
-test("the interview keeps going with plain questions when the AI fails", async () => {
+test("the interview keeps going with plain questions when the question file can't be read", async () => {
   const { interviewTurn } = await import("./businesses-store.js");
-  businessesTestHooks.use({ ai: async () => { throw new Error("Gemini is busy"); } });
+  businessesTestHooks.use({ kits: () => [], ai: async () => { throw new Error("no AI"); } });
+  const first = await interviewTurn({});
+  assert.equal(first.next.field, "about");
   const turn = await interviewTurn({ turns: [{ question: "What does your business do?", answer: "Morning tiffins in Hebbal", field: "about" }] });
   assert.equal(turn.profile.about, "Morning tiffins in Hebbal");
   assert.equal(turn.next.field, "name");
