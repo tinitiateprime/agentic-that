@@ -686,7 +686,7 @@ function RelatedServices({ service, category, related }) {
   if (!related.length) return null;
   return (
     <section className={styles.relatedSection}>
-      <header><div><span>MORE IN {category.label.toUpperCase()}</span><h2>Continue with another app</h2></div><Link href={`/apps#category-${category.id}`}>View all<ArrowRight size={16} /></Link></header>
+      <header><div><span>MORE IN {category.label.toUpperCase()}</span><h2>Continue with another app</h2></div><Link href={`/apps/all#category-${category.id}`}>View all<ArrowRight size={16} /></Link></header>
       <div>{related.map((item) => <Link href={serviceDetailHref(item)} key={item.slug}><img src={item.logo} alt="" /><span><strong>{item.name}</strong><small>{item.shortDescription}</small></span><ChevronRight size={18} /></Link>)}</div>
     </section>
   );
@@ -707,7 +707,7 @@ export default function PremiumServiceDetail({ user, service, category, related 
     <ProductShell user={user} active="all-tools">
       <main className={`${styles.serviceMain} ${service.category === "messaging" ? styles.telegramPage : ""} ${isPublishing ? styles.publishingPage : ""}`} style={{ "--accent": service.accent, "--tint": service.tint }}>
         <div className={styles.topline}>
-          <nav aria-label="Breadcrumb"><Link href="/apps">Store</Link><ChevronRight size={14} /><Link href={`/apps#category-${category.id}`}>{category.label}</Link><ChevronRight size={14} /><span aria-current="page">{service.platformName}</span></nav>
+          <nav aria-label="Breadcrumb"><Link href="/apps/all">Store</Link><ChevronRight size={14} /><Link href={`/apps/all#category-${category.id}`}>{category.label}</Link><ChevronRight size={14} /><span aria-current="page">{service.platformName}</span></nav>
           <Link href="/apps"><ArrowLeft size={16} />Back to Home</Link>
         </div>
 

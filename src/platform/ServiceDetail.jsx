@@ -52,7 +52,7 @@ function StandardServiceDetail({ user, service, category, related }) {
     <ProductShell user={user} active="all-tools">
       <main className={styles.detailMain} style={{ "--service-accent": service.accent, "--service-tint": service.tint }}>
         <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
-          <Link href="/apps">Store</Link><ChevronRight size={15} /><Link href={`/apps#category-${category.id}`}>{category.label}</Link><ChevronRight size={15} /><span aria-current="page">{service.name}</span>
+          <Link href="/apps/all">Store</Link><ChevronRight size={15} /><Link href={`/apps/all#category-${category.id}`}>{category.label}</Link><ChevronRight size={15} /><span aria-current="page">{service.name}</span>
         </nav>
 
         <section className={styles.detailHero}>
