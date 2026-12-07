@@ -31,7 +31,7 @@ export default function ContactsWorkspace({ workspaceName = "", superAdmins = []
         <div>
           <span className={styles.eyebrow}><BookUser size={14} /> Contacts</span>
           <h1>Everyone you work with</h1>
-          <p>Save each person once, with their WhatsApp number, Telegram, Discord, Messenger, Instagram and X. The same contacts appear in Groups, ready to add to any group.</p>
+          <p>Save each person once, with their WhatsApp number, Telegram, Discord, Messenger, Instagram and X. The same contacts appear in Groups, ready to add to any group. Your whole team shares them.</p>
         </div>
         <Link href="/group-manager" className={styles.secondary}><UsersRound size={16} /> Go to Groups</Link>
       </header>

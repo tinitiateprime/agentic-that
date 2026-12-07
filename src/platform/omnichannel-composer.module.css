@@ -135,8 +135,6 @@
 }
 
 .composer {
-  position: sticky;
-  top: 20px;
   padding: 22px;
 }
 
@@ -166,6 +164,18 @@
   font-size: 15px;
   line-height: 1.6;
   resize: vertical;
+}
+
+.moreTargets summary {
+  margin-top: 8px;
+  color: var(--store-accent, #8a5a00);
+  font-size: 13.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.moreTargets[open] summary {
+  margin-bottom: 6px;
 }
 
 .smallTextarea {
@@ -224,7 +234,10 @@
 
 /* Channels */
 
+/* The short right column stays in view, so Review and send is always at hand. */
 .channels {
+  position: sticky;
+  top: 20px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -653,7 +666,7 @@
     grid-template-columns: 1fr;
   }
 
-  .composer {
+  .channels {
     position: static;
   }
 }

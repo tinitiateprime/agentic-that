@@ -536,17 +536,20 @@ export default function OmnichannelComposer({ user, canUseWhatsApp, telegramIden
                       <option value={account.id} key={account.id}>{account.displayName || account.username || account.id}{account.username ? ` (@${account.username})` : ""}</option>
                     ))}
                   </select>
-                  <label className={styles.fieldLabel} htmlFor="omni-tg-extra">Other channels or usernames</label>
-                  <textarea
-                    id="omni-tg-extra"
-                    className={styles.smallTextarea}
-                    value={tgExtra}
-                    onChange={(event) => setTgExtra(event.target.value)}
-                    placeholder="@yourchannel, @username or +15551234567 — one per line"
-                    rows={3}
-                    disabled={sending}
-                  />
-                  <p className={styles.hint}>The sending account must be allowed to post in any channel you add.</p>
+                  <details className={styles.moreTargets}>
+                    <summary>Also send to a channel or username{lines(tgExtra).length ? ` (${lines(tgExtra).length})` : ""}</summary>
+                    <label className={styles.fieldLabel} htmlFor="omni-tg-extra">Other channels or usernames</label>
+                    <textarea
+                      id="omni-tg-extra"
+                      className={styles.smallTextarea}
+                      value={tgExtra}
+                      onChange={(event) => setTgExtra(event.target.value)}
+                      placeholder="@yourchannel, @username or +15551234567 — one per line"
+                      rows={3}
+                      disabled={sending}
+                    />
+                    <p className={styles.hint}>The sending account must be allowed to post in any channel you add.</p>
+                  </details>
                   <ResultLine result={results.telegram} />
                 </div>
               )}

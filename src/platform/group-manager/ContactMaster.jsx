@@ -90,8 +90,9 @@ export default function ContactMaster({ contacts, workspaceName, onChanged, disa
   const [error, setError] = useState("");
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    if (!needle) return contacts;
-    return contacts.filter((contact) => [contact.name, ...CONTACT_FIELDS.map((field) => contact[field.key])].some((value) => String(value || "").toLowerCase().includes(needle)));
+    const sorted = [...contacts].sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, { sensitivity: "base" }));
+    if (!needle) return sorted;
+    return sorted.filter((contact) => [contact.name, ...CONTACT_FIELDS.map((field) => contact[field.key])].some((value) => String(value || "").toLowerCase().includes(needle)));
   }, [contacts, query]);
 
   const remove = async (contact) => {
@@ -119,7 +120,7 @@ export default function ContactMaster({ contacts, workspaceName, onChanged, disa
         </div>
         <button type="button" className={styles.primarySmall} disabled={disabled} onClick={() => setEditing({})}><Plus size={15} /> Add contact</button>
       </header>
-      <p className={styles.muted}>Each person once, with their number or ID in every app. Saved on AgenticThat for your whole workspace.</p>
+      {!standalone && <p className={styles.muted}>Each person once, with their number or ID in every app. Saved on AgenticThat for your whole workspace.</p>}
 
       {editing && <ContactForm initial={editing.id ? editing : null} onSaved={saved} onCancel={() => setEditing(null)} />}
       {error && <p className={styles.error} role="alert">{error}</p>}

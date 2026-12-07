@@ -127,7 +127,7 @@ export default function WorkspaceTeam({ initialData, currentUserId, superAdmins 
           <ol>
             <li><span><Mail size={21} strokeWidth={1.9} /></span><div><strong>Enter their work email</strong><small>We create a private invitation for this workspace.</small></div></li>
             <li><span><ListChecks size={21} strokeWidth={1.9} /></span><div><strong>Choose what they do</strong><small>Combine roles when one person has more than one responsibility.</small></div></li>
-            <li><span><Link2 size={21} strokeWidth={1.9} /></span><div><strong>Share the secure link</strong><small>They create their password and join your existing workspace.</small></div></li>
+            <li><span><Link2 size={21} strokeWidth={1.9} /></span><div><strong>They get an email</strong><small>They open the secure link, create their password and join your workspace.</small></div></li>
           </ol>
           <footer><Check size={15} />You can change roles or suspend access at any time.</footer>
         </section>
