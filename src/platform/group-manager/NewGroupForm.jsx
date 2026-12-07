@@ -1,10 +1,23 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Loader2, Search, X } from "lucide-react";
-import AppLogo, { APPS, MESSAGING_APPS, SOCIAL_APPS, contactIdentity } from "./AppLogo";
+import { AlertTriangle, Check, Loader2, Search, X } from "lucide-react";
+import AppLogo, { APPS, MESSAGING_APPS, contactIdentity } from "./AppLogo";
 import { ContactApps } from "./ContactMaster";
 import styles from "./group-manager.module.css";
+
+/** What each app makes, and how people get in: the apps differ, so the form says so. */
+const APP_NOTES = {
+  whatsapp: "A WhatsApp group. People are added directly; anyone whose privacy settings don't allow it gets the invite link.",
+  telegram: "A Telegram group. People are added directly; anyone whose privacy settings don't allow it gets the invite link.",
+  discord: "A private channel in your server. People already in the server get access; anyone else gets the server's invite link and is added when they join.",
+  messenger: "A Messenger group chat, started with the first 2 people; the rest are added one by one.",
+  instagram: "An Instagram group chat, started with the first 2 people; the rest are added one by one.",
+  x: "An X group chat. X only lets you add people who follow you.",
+};
+/** The fewest people with a saved ID that each app needs to make the group. */
+const MIN_PEOPLE = { messenger: 2, instagram: 2, x: 1 };
+const ID_NAMES = { messenger: "a Facebook profile", instagram: "an Instagram username", x: "an X username" };
 
 /** Choose people from Contact Master. */
 export function ContactPicker({ contacts, selected, onChange, apps = [], exclude = [] }) {
@@ -50,6 +63,8 @@ export default function NewGroupForm({ contacts, connections, onCreate, onCreate
   const [guildId, setGuildId] = useState(discord?.guilds?.[0]?.id || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const byId = new Map(contacts.map((contact) => [contact.id, contact]));
+  const short = apps.filter((app) => MIN_PEOPLE[app] && members.filter((id) => contactIdentity(byId.get(id), app)).length < MIN_PEOPLE[app]);
 
   const toggleApp = (app) => setApps((current) => (current.includes(app) ? current.filter((entry) => entry !== app) : [...current, app]));
 
@@ -86,7 +101,6 @@ export default function NewGroupForm({ contacts, connections, onCreate, onCreate
 
       <fieldset className={styles.appChoice}>
         <legend>Create it in</legend>
-        <p className={styles.formSection}>Messaging</p>
         <div className={styles.appTiles}>
           {MESSAGING_APPS.map((app) => {
             const ready = connected(app);
@@ -100,16 +114,12 @@ export default function NewGroupForm({ contacts, connections, onCreate, onCreate
             );
           })}
         </div>
-        <p className={styles.formSection}>Posting</p>
-        <div className={styles.appTiles}>
-          {SOCIAL_APPS.map((app) => (
-            <span key={app} className={`${styles.appTile} ${styles.appTileSoon}`} title="Coming later">
-              <AppLogo app={app} size={22} />
-              <strong>{APPS[app].label}</strong>
-              <small>Coming later</small>
-            </span>
-          ))}
-        </div>
+        {apps.length > 0 && (
+          <ul className={styles.appNotes} aria-label="What happens in each app">
+            {apps.map((app) => <li key={app}><AppLogo app={app} size={15} /><span>{APP_NOTES[app]}</span></li>)}
+          </ul>
+        )}
+        <p className={styles.faint}>Reddit, LinkedIn and Facebook groups are coming later.</p>
       </fieldset>
 
       {apps.includes("discord") && (
@@ -126,6 +136,12 @@ export default function NewGroupForm({ contacts, connections, onCreate, onCreate
         <span>Members</span>
         <ContactPicker contacts={contacts} selected={members} onChange={setMembers} apps={apps} />
       </div>
+
+      {short.map((app) => (
+        <p key={app} className={styles.notice}>
+          <AlertTriangle size={15} /> {APPS[app].label} needs at least {MIN_PEOPLE[app]} {MIN_PEOPLE[app] > 1 ? "people" : "person"} with {ID_NAMES[app]} saved in Contact Master to make the group.
+        </p>
+      ))}
 
       <div className={styles.formActions}>
         {onCancel && <button type="button" className={styles.secondary} onClick={onCancel}>Cancel</button>}

@@ -125,7 +125,9 @@
 .appTileOn { border-color: var(--app); background: color-mix(in srgb, var(--app) 7%, #fff); box-shadow: 0 0 0 1px var(--app) inset; }
 .appTile:has(input:focus-visible) { outline: 2px solid var(--gm-gold); outline-offset: 2px; }
 .appTileOff { opacity: .55; cursor: not-allowed; }
-.appTileSoon { opacity: .5; cursor: default; filter: grayscale(.4); }
+.appNotes { display: grid; gap: 6px; margin: 4px 0 2px; padding: 10px 12px; border-radius: 11px; background: #faf9f6; list-style: none; }
+.appNotes li { display: flex; align-items: flex-start; gap: 8px; color: var(--gm-muted); font-size: 12.5px; line-height: 1.5; }
+.appNotes img { flex: 0 0 auto; margin-top: 2px; }
 
 .picker { display: grid; gap: 8px; }
 .picker ul { display: grid; gap: 4px; max-height: 300px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
@@ -146,9 +148,8 @@
 .groupActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .addPeople { display: grid; gap: 10px; padding: 14px; border: 1px solid #f1dc97; border-radius: 14px; background: var(--gm-tint); }
 .rowTitle { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; font-size: 13px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--gm-muted); }
-.soonTag { padding: 2px 8px; border-radius: 999px; background: #f5f3ee; color: var(--gm-faint); font-size: 11px; letter-spacing: .04em; }
 
-.appCards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.appCards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
 .appCard { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 2px solid color-mix(in srgb, var(--app) 55%, #fff); border-radius: 16px; background: linear-gradient(180deg, color-mix(in srgb, var(--app) 6%, #fff) 0%, #fff 70px); }
 .appCard[data-state="failed"] { border-color: #f3c6c1; }
 .appCard header { display: flex; align-items: center; gap: 10px; }
@@ -188,8 +189,6 @@
 .sentState[data-state="sent"] { background: #e3f4ec; color: var(--gm-pass); }
 .sentState[data-state="failed"] { background: #fdecea; color: var(--gm-fail); }
 
-.socialRow { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.socialCard { display: flex; align-items: center; gap: 8px; padding: 12px; border: 1.5px dashed var(--gm-line-strong); border-radius: 12px; color: var(--gm-muted); font-size: 13px; font-weight: 650; opacity: .7; }
 
 /* ---- Contact Master ---- */
 .contactMaster { position: sticky; top: 16px; display: grid; gap: 12px; border: 2px solid var(--gm-ink); }
@@ -231,7 +230,8 @@
 .qrBox { display: grid; justify-items: center; gap: 12px; }
 .qrBox img { padding: 10px; border: 1px solid var(--gm-line); border-radius: 14px; background: #fff; }
 .steps { display: grid; gap: 6px; margin: 0; padding-left: 20px; color: var(--gm-muted); font-size: 14px; line-height: 1.5; }
-.steps a { color: var(--gm-accent); font-weight: 700; }
+.steps a { color: var(--gm-accent); font-weight: 700; white-space: nowrap; }
+.steps a svg { display: inline; vertical-align: -1px; }
 .serverList { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--gm-line); border-radius: 12px; font-size: 14px; }
 .serverList > span { padding: 6px 9px; border-radius: 8px; background: #f5f3ee; }
 .serverList .linkButton { justify-self: start; }
@@ -252,3 +252,19 @@
 @media (prefers-reduced-motion: reduce) {
   .spin { animation: none; }
 }
+
+/* ---- How it works: three steps, until the first group ---- */
+.howSteps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 22px 0 0; padding: 0; list-style: none; }
+.howSteps li { display: flex; align-items: flex-start; gap: 12px; padding: 16px 18px; border: 1px solid var(--gm-line); border-radius: 16px; background: #fff; }
+.howSteps li[data-state="now"] { border-color: var(--gm-gold); box-shadow: 0 0 0 3px rgba(250, 204, 21, .18); }
+.howSteps li[data-state="done"] { background: #f6fbf8; border-color: #cfe8db; }
+.howSteps li > div { display: grid; gap: 4px; min-width: 0; }
+.howSteps strong { font-size: 15px; }
+.howSteps li > div > span { color: var(--gm-muted); font-size: 13.5px; line-height: 1.5; }
+.howNumber { display: inline-grid; place-items: center; flex: 0 0 auto; width: 28px; height: 28px; border-radius: 999px; background: #f5f3ee; color: var(--gm-muted); font-size: 13px; font-weight: 800; }
+.howSteps li[data-state="now"] .howNumber { background: var(--gm-gold); color: var(--gm-ink); }
+.howSteps li[data-state="done"] .howNumber { background: var(--gm-pass); color: #fff; }
+@media (max-width: 860px) { .howSteps { grid-template-columns: 1fr; } }
+
+/* Section titles in the same weight as the page title. */
+.formHead h2, .groupHead h2, .contactHead h2, .dialogHead h2, .emptyState h2 { font-weight: 760; }

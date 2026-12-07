@@ -199,7 +199,7 @@ export default function ConnectPanel({ app, connection, onClose, onChanged }) {
               </>
             )}
             {app !== "discord" && <p className={styles.muted}>Groups you create here are made in your {label}, and members see them like any group.</p>}
-            {connection?.detail && <p className={styles.notice}>{connection.detail}</p>}
+            {connection?.detail && !waitingForServer && <p className={styles.notice}>{connection.detail}</p>}
             <button type="button" className={styles.dangerLink} disabled={busy} onClick={disconnect}><LogOut size={15} /> Disconnect {label}</button>
           </div>
         )}

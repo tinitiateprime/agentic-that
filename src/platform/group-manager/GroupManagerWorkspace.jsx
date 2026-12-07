@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { CloudOff, Loader2, MonitorDown, Plus, RefreshCw, UsersRound } from "lucide-react";
+import { Check, CloudOff, Loader2, MonitorDown, Plus, RefreshCw, UsersRound } from "lucide-react";
 import AppLogo, { APPS, MESSAGING_APPS } from "./AppLogo";
 import ConnectPanel from "./ConnectPanel";
 import ContactMaster from "./ContactMaster";
@@ -196,7 +196,7 @@ export default function GroupManagerWorkspace({ workspaceName = "", superAdmins 
         <div>
           <span className={styles.eyebrow}><UsersRound size={14} /> Group Manager</span>
           <h1>Your groups, in every app</h1>
-          <p>Create a group once and it&apos;s made in your real WhatsApp, Telegram, Discord, Messenger and Instagram. Add people from Contact Master and they&apos;re added there too; message everyone in one go.</p>
+          <p>Create a group once and it&apos;s made in your real WhatsApp, Telegram, Discord, Messenger, Instagram and X. Add people from Contact Master and they&apos;re added there too; message everyone in one go.</p>
         </div>
       </header>
 
@@ -205,7 +205,7 @@ export default function GroupManagerWorkspace({ workspaceName = "", superAdmins 
           <MonitorDown size={22} />
           <div>
             <strong>Open the AgenticThat Companion to make changes in the apps</strong>
-            <span>Your contacts and groups are saved on AgenticThat. The Companion on this computer holds your WhatsApp, Telegram, Discord, Messenger and Instagram logins and makes the changes there. This page connects as soon as it&apos;s running.</span>
+            <span>Your contacts and groups are saved on AgenticThat. The Companion on this computer holds your WhatsApp, Telegram, Discord, Messenger, Instagram and X logins and makes the changes there. This page connects as soon as it&apos;s running.</span>
           </div>
           <Link className={styles.primary} href="/companion/download">Get the Companion</Link>
         </div>
@@ -223,6 +223,29 @@ export default function GroupManagerWorkspace({ workspaceName = "", superAdmins 
 
       {loadError && <p className={styles.error} role="alert">{loadError}</p>}
       {notice && <p className={styles.notice} role="status"><CloudOff size={15} /> {notice}</p>}
+
+      {data && !groups.length && (() => {
+        // Until the first group: the three steps, in order, each ticked when done.
+        const steps = [
+          { title: "Connect an app", text: online ? "Press Connect on WhatsApp, Telegram or another app below. Once, on this computer." : "Open the AgenticThat Companion, then press Connect on WhatsApp, Telegram or another app.", done: anyConnected },
+          { title: "Add people", text: "Save each person once in Contact Master, with their WhatsApp number, Telegram and other IDs.", done: contacts.length > 0 },
+          { title: "Create a group", text: "Pick the apps and the people. It's made in each app, and everyone is added for you.", done: false },
+        ];
+        const current = steps.findIndex((step) => !step.done);
+        return (
+          <ol className={styles.howSteps} aria-label="How it works">
+            {steps.map((step, index) => (
+              <li key={step.title} data-state={step.done ? "done" : index === current ? "now" : "next"}>
+                <span className={styles.howNumber} aria-hidden="true">{step.done ? <Check size={14} /> : index + 1}</span>
+                <div>
+                  <strong>{step.title}</strong>
+                  <span>{step.text}</span>
+                </div>
+              </li>
+            ))}
+          </ol>
+        );
+      })()}
 
       {data && (
         <>
@@ -267,7 +290,7 @@ export default function GroupManagerWorkspace({ workspaceName = "", superAdmins 
                 <div className={styles.emptyState}>
                   <UsersRound size={30} />
                   <h2>{online ? "Connect an app to start" : "Open the Companion to create groups"}</h2>
-                  <p>{online ? "Connect WhatsApp, Telegram, Discord, Messenger or Instagram above. Then create a group, and it's made in the real app." : "You can add people to Contact Master now. Creating groups in the apps needs the Companion running on this computer."}</p>
+                  <p>{online ? "Connect WhatsApp, Telegram or another app above. Then create a group, and it's made in the real app." : "You can add people to Contact Master now. Creating groups in the apps needs the Companion running on this computer."}</p>
                 </div>
               ) : creating || !groups.length ? (
                 <NewGroupForm

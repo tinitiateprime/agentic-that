@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { AlertTriangle, Check, Info, Link2, Loader2, RotateCcw, Send, Trash2, UserMinus, UserPlus, X } from "lucide-react";
-import AppLogo, { APPS, MESSAGING_APPS, SOCIAL_APPS } from "./AppLogo";
+import AppLogo, { APPS, MESSAGING_APPS } from "./AppLogo";
 import AuditStamp from "../AuditStamp";
 import { ContactPicker } from "./NewGroupForm";
 import styles from "./group-manager.module.css";
@@ -195,16 +195,7 @@ export default function GroupDetail({ group, contacts, actions, onChanged, onDel
         </ol>
       )}
 
-      <h3 className={styles.rowTitle}>Posting <span className={styles.soonTag}>Coming later</span></h3>
-      <div className={styles.socialRow}>
-        {SOCIAL_APPS.map((app) => (
-          <div key={app} className={styles.socialCard}>
-            <AppLogo app={app} size={20} />
-            <span>{APPS[app].label}</span>
-          </div>
-        ))}
-      </div>
-      <p className={styles.faint}><Info size={12} /> Social IDs you save in Contact Master will be used when these arrive.</p>
+      <p className={styles.faint}><Info size={12} /> Reddit, LinkedIn and Facebook groups are coming later. Social IDs you save in Contact Master will be used then.</p>
     </section>
   );
 }

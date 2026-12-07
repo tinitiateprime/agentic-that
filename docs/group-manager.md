@@ -4,7 +4,10 @@ Create a group once and it is made in the user's real WhatsApp, Telegram, Discor
 **Contact Master** with their number or ID for every app; adding a contact to a group adds them in each app, and a
 message is sent to every app the group is in.
 
-Page: `/group-manager` (open to every signed-in user with a workspace). Data: the platform PostgreSQL database
+Page: `/group-manager` (open to every signed-in user with a workspace). Until the first group exists, the page shows
+three steps (Connect an app, Add people, Create a group), each ticked when done. The New group form says in one line
+per chosen app what it will make and how people get in, and warns before creating when Messenger or Instagram has fewer
+than 2 chosen people with their ID saved (X: fewer than 1). Data: the platform PostgreSQL database
 (Hetzner). App work: the AgenticThat Companion on the user's computer.
 
 ## How it works
@@ -106,7 +109,7 @@ Group Manager page.
 
 ## Posting apps (later)
 
-Reddit communities, LinkedIn groups and Facebook groups are shown as "Coming later".
+Reddit communities, LinkedIn groups and Facebook groups are mentioned in one line as coming later (no tiles).
 Contact Master already stores each contact's Instagram, Facebook, X, Reddit and LinkedIn IDs for them.
 
 ## Code
