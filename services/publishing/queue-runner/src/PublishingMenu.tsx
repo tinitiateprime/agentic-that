@@ -22,7 +22,7 @@ type Props = {
 export default function PublishingMenu({ active, onNavigate, reviewCount = 0, schedulingEnabled = true, showWorkboard = true }: Props) {
   const go = (view: Exclude<PublishingView, 'ai'>) => {
     if (onNavigate) onNavigate(view);
-    else window.location.href = `/publishing#${view}`;
+    else window.location.href = `/publishing/post#${view}`;
   };
   const item = (view: PublishingView) => (active === view ? `${styles.item} ${styles.active}` : styles.item);
   return (

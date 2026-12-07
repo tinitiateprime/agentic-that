@@ -247,9 +247,9 @@ export default function PostPanel({ token, media, aiResult, fallbackText, onClos
                 );
               })}
             </ul>
-            <p className={styles.muted}>Failed posts can be fixed and retried in <Link href="/publishing#operations">Publishing → Review</Link>, where every post is kept.</p>
+            <p className={styles.muted}>Failed posts can be fixed and retried in <Link href="/publishing/post#operations">Publishing → Review</Link>, where every post is kept.</p>
             <div className={styles.postActions}>
-              <Link className={styles.secondaryButton} href="/publishing#operations"><ExternalLink size={15} /> Open Review</Link>
+              <Link className={styles.secondaryButton} href="/publishing/post#operations"><ExternalLink size={15} /> Open Review</Link>
               <button type="button" className={styles.primaryButtonSmall} onClick={onClose}>Done</button>
             </div>
           </div>

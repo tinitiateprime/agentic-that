@@ -29,14 +29,17 @@ const sections = [
       { id: "telegram", label: "Telegram", description: "Chats, groups, channels", href: "/console", icon: MessageCircle },
     ],
   },
-  // Publishing: writing posts (yourself or with AI), posting and scheduling, or from a Google Sheet.
+  // Publishing: one click opens its start page (upload and post, or a Google
+  // Sheet); its pages show under it while you're in them.
   {
     id: "publish",
     label: "Publishing",
     icon: SquarePen,
+    href: "/publishing",
+    direct: true,
     notPersonaOnly: true,
     children: [
-      { id: "publishing", label: "Posts", description: "Write, post and schedule", href: "/publishing", icon: SquarePen },
+      { id: "publishing", label: "Upload and post", description: "Write, post and schedule", href: "/publishing/post", icon: SquarePen },
       { id: "publishing-sheet", label: "Google Sheet", description: "Schedule posts from a sheet", href: "/publishing/sheet", icon: FileSpreadsheet, capability: "publishing.view" },
     ],
   },
@@ -113,7 +116,8 @@ export default function ProductShell({ user, active = "apps", companionBridge, e
       ? "/config-manager?service=messaging"
       : "/config-manager?service=publishing";
     // Without posting access, Publishing opens Create with AI.
-    if (item.id === "publishing") return capabilities.includes("publishing.view") ? "/publishing" : "/publishing/ai";
+    if (item.id === "publish") return capabilities.includes("publishing.view") ? "/publishing" : "/publishing/ai";
+    if (item.id === "publishing") return capabilities.includes("publishing.view") ? "/publishing/post" : "/publishing/ai";
     if (item.id === "content") return capabilities.includes("messaging.view")
       ? "/content-manager?service=messaging"
       : "/content-manager?service=publishing";
@@ -235,7 +239,7 @@ export default function ProductShell({ user, active = "apps", companionBridge, e
               const inlineOpen = open || isActive;
               return (
                 <div key={section.id}>
-                  {section.children ? (
+                  {section.children && !section.direct ? (
                     <button type="button" className={className} aria-expanded={open} aria-current={isActive ? "page" : undefined} onClick={() => setPreviewId(open ? null : section.id)}>
                       <Icon size={21} /><span>{section.label}</span>
                     </button>

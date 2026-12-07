@@ -513,7 +513,7 @@ function PostDrawer({ post, name, colour, canEdit, busy, today, self = false, on
           {post.link && <a className={base.secondary} href={post.link} target="_blank" rel="noreferrer"><ExternalLink size={15} />Open the post</a>}
           {post.source === "persona" && onOpenPeople
             ? <button type="button" className={base.secondary} onClick={onOpenPeople}>Change it in People</button>
-            : (!self || post.source === "persona") && <a className={base.secondary} href={post.source === "persona" ? "/personas/manage" : "/publishing#schedule"}>
+            : (!self || post.source === "persona") && <a className={base.secondary} href={post.source === "persona" ? "/personas/manage" : "/publishing/post#schedule"}>
               {post.source === "persona" ? (self ? "Change it in My posts" : "Change it in Manage personas") : "Change it in Publishing"}
             </a>}
         </div>

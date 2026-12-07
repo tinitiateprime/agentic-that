@@ -22,15 +22,16 @@
 .shell, .shell * { box-sizing: border-box; }
 .shell button, .shell input { font: inherit; }
 
+.header { display: flex; align-items: center; gap: 16px; }
+.logo { display: grid; flex: none; width: 64px; height: 64px; place-items: center; border-radius: 18px; background: #e8f5ee; }
 .header p { margin: 0; color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; }
-.header h1 { margin: 6px 0 0; font-size: clamp(28px, 3.6vw, 38px); font-weight: 680; letter-spacing: -.035em; line-height: 1.08; }
-.header span { display: block; max-width: 760px; margin-top: 10px; color: var(--muted); font-size: 15px; line-height: 1.6; }
+.header h1 { margin: 4px 0 0; font-size: clamp(26px, 3.4vw, 34px); font-weight: 680; letter-spacing: -.035em; line-height: 1.08; }
+.header span { display: block; max-width: 680px; margin-top: 6px; color: var(--muted); font-size: 15px; line-height: 1.5; }
 
 .card { display: grid; gap: 12px; padding: 20px; border: 1px solid var(--line); border-radius: 16px; background: #fff; box-shadow: 0 6px 18px rgba(17, 24, 39, .04); }
 .card h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 19px; letter-spacing: -.02em; }
 .card h3 { margin: 0 0 8px; font-size: 14px; }
-.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-@media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+.card.attention { border-color: #f0d48a; background: #fffaeb; }
 
 .muted { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
 .muted code { padding: 1px 5px; border-radius: 5px; background: #eef0f4; font-size: 12.5px; }
@@ -41,8 +42,8 @@
   display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 38px; padding: 0 14px;
   border-radius: 10px; font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap; text-decoration: none;
 }
-.primary { border: 1px solid #b07a06; background: linear-gradient(135deg, #facc15, #e3a90c); color: #1c1403; }
-.secondary { border: 1px solid #d2d7e0; background: #fff; color: var(--ink); }
+.primary, .shell a.primary { border: 1px solid #b07a06; background: linear-gradient(135deg, #facc15, #e3a90c); color: #1c1403; }
+.secondary, .shell a.secondary { border: 1px solid #d2d7e0; background: #fff; color: var(--ink); }
 .ghost { justify-self: start; border: 1px solid transparent; background: transparent; color: var(--muted); padding: 0 8px; }
 .primary:disabled, .secondary:disabled, .ghost:disabled { opacity: .55; cursor: not-allowed; }
 .secondary:hover:not(:disabled), .ghost:hover:not(:disabled) { background: var(--soft); color: var(--ink); }
@@ -53,16 +54,20 @@
 .note.warn { background: var(--warn-soft); color: var(--warn); }
 .note .secondary { margin-left: auto; min-height: 32px; }
 
-.steps { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; counter-reset: step; }
-.steps li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0 14px 44px; border-bottom: 1px solid var(--line); position: relative; counter-increment: step; color: var(--faint); }
-.steps li:last-child { border-bottom: 0; }
-.steps li::before { content: counter(step); position: absolute; left: 0; top: 14px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #eef0f4; color: var(--muted); font-weight: 800; font-size: 13px; }
-.steps li div { display: grid; gap: 3px; max-width: 640px; }
-.steps li strong { color: var(--muted); font-size: 15px; }
-.steps li small { font-size: 13px; line-height: 1.5; }
-.steps li.current strong { color: var(--ink); }
-.steps li.current::before { background: linear-gradient(135deg, #facc15, #e3a90c); color: #1c1403; }
-.steps li.done::before { content: "✓"; background: var(--good-soft); color: var(--good); }
+/* First time: three steps side by side; the current one is gold. */
+.stepper { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+@media (max-width: 860px) { .stepper { grid-template-columns: 1fr; } }
+.stepper li { display: grid; align-content: start; justify-items: start; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); color: var(--faint); }
+.stepper li i { display: grid; width: 30px; height: 30px; place-items: center; border-radius: 50%; background: #eef0f4; color: var(--muted); font-style: normal; font-weight: 800; font-size: 13px; }
+.stepper li strong { color: var(--muted); font-size: 15px; }
+.stepper li small { font-size: 13px; line-height: 1.5; }
+.stepper li .primary { margin-top: 6px; }
+.stepper li.current { border-color: rgba(190, 139, 14, .45); background: #fff; box-shadow: 0 8px 22px rgba(165, 111, 5, .08); }
+.stepper li.current i { background: linear-gradient(135deg, #facc15, #e3a90c); color: #1c1403; }
+.stepper li.current strong { color: var(--ink); }
+.stepper li.done i { background: var(--good-soft); color: var(--good); }
+.stepper li.done strong { color: var(--ink); }
+.privacy { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: 13px; }
 
 .sheetHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .sheetHead small { display: block; margin-top: 4px; color: var(--faint); font-size: 12.5px; }
@@ -79,6 +84,37 @@
 .problems ul { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .problems li { display: flex; gap: 10px; padding: 9px 12px; border-radius: 10px; background: var(--bad-soft); color: #7a1d14; font-size: 13.5px; line-height: 1.45; }
 .problems li span { flex: none; min-width: 58px; font-weight: 800; }
+
+/* Add a post in 4 steps, and an example row of the sheet. */
+.guide { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; padding: 0; list-style: none; }
+@media (max-width: 960px) { .guide { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .guide { grid-template-columns: 1fr; } }
+.guide li { display: flex; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--soft); }
+.guide li > i { display: grid; flex: none; width: 28px; height: 28px; place-items: center; border-radius: 50%; background: linear-gradient(135deg, #facc15, #e3a90c); color: #1c1403; font-style: normal; font-weight: 800; font-size: 13px; }
+.guide li > div { display: grid; align-content: start; gap: 6px; }
+.guide li strong { font-size: 14.5px; }
+.guide li small { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.guide .actions { margin-top: 4px; }
+.guide .actions button { white-space: normal; text-align: left; }
+
+.sample { display: grid; gap: 6px; overflow-x: auto; }
+.sample table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px; }
+.sample th { padding: 7px 10px; border: 1px solid #d7dce3; background: #eef3f0; color: #2f3b36; font-weight: 750; text-align: left; white-space: nowrap; }
+.sample td { padding: 8px 10px; border: 1px solid #d7dce3; background: #fff; white-space: nowrap; }
+.sample td svg { display: inline-block; margin-left: 6px; vertical-align: -2px; color: #0f7a4f; }
+.sample td.pick { background: #f3faf6; }
+.sample td.wide { width: 30%; color: var(--muted); }
+.sample td.status { background: #e8f0fe; color: #1a56c4; font-weight: 700; }
+.tickBox { display: inline-grid; width: 18px; height: 18px; place-items: center; border-radius: 4px; background: #0f9d58; color: #fff; font-size: 12px; font-weight: 800; }
+.sample > small { display: flex; align-items: center; gap: 4px; color: var(--faint); font-size: 12px; }
+.sample > small svg { color: #0f7a4f; }
+
+/* Everything else, folded away. */
+.more { border: 1px solid var(--line); border-radius: 16px; background: #fff; }
+.more > summary { padding: 16px 20px; color: var(--ink); font-size: 15px; font-weight: 700; cursor: pointer; }
+.moreBody { display: grid; gap: 18px; padding: 0 20px 20px; }
+.moreItem { display: grid; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.moreItem h3 { margin: 0; font-size: 14.5px; }
 
 .how { display: grid; gap: 8px; margin: 0; padding-left: 18px; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
 .how strong { color: var(--ink); }

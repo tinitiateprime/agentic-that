@@ -1826,7 +1826,7 @@ function Workboard({
     document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  // Arriving from another Publishing page (e.g. /publishing#schedule): open that part.
+  // Arriving from another Publishing page (e.g. /publishing/post#schedule): open that part.
   useEffect(() => {
     const target = window.location.hash.replace('#', '');
     if (!['overview', 'operations', 'schedule'].includes(target)) return;

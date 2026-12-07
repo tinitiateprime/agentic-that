@@ -3657,6 +3657,73 @@
   min-width: 0;
 }
 
+/* "Let AI write it": a slim yellow banner above the composer. */
+.publish-queue-runner .publishing-ai-shortcut {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 14px;
+  padding: 12px 16px;
+  border: 1px solid #F1DE9A;
+  border-radius: 8px;
+  background: #FFFBEA;
+  color: #17202A;
+  text-decoration: none;
+}
+
+.publish-queue-runner .publishing-ai-shortcut:hover {
+  border-color: #E5C34F;
+}
+
+.publish-queue-runner .publishing-ai-shortcut > span:first-child {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 8px;
+  background: #F5C518;
+  color: #17202A;
+}
+
+.publish-queue-runner .publishing-ai-shortcut > span:nth-child(2) {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.publish-queue-runner .publishing-ai-shortcut strong {
+  font-size: 14px;
+}
+
+.publish-queue-runner .publishing-ai-shortcut small {
+  color: #65737D;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.publish-queue-runner .publishing-ai-shortcut em {
+  padding: 8px 13px;
+  border-radius: 8px;
+  background: #17202A;
+  color: #FFFFFF;
+  font-size: 13px;
+  font-style: normal;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .publish-queue-runner .publishing-ai-shortcut {
+    grid-template-columns: 38px minmax(0, 1fr);
+  }
+
+  .publish-queue-runner .publishing-ai-shortcut em {
+    grid-column: 1 / -1;
+    text-align: center;
+  }
+}
+
 .publish-queue-runner .dashboard-side-stack {
   min-width: 0;
   display: grid;

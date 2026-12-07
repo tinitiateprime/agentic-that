@@ -1,13 +1,14 @@
 "use client";
 
 // Publishing → Google Sheet. Three steps the first time (connect Google, make
-// the sheet, fill it), then one page that says what the last check did and
-// what needs fixing. Checks run on opening this page, on Check now, and every
+// the sheet, fill it), then one page: the sheet and what its last check did,
+// how to add a post, and everything else under More options. Checks run on opening this page, on Check now, and every
 // few minutes while the desktop helper is on.
 
-import { AlertTriangle, CheckCircle2, ExternalLink, FileSpreadsheet, FolderOpen, ImagePlus, Loader2, RefreshCw, Upload, Unplug } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, ExternalLink, FileSpreadsheet, FolderOpen, Loader2, RefreshCw, ShieldCheck, Upload, Unplug } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { uploadStagedMedia } from "../personas/persona-upload";
+import GoogleSheetsLogo from "./GoogleSheetsLogo";
 import styles from "./sheet.module.css";
 
 const API = "/api/publishing-sheet";
@@ -273,13 +274,23 @@ export default function SheetWorkspace({ canEdit }) {
 
   const { google, sheet, lastCheck } = overview;
   const step = !google ? 1 : !sheet ? 2 : 3;
+  const timeZone = lastCheck?.timeZone || sheet?.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const mine = overview.myDrive;
+  // Someone whose own Google account can't open the sheet yet sees that first.
+  const needsDriveAccount = Boolean(mine) && mine.access !== "shared" && mine.access !== "owner";
+  const saveDriveEmail = (email, userId) => run("drive", async () => {
+    setOverview(await request("/drive-email", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, userId }) }));
+  });
 
   return (
     <div className={styles.shell}>
       <header className={styles.header}>
-        <p>Publishing</p>
-        <h1>Post from a Google Sheet</h1>
-        <span>Plan your posts in a Google Sheet: date, time, app, account, text and a photo or video. Tick Ready and AgenticThat schedules the post on that account, then writes its status and link back into the sheet.</span>
+        <span className={styles.logo}><GoogleSheetsLogo size={40} /></span>
+        <div>
+          <p>Publishing</p>
+          <h1>Post from a Google Sheet</h1>
+          <span>Write your posts in a sheet and tick Ready. AgenticThat posts each one on time and writes back how it went.</span>
+        </div>
       </header>
 
       {note && <p className={`${styles.note} ${styles[note.tone]}`}>{note.tone === "good" ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />} {note.text}</p>}
@@ -294,21 +305,20 @@ export default function SheetWorkspace({ canEdit }) {
 
       {overview.configured && step < 3 && (
         <section className={styles.card}>
-          <ol className={styles.steps}>
+          <h2>Set it up once</h2>
+          <ol className={styles.stepper}>
             <li className={step === 1 ? styles.current : styles.done}>
-              <div>
-                <strong>Connect Google</strong>
-                <small>{google ? `Connected as ${google.email}` : "AgenticThat only sees the sheet and folder it makes for you, and files you allow. Never the rest of your Drive."}</small>
-              </div>
+              <i>{step > 1 ? <CheckCircle2 size={18} /> : 1}</i>
+              <strong>Connect Google</strong>
+              <small>{google ? `Connected as ${google.email}` : "Sign in with the Google account your company uses."}</small>
               {step === 1 && (canEdit
-                ? <a className={styles.primary} href={`${API}/connect`} target="_top" onClick={connectGoogle}><FileSpreadsheet size={16} /> Connect Google</a>
+                ? <a className={styles.primary} href={`${API}/connect`} target="_top" onClick={connectGoogle}><GoogleSheetsLogo size={18} /> Connect Google</a>
                 : <small className={styles.muted}>Ask someone who can schedule posts to connect it.</small>)}
             </li>
             <li className={step === 2 ? styles.current : ""}>
-              <div>
-                <strong>Make my posting sheet</strong>
-                <small>A sheet with the right columns and dropdowns of your accounts, and a Media folder beside it. Times are in your time zone ({Intl.DateTimeFormat().resolvedOptions().timeZone}).</small>
-              </div>
+              <i>2</i>
+              <strong>Make your posting sheet</strong>
+              <small>One click. You get the sheet, with dropdowns of your accounts, and a Media folder for photos and videos.</small>
               {step === 2 && canEdit && (
                 <button type="button" className={styles.primary} onClick={makeSheet} disabled={Boolean(busy)}>
                   {busy === "create" ? <Loader2 className={styles.spin} size={16} /> : <FileSpreadsheet size={16} />} Make my posting sheet
@@ -316,12 +326,12 @@ export default function SheetWorkspace({ canEdit }) {
               )}
             </li>
             <li>
-              <div>
-                <strong>Fill it and tick Ready</strong>
-                <small>One row a post. AgenticThat schedules each Ready row and fills in Status and Post link.</small>
-              </div>
+              <i>3</i>
+              <strong>Add posts, tick Ready</strong>
+              <small>One row is one post. Each Ready row posts at its date and time.</small>
             </li>
           </ol>
+          <p className={styles.privacy}><ShieldCheck size={15} /> AgenticThat only sees the sheet and folder it makes for you, and files you allow. Never the rest of your Drive.</p>
           {google && canEdit && <button type="button" className={styles.ghost} onClick={disconnect} disabled={Boolean(busy)}><Unplug size={15} /> Disconnect Google</button>}
         </section>
       )}
@@ -334,45 +344,39 @@ export default function SheetWorkspace({ canEdit }) {
               {canEdit && <a className={styles.secondary} href={`${API}/connect`} target="_top" onClick={connectGoogle}>Connect Google again</a>}
             </p>
           )}
+          {overview.sharing?.problem && (
+            <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> Couldn&rsquo;t update who can open the folder in Google Drive: {overview.sharing.problem} It&rsquo;s tried again each time this page opens.</p>
+          )}
+          {needsDriveAccount && (
+            <section className={`${styles.card} ${styles.attention}`}>
+              <h2>Which Google account do you use?</h2>
+              <p className={styles.muted}>Enter it once and the sheet and Media folder open for you. Any Google login works (Gmail is fine).</p>
+              <DriveEmailForm value={mine.email} busy={busy} label="Your Google account for Drive" onSave={(email) => saveDriveEmail(email)} />
+              {mine.email && <small className={styles.muted}>{mine.email}: {ACCESS_TEXT[mine.access] || ACCESS_TEXT.waiting}</small>}
+            </section>
+          )}
+
           <section className={styles.card}>
             <div className={styles.sheetHead}>
               <div>
-                <h2><FileSpreadsheet size={20} /> {sheet.title}</h2>
+                <h2><GoogleSheetsLogo size={22} /> {sheet.title}</h2>
                 <small>
                   {overview.checking || busy === "check" ? "Checking now…" : `Checked ${ago(lastCheck?.at)}`}
-                  {" · "}{overview.live ? "updates as soon as the sheet changes" : `checks every ${overview.autoCheckMinutes === 1 ? "minute" : `${overview.autoCheckMinutes} minutes`} while the desktop helper is on`} · times in {lastCheck?.timeZone || sheet.timeZone}
+                  {" · "}times in {timeZone}
                 </small>
               </div>
               <div className={styles.actions}>
                 <a className={styles.primary} href={sheet.url} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Open sheet</a>
-                {overview.myDrive?.mine && <a className={styles.secondary} href={overview.myDrive.mine} target="_blank" rel="noreferrer"><FolderOpen size={16} /> My folder</a>}
-                {overview.myDrive?.company && <a className={styles.secondary} href={overview.myDrive.company} target="_blank" rel="noreferrer"><FolderOpen size={16} /> Company folder</a>}
                 <a className={styles.secondary} href={sheet.mediaFolderUrl} target="_blank" rel="noreferrer"><FolderOpen size={16} /> Media folder</a>
-                <button type="button" className={styles.secondary} onClick={() => check()} disabled={Boolean(busy) || overview.checking}>
+                <button type="button" className={styles.secondary} onClick={() => check()} disabled={Boolean(busy) || overview.checking} title="Check the sheet now">
                   <RefreshCw size={16} className={busy === "check" ? styles.spin : ""} /> Check now
                 </button>
               </div>
             </div>
 
-            <DriveAccess
-              overview={overview}
-              busy={busy}
-              onSave={(email, userId) => run("drive", async () => {
-                setOverview(await request("/drive-email", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, userId }) }));
-              })}
-            />
             {lastCheck?.ok === false && <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> {lastCheck.error}</p>}
             {lastCheck?.warning && <p className={`${styles.note} ${styles.warn}`}><AlertTriangle size={16} /> {lastCheck.warning}</p>}
-            {lastCheck?.counts ? <Counts counts={lastCheck.counts} /> : <p className={styles.muted}>No posts yet. Open the sheet, add a row and tick Ready.</p>}
-            {lastCheck?.changes && (lastCheck.changes.scheduled + lastCheck.changes.changed + lastCheck.changes.cancelled > 0) && (
-              <p className={styles.muted}>
-                Last check: {[
-                  lastCheck.changes.scheduled && `${lastCheck.changes.scheduled} scheduled`,
-                  lastCheck.changes.changed && `${lastCheck.changes.changed} changed`,
-                  lastCheck.changes.cancelled && `${lastCheck.changes.cancelled} cancelled`,
-                ].filter(Boolean).join(", ")}.
-              </p>
-            )}
+            {lastCheck?.counts ? <Counts counts={lastCheck.counts} /> : <p className={styles.muted}>No posts yet. Follow the steps below to add your first one.</p>}
             {mediaWaiting > 0 && <p className={`${styles.note} ${styles.warn}`}><Loader2 className={styles.spin} size={16} /> Copying {mediaWaiting} photo{mediaWaiting === 1 ? "" : "s"} or video{mediaWaiting === 1 ? "" : "s"} from Drive. Big videos take a few checks.</p>}
 
             {lastCheck?.problems?.length > 0 && (
@@ -387,62 +391,136 @@ export default function SheetWorkspace({ canEdit }) {
             )}
           </section>
 
-          <div className={styles.grid}>
-            <section className={styles.card}>
-              <h2><ImagePlus size={18} /> Photos and videos</h2>
-              <p className={styles.muted}>Put each file in the Media folder or in My folder and write its full name (like <code>menu.jpg</code>) in the row's Media column, or pick it from the Media dropdown.</p>
-              {canEdit && (
-                <div className={styles.actions}>
-                  <button type="button" className={styles.secondary} onClick={() => fileInput.current?.click()} disabled={Boolean(busy)}>
-                    {busy === "upload" ? <Loader2 className={styles.spin} size={16} /> : <Upload size={16} />} Upload to the Media folder
-                  </button>
-                  {overview.picker && (
-                    <button type="button" className={styles.secondary} onClick={pick} disabled={Boolean(busy)}>
-                      <CheckCircle2 size={16} /> Allow new files
-                    </button>
-                  )}
-                  <input ref={fileInput} type="file" hidden multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" onChange={(event) => addMedia(event.target.files)} />
-                </div>
-              )}
-              {upload && <p className={styles.muted}>Uploading {upload.name} ({upload.index} of {upload.total})… {upload.percent}%</p>}
-              <small className={styles.muted}>
-                {overview.picker
-                  ? "Added files in Google Drive yourself (in My folder or the Media folder, from your phone, say)? Press Allow new files once and select them, so AgenticThat can open them."
-                  : "Files uploaded here go straight into the Media folder in your Drive."}
-              </small>
-            </section>
-
-            <section className={styles.card}>
-              <h2><FileSpreadsheet size={18} /> Already have an Excel plan?</h2>
-              <p className={styles.muted}>Bring its posts into the sheet. Columns are matched by their headings (Date, Time, App, Account, Caption…). The rows arrive unticked: check them, then tick Ready.</p>
-              {canEdit && (
-                <div className={styles.actions}>
-                  <button type="button" className={styles.secondary} onClick={() => excelInput.current?.click()} disabled={Boolean(busy)}>
-                    {busy === "import" ? <Loader2 className={styles.spin} size={16} /> : <Upload size={16} />} Add posts from Excel or CSV
-                  </button>
-                  <input ref={excelInput} type="file" hidden accept=".xlsx,.csv" onChange={(event) => importExcel(event.target.files?.[0])} />
-                </div>
-              )}
-            </section>
-          </div>
-
           <section className={styles.card}>
-            <h2>How the sheet works</h2>
-            <ul className={styles.how}>
-              <li><strong>One row, one post.</strong> Date (double-click for a calendar), Time, App and Account (dropdowns), Post text. Empty Date and Time posts as soon as possible.</li>
-              <li><strong>Media</strong> is one photo or video: pick it from the dropdown of the Media folder's files. Instagram and YouTube need one. YouTube videos and Reddit posts use Title.</li>
-              <li><strong>Kind</strong> (Brand, Niche or Personal) is optional and sorts the post on the Personas content calendar.</li>
-              <li><strong>Ready</strong> schedules the row. Untick it, or delete the row, to cancel. Edit the row to change the post.</li>
-              <li><strong>Status and Post link</strong> are filled in by AgenticThat: Scheduled, Posted ✓, Failed or Problem, with what to fix. The row turns yellow (waiting), blue (scheduled), green (posted) or red (needs fixing).</li>
-              <li>Posting needs the desktop helper running on a computer, as with every scheduled post.</li>
-            </ul>
-            <div className={styles.footer}>
-              <small className={styles.muted}>Google: {google.email}</small>
-              {canEdit && <button type="button" className={styles.ghost} onClick={disconnect} disabled={Boolean(busy)}><Unplug size={15} /> Disconnect Google</button>}
-            </div>
+            <h2>Add a post in 4 steps</h2>
+            <ol className={styles.guide}>
+              <li>
+                <i>1</i>
+                <div>
+                  <strong>Add your photo or video</strong>
+                  <small>Upload it here, or drop it into the Media folder in Google Drive.</small>
+                  {canEdit && (
+                    <div className={styles.actions}>
+                      <button type="button" className={styles.secondary} onClick={() => fileInput.current?.click()} disabled={Boolean(busy)}>
+                        {busy === "upload" ? <Loader2 className={styles.spin} size={16} /> : <Upload size={16} />} Upload photo or video
+                      </button>
+                      {overview.picker && (
+                        <button type="button" className={styles.ghost} onClick={pick} disabled={Boolean(busy)} title="Added files in Drive yourself? Select them once so AgenticThat can open them.">
+                          <CheckCircle2 size={15} /> Allow files I added in Drive
+                        </button>
+                      )}
+                      <input ref={fileInput} type="file" hidden multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" onChange={(event) => addMedia(event.target.files)} />
+                    </div>
+                  )}
+                  {upload && <small className={styles.muted}>Uploading {upload.name} ({upload.index} of {upload.total})… {upload.percent}%</small>}
+                </div>
+              </li>
+              <li>
+                <i>2</i>
+                <div>
+                  <strong>Open the sheet and fill a row</strong>
+                  <small>Date, Time and Post text. Leave Date and Time empty to post as soon as possible.</small>
+                </div>
+              </li>
+              <li>
+                <i>3</i>
+                <div>
+                  <strong>Pick from the dropdowns</strong>
+                  <small>App, Account, and your photo or video in Media.</small>
+                </div>
+              </li>
+              <li>
+                <i>4</i>
+                <div>
+                  <strong>Tick Ready</strong>
+                  <small>Status turns Scheduled, then Posted ✓ with the post&rsquo;s link.</small>
+                </div>
+              </li>
+            </ol>
+            <SampleRow />
           </section>
+
+          <details className={styles.more}>
+            <summary>More options</summary>
+            <div className={styles.moreBody}>
+              {(mine || overview.driveTeam?.length > 0) && (
+                <div className={styles.moreItem}>
+                  <h3>Google Drive access</h3>
+                  {mine && !needsDriveAccount && (
+                    <>
+                      <p className={styles.muted}>Your Google account opens the sheet, the Media folder and your own folder.</p>
+                      <DriveEmailForm value={mine.email} busy={busy} label="Your Google account for Drive" onSave={(email) => saveDriveEmail(email)} />
+                    </>
+                  )}
+                  <div className={styles.actions}>
+                    {mine?.mine && <a className={styles.secondary} href={mine.mine} target="_blank" rel="noreferrer"><FolderOpen size={16} /> My folder</a>}
+                    {mine?.company && <a className={styles.secondary} href={mine.company} target="_blank" rel="noreferrer"><FolderOpen size={16} /> Company folder</a>}
+                  </div>
+                  <DriveTeam team={overview.driveTeam} busy={busy} onSave={saveDriveEmail} />
+                </div>
+              )}
+              <div className={styles.moreItem}>
+                <h3>Already have an Excel plan?</h3>
+                <p className={styles.muted}>Bring its posts into the sheet. Columns are matched by their headings (Date, Time, App, Account, Caption…). The rows arrive unticked: check them, then tick Ready.</p>
+                {canEdit && (
+                  <div className={styles.actions}>
+                    <button type="button" className={styles.secondary} onClick={() => excelInput.current?.click()} disabled={Boolean(busy)}>
+                      {busy === "import" ? <Loader2 className={styles.spin} size={16} /> : <Upload size={16} />} Add posts from Excel or CSV
+                    </button>
+                    <input ref={excelInput} type="file" hidden accept=".xlsx,.csv" onChange={(event) => importExcel(event.target.files?.[0])} />
+                  </div>
+                )}
+              </div>
+              <div className={styles.moreItem}>
+                <h3>Good to know</h3>
+                <ul className={styles.how}>
+                  <li>Instagram and YouTube need a photo or video. YouTube videos and Reddit posts also use Title.</li>
+                  <li>Untick Ready, or delete the row, to cancel a post. Edit the row to change it.</li>
+                  <li>Rows turn yellow (waiting), blue (scheduled), green (posted) or red (needs fixing, with what to fix in Status).</li>
+                  <li>Kind (Brand, Niche or Personal) is optional and sorts the post on the content calendar.</li>
+                  <li>{overview.live ? "AgenticThat sees changes to the sheet as soon as they're made." : `AgenticThat checks the sheet every ${overview.autoCheckMinutes === 1 ? "minute" : `${overview.autoCheckMinutes} minutes`} while the Companion is on.`} Posting needs the Companion running on a computer.</li>
+                </ul>
+              </div>
+              <div className={styles.footer}>
+                <small className={styles.muted}>Google: {google.email}</small>
+                {canEdit && <button type="button" className={styles.ghost} onClick={disconnect} disabled={Boolean(busy)}><Unplug size={15} /> Disconnect Google</button>}
+              </div>
+            </div>
+          </details>
         </>
       )}
+    </div>
+  );
+}
+
+/** What one row of the posting sheet looks like: where to type and where to pick. */
+function SampleRow() {
+  const cells = [
+    ["Date", "Fri 12 Dec", ""],
+    ["Time", "18:30", ""],
+    ["App", "Instagram", "pick"],
+    ["Account", "Your page", "pick"],
+    ["Post text", "Our weekend special is back…", "wide"],
+    ["Media", "menu.jpg", "pick"],
+    ["Ready", "✓", "tick"],
+    ["Status", "Scheduled", "status"],
+  ];
+  return (
+    <div className={styles.sample} aria-label="An example row of the posting sheet">
+      <table>
+        <thead><tr>{cells.map(([header]) => <th key={header}>{header}</th>)}</tr></thead>
+        <tbody>
+          <tr>
+            {cells.map(([header, value, kind]) => (
+              <td key={header} className={kind ? styles[kind] : ""}>
+                {kind === "tick" ? <span className={styles.tickBox}>{value}</span> : value}
+                {kind === "pick" && <ChevronDown size={13} />}
+              </td>
+            ))}
+          </tr>
+        </tbody>
+      </table>
+      <small><ChevronDown size={12} /> pick from a dropdown · the Status is filled in for you</small>
     </div>
   );
 }
@@ -476,41 +554,21 @@ function DriveEmailForm({ value, busy, onSave, label }) {
   );
 }
 
-/**
- * Who gets into the company's AgenticThat folder in Google Drive: each
- * member's own Google account, and nobody else.
- */
-function DriveAccess({ overview, busy, onSave }) {
-  const sharing = overview.sharing;
-  const mine = overview.myDrive;
-  const team = overview.driveTeam;
+/** Each teammate's own Google account, so they open the company folder (and only their own folder). */
+function DriveTeam({ team, busy, onSave }) {
+  if (!Array.isArray(team) || team.length === 0) return null;
   return (
-    <>
-      {sharing?.problem && (
-        <p className={`${styles.note} ${styles.bad}`}><AlertTriangle size={16} /> Couldn&rsquo;t update who can open the folder in Google Drive: {sharing.problem} It&rsquo;s tried again each time this page opens.</p>
-      )}
-      {mine && (
-        <div className={`${styles.note} ${mine.access === "shared" || mine.access === "owner" ? "" : styles.warn}`} style={{ display: "grid", gap: 8 }}>
-          <strong>Your Google account for Drive</strong>
-          <span>Only the Google account you give here opens the sheet, the Media folder and My folder (other people&rsquo;s folders stay theirs). Use any Google login (Gmail is fine).</span>
-          <DriveEmailForm value={mine.email} busy={busy} label="Your Google account for Drive" onSave={(email) => onSave(email)} />
-          <small>{mine.email}: {ACCESS_TEXT[mine.access] || ACCESS_TEXT.waiting}</small>
-        </div>
-      )}
-      {Array.isArray(team) && team.length > 0 && (
-        <details>
-          <summary className={styles.muted} style={{ cursor: "pointer" }}>The team in Google Drive ({team.filter((member) => member.access === "shared" || member.access === "owner").length} of {team.length} in)</summary>
-          <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
-            {team.map((member) => (
-              <div key={member.userId} style={{ display: "grid", gap: 4 }}>
-                <span><strong>{member.name}</strong> <small className={styles.muted}>({member.login})</small></span>
-                <DriveEmailForm value={member.email} busy={busy} label={`${member.name}'s Google account`} onSave={(email) => onSave(email, member.userId)} />
-                <small className={styles.muted}>{ACCESS_TEXT[member.access] || ACCESS_TEXT.waiting}</small>
-              </div>
-            ))}
+    <details>
+      <summary className={styles.muted} style={{ cursor: "pointer" }}>The team in Google Drive ({team.filter((member) => member.access === "shared" || member.access === "owner").length} of {team.length} in)</summary>
+      <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
+        {team.map((member) => (
+          <div key={member.userId} style={{ display: "grid", gap: 4 }}>
+            <span><strong>{member.name}</strong> <small className={styles.muted}>({member.login})</small></span>
+            <DriveEmailForm value={member.email} busy={busy} label={`${member.name}'s Google account`} onSave={(email) => onSave(email, member.userId)} />
+            <small className={styles.muted}>{ACCESS_TEXT[member.access] || ACCESS_TEXT.waiting}</small>
           </div>
-        </details>
-      )}
-    </>
+        ))}
+      </div>
+    </details>
   );
 }

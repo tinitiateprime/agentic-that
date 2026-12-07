@@ -87,7 +87,7 @@ const publishingService = ({
   promise: `Publish to ${name} as part of one omnichannel workflow: prepare once, adapt per channel, deliver with control.`,
   formatLabel: formats,
   configHref: `/config-manager?service=publishing&platform=${slug}`,
-  dashboardHref: `/publishing?platform=${slug}`,
+  dashboardHref: `/publishing/post?platform=${slug}`,
   detailHeading,
   detailDescription,
   capabilities,
