@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { attachPostLinks, linkedinPublicPage, sameText } from "./post-links.js";
+import { attachPostLinks, linkedinPublicPage, sameText, publishingPostHref } from "./post-links.js";
 
 const post = (overrides) => ({ id: "p1", platform: "instagram", state: "published", title: "", caption: "", publishedAt: "2026-11-24T12:00:00Z", ...overrides });
 
@@ -40,4 +40,10 @@ test("helpers", () => {
 test("the address recorded at publishing wins", () => {
   const [recorded] = attachPostLinks([post({ platform: "x", caption: "A post on X", postUrl: "https://x.com/testingka07/status/2126226624219865091" })]);
   assert.deepEqual([recorded.link, recorded.linkKind], ["https://x.com/testingka07/status/2126226624219865091", "post"]);
+});
+
+test("the Publishing link names the post and its platform", () => {
+  assert.equal(publishingPostHref("x", "up_1&2"), "/publishing?platform=x&post=up_1%262");
+  assert.equal(publishingPostHref("tiktok", "up_1"), "", "Publishing has no such platform");
+  assert.equal(publishingPostHref("x", ""), "");
 });
