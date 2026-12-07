@@ -43,15 +43,18 @@ function ReplyStatus({ item }) {
 
 /**
  * @param {{ item: any, savedReplies: { id: string, title: string, body: string }[], busy: boolean,
- *   onSend: (text: string, confirmAgain: boolean, accountId?: string) => Promise<boolean> }} props
+ *   onSend: (text: string, confirmAgain: boolean, accountId?: string) => Promise<boolean>,
+ *   inserted?: { body: string, at: number } | null }} props
  */
-export default function InboxReplyBox({ item, savedReplies, busy, onSend }) {
+export default function InboxReplyBox({ item, savedReplies, busy, onSend, inserted = null }) {
   const { reply } = item;
   const [text, setText] = useState(["sending", "failed", "uncertain"].includes(reply.status) ? reply.text : "");
   const [ideas, setIdeas] = useState(null); // null | { state: "asking" } | { state: "done", provider, suggestions } | { state: "failed", message }
   const [accountId, setAccountId] = useState("");
   const [copied, setCopied] = useState(false);
   useEffect(() => { setIdeas(null); setAccountId(""); setCopied(false); }, [item.id]);
+  // A saved reply picked below goes into the box, ready to edit.
+  useEffect(() => { if (inserted) { setText(inserted.body); setCopied(false); } }, [inserted]);
 
   // Who replies: the comment's own account, or the one chosen when it isn't known.
   const choices = reply.ready ? null : reply.choices;
@@ -140,14 +143,6 @@ export default function InboxReplyBox({ item, savedReplies, busy, onSend }) {
           {ideas?.state === "asking" ? <Loader2 size={15} className="sm-spin" /> : ideas?.state === "done" ? <RefreshCw size={15} /> : <Sparkles size={15} />}
           {ideas?.state === "done" ? "More suggestions" : "Suggest with AI"}
         </button>
-        {savedReplies.length > 0 && (
-          <label className="sm-select-inline">Saved reply
-            <select value="" disabled={sending} onChange={(event) => { const saved = savedReplies.find((entry) => entry.id === event.target.value); if (saved) { setText(saved.body); setCopied(false); } }}>
-              <option value="">Choose…</option>
-              {savedReplies.map((saved) => <option key={saved.id} value={saved.id}>{saved.title}</option>)}
-            </select>
-          </label>
-        )}
         <span className={`sm-reply-count ${tooLong ? "bad" : ""}`}>{text.trim().length}/{limit}</span>
         {sender?.ready || (choices && !chosen) ? (
           <button type="button" className="sm-primary sm-reply-send" disabled={!canSend} onClick={() => void send()}>

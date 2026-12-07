@@ -113,7 +113,7 @@ function Bars({ title, subtitle, data, valueLabel }) {
   );
 }
 
-function Uploader({ onImported, compactMode }) {
+function Uploader({ onImported, compactMode, step }) {
   const input = useRef(null);
   const [platform, setPlatform] = useState("");
   const [busy, setBusy] = useState(false);
@@ -145,7 +145,7 @@ function Uploader({ onImported, compactMode }) {
   return (
     <section className={`sm-panel sm-upload ${compactMode ? "compact" : ""}`}>
       <header className="sm-panel-head">
-        <div><h2>{compactMode ? "Add newer numbers" : "Bring in your analytics"}</h2><p>Export the analytics file from each platform and drop it here. Uploading a newer export updates every post's numbers. Nothing logs in to your accounts.</p></div>
+        <div>{step && <span className="sm-way">{step}</span>}<h2>{compactMode ? "Add newer numbers" : "Upload an export file"}</h2><p>Export the analytics file from each platform and drop it here. Uploading a newer export updates every post's numbers. Nothing logs in to your accounts.</p></div>
       </header>
       <div
         className={`sm-drop ${drag ? "dragging" : ""}`}
@@ -229,10 +229,10 @@ export default function AnalyticsView({ initialReport }) {
       <>
         <div className="sm-intro">
           <h2>See how every post performs, in one place</h2>
-          <p>Views, reach, likes, comments, shares, saves and new followers for Instagram, Facebook, YouTube, LinkedIn and X, with your best posts and the best time to post. Turn on automatic updates, or upload one export below.</p>
+          <p>Views, reach, likes, comments, shares, saves and new followers for Instagram, Facebook, YouTube, LinkedIn and X, with your best posts and the best time to post. There are two ways to bring your numbers in. Use either one, or both.</p>
         </div>
-        <AutoSyncPanel autoSync={report.autoSync} onSynced={() => load()} />
-        <Uploader onImported={() => load()} compactMode={false} />
+        <AutoSyncPanel autoSync={report.autoSync} onSynced={() => load()} step="Way 1 · Instagram and Facebook" />
+        <Uploader onImported={() => load()} compactMode={false} step="Way 2 · Any platform" />
       </>
     );
   }
@@ -300,8 +300,10 @@ export default function AnalyticsView({ initialReport }) {
               <tbody>{report.platforms.map((entry) => {
                 const shows = (key) => !entry.available || entry.available[key] !== false;
                 const cell = (key, value) => (shows(key) ? number.format(value) : metricCell(null));
+                // Views have their own column: a platform with no reach or impressions shows a dash here.
+                const reach = !entry.available || entry.available.reach || entry.available.impressions ? cell("audience", entry.reach || entry.impressions) : metricCell(null);
                 return (
-                  <tr key={entry.platform}><th scope="row"><span className="sm-platform-cell"><PlatformLogo platform={entry.platform} label={entry.label} size={18} />{entry.label}</span></th><td className="num">{number.format(entry.posts)}</td><td className="num">{cell("views", entry.views)}</td><td className="num">{cell("audience", entry.reach || entry.impressions)}</td><td className="num">{cell("engagement", entry.engagement)}</td><td className="num">{rateText(entry.engagementRate)}</td><td className="num">{cell("follows", entry.follows)}</td></tr>
+                  <tr key={entry.platform}><th scope="row"><span className="sm-platform-cell"><PlatformLogo platform={entry.platform} label={entry.label} size={18} />{entry.label}</span></th><td className="num">{number.format(entry.posts)}</td><td className="num">{cell("views", entry.views)}</td><td className="num">{reach}</td><td className="num">{cell("engagement", entry.engagement)}</td><td className="num">{rateText(entry.engagementRate)}</td><td className="num">{cell("follows", entry.follows)}</td></tr>
                 );
               })}</tbody>
             </table>

@@ -55,7 +55,7 @@ function SourceRow({ source, companion, busy, onSave }) {
  * collected by the paired Companion. Hidden when the site's database doesn't
  * have automatic updates yet (autoSync is null).
  */
-export default function AutoSyncPanel({ autoSync: initial, onSynced }) {
+export default function AutoSyncPanel({ autoSync: initial, onSynced, step }) {
   const [state, setState] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -104,6 +104,7 @@ export default function AutoSyncPanel({ autoSync: initial, onSynced }) {
     <section className="sm-panel sm-sync" aria-label="Automatic updates">
       <header className="sm-panel-head">
         <div>
+          {step && <span className="sm-way">{step}</span>}
           <h2>Automatic updates</h2>
           <p>Paste your own profile links once. Every night your Companion collects the likes, comments and views of your latest 50 posts, with nothing to download. Reach, impressions and saves still come from the export files.</p>
         </div>

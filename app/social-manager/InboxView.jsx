@@ -1,6 +1,6 @@
 "use client";
 
-import { AlarmClock, Check, ClipboardCopy, ExternalLink, Inbox, Loader2, MessageSquareReply, RefreshCw, RotateCcw, Search, Trash2, UserRound } from "lucide-react";
+import { AlarmClock, Check, ClipboardCopy, ExternalLink, Inbox, Loader2, MessageSquarePlus, MessageSquareReply, RefreshCw, RotateCcw, Search, Trash2, UserRound } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import PlatformLogo from "@platform/PlatformLogo";
 import InboxReplyBox from "./InboxReplyBox";
@@ -36,7 +36,10 @@ function sourceStatus(source) {
     return source.companionOnline ? { text: "First check within a minute…", tone: "busy" } : { text: "Waiting for the Companion to come online", tone: "wait" };
   }
   if (source.status === "failed") return { text: source.message, tone: "bad" };
-  if (source.status === "collected") return { text: `Checked ${ago(source.lastCollectedAt)} ago · ${source.message}`, tone: "good" };
+  if (source.status === "collected") {
+    const since = ago(source.lastCollectedAt);
+    return { text: `Checked ${since === "just now" ? since : `${since} ago`} · ${source.message}`, tone: "good" };
+  }
   return { text: source.message || "On", tone: "good" };
 }
 
@@ -123,7 +126,8 @@ function Accounts({ sources, busy, onChange }) {
   );
 }
 
-function SavedReplies({ replies, onCopy, onSave, busy }) {
+// Saved replies: put into the reply box when replying from here works, else copied.
+function SavedReplies({ replies, onCopy, onSave, busy, inserts }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -133,11 +137,11 @@ function SavedReplies({ replies, onCopy, onSave, busy }) {
         <strong>Saved replies</strong>
         <button type="button" className="sm-link" onClick={() => setEditing(!editing)}>{editing ? "Close" : "Add or edit"}</button>
       </div>
-      {replies.length === 0 && !editing && <p className="sm-muted">Save answers you give often, like prices or timings, and copy them in one click.</p>}
+      {replies.length === 0 && !editing && <p className="sm-muted">Save answers you give often, like prices or timings, and use them in one click.</p>}
       <div className="sm-inbox-reply-list">
         {replies.map((reply) => (
           <span key={reply.id} className="sm-inbox-reply-chip">
-            <button type="button" onClick={() => onCopy(reply)} title={reply.body}><ClipboardCopy size={13} />{reply.title}</button>
+            <button type="button" onClick={() => onCopy(reply)} title={inserts ? `Put in the reply: ${reply.body}` : `Copy: ${reply.body}`}>{inserts ? <MessageSquarePlus size={13} /> : <ClipboardCopy size={13} />}{reply.title}</button>
             {editing && <button type="button" className="sm-icon" aria-label={`Delete ${reply.title}`} disabled={busy} onClick={() => onSave({ id: reply.id, remove: true })}><Trash2 size={13} /></button>}
           </span>
         ))}
@@ -155,8 +159,11 @@ function SavedReplies({ replies, onCopy, onSave, busy }) {
 
 function Detail({ item, data, busy, act, saveReply, sendReply, notice, setNotice }) {
   const [note, setNote] = useState(item.note);
+  const [inserted, setInserted] = useState(null);
   useEffect(() => setNote(item.note), [item.id, item.note]);
+  const inserts = Boolean(item.reply && item.reply.status !== "sent");
   const copy = async (reply) => {
+    if (inserts) { setInserted({ body: reply.body, at: Date.now() }); return; }
     try {
       await navigator.clipboard.writeText(reply.body);
       setNotice(`Copied "${reply.title}". Click Reply and paste it.`);
@@ -184,9 +191,9 @@ function Detail({ item, data, busy, act, saveReply, sendReply, notice, setNotice
       {item.contextText && <p className="sm-inbox-context"><span>On your post:</span> {item.contextText}</p>}
       {notice && <p className="sm-message good" role="status">{notice}</p>}
 
-      {item.reply && <InboxReplyBox key={item.id} item={item} savedReplies={data.savedReplies} busy={busy} onSend={sendReply} />}
+      {item.reply && <InboxReplyBox key={item.id} item={item} savedReplies={data.savedReplies} busy={busy} onSend={sendReply} inserted={inserted} />}
 
-      <SavedReplies replies={data.savedReplies} onCopy={copy} onSave={saveReply} busy={busy} />
+      <SavedReplies replies={data.savedReplies} onCopy={copy} onSave={saveReply} busy={busy} inserts={inserts} />
 
       <div className="sm-inbox-actions">
         <label className="sm-select-inline"><UserRound size={14} />Assign to
@@ -241,13 +248,15 @@ export default function InboxView({ onCounts }) {
       setError(loadError.message);
     }
   }, [onCounts]);
-  // Loads now and every minute while the tab is open; every few seconds while a reply is being sent.
-  const sendingReply = Boolean(data?.items?.some((item) => item.reply?.status === "sending"));
+  // Loads now and every minute while the tab is open; every few seconds while a reply is being
+  // sent or an account is being checked, so results and new comments show up as soon as they're in.
+  const working = Boolean(data?.items?.some((item) => item.reply?.status === "sending")
+    || data?.sources?.some((source) => source.status === "running"));
   useEffect(() => {
     void load();
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, sendingReply ? 5000 : 60000);
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, working ? 5000 : 60000);
     return () => clearInterval(timer);
-  }, [load, sendingReply]);
+  }, [load, working]);
 
   const items = useMemo(() => {
     if (!data?.items) return [];
