@@ -1491,6 +1491,8 @@ function PublishingManager({
   );
   const companionInstalled = localCompanionStatus.state === "connected" || Boolean(workspaceCompanion);
   const companionPaired = Boolean(workspaceCompanion);
+  // Another computer can hold the workspace pairing while this one's Companion is unpaired.
+  const thisComputerUnpaired = localCompanionStatus.state === "connected" && !localCompanionStatus.paired;
   const connectedAccount = accounts.find(account => account.enabled && account.credentialConfigured);
   const setupComplete = companionInstalled && companionPaired && Boolean(connectedAccount) && hasSuccessfulPost;
   const setupActiveIndex = !companionInstalled ? 0 : !companionPaired ? 1 : !connectedAccount ? 2 : !hasSuccessfulPost ? 3 : 5;
@@ -1562,12 +1564,15 @@ function PublishingManager({
   };
 
   const startLogin = async (account, surface = "engine") => {
-    if (!workspaceCompanion) {
-      setNotice({ tone: "error", message: "Pair this manager device as the Workspace Companion before signing in to a social account." });
-      return;
-    }
     setLoginAccountId(account.id);
     try {
+      // The login opens in the Companion on this computer, so that Companion
+      // must be paired, even when another computer in the workspace already is.
+      const local = await refreshLocalCompanion({ force: true });
+      if (local.state !== "connected") {
+        throw new Error("Open AgenticThat Companion on this computer, then select Login again.");
+      }
+      if (!local.paired) await pairThisComputer();
       await localCompanionRequest("/api/companion/accounts/import", session.token, {
         method: "POST",
         body: JSON.stringify({ account })
@@ -1593,32 +1598,39 @@ function PublishingManager({
     window.location.assign(destination.toString());
   };
 
+  // Pairs the Companion running on this computer. Each computer that signs in
+  // to an account must be paired: an unpaired Companion keeps the login to
+  // itself, so the workspace never learns the account is ready.
+  const pairThisComputer = async () => {
+    const healthResponse = await fetch(publishingHealthUrl, { cache: "no-store", mode: "cors", targetAddressSpace: "loopback" });
+    if (!healthResponse.ok) throw new Error("Install and open AgenticThat Companion on this device, then try again.");
+    const health = await healthResponse.json();
+    if (!health.automationReady || !health.companionInstanceId) throw new Error("AgenticThat Companion is still starting. Wait a moment and try again.");
+    const companionInstanceId = String(health.companionInstanceId);
+    const data = await publishingRequest("/api/companion/pair", session.token, {
+      method: "POST",
+      body: JSON.stringify({
+        label: "Workspace Companion",
+        companionInstanceId
+      })
+    });
+    const localPairing = await localCompanionRequest("/api/companion/pair", session.token, {
+      method: "POST",
+      body: JSON.stringify({
+        supabaseUrl: data.supabaseUrl,
+        supabaseApiKey: data.supabaseApiKey,
+        pairingCode: data.pairingCode
+      })
+    });
+    onCompanionSaved(localPairing.companion || null);
+    await refreshLocalCompanion({ force: true });
+  };
+
   const pairWorkspaceCompanion = async () => {
     setCompanionBusy(true);
     try {
-      const healthResponse = await fetch(publishingHealthUrl, { cache: "no-store", mode: "cors", targetAddressSpace: "loopback" });
-      if (!healthResponse.ok) throw new Error("Install and open AgenticThat Companion on this device, then try again.");
-      const health = await healthResponse.json();
-      if (!health.automationReady || !health.companionInstanceId) throw new Error("AgenticThat Companion is still starting. Wait a moment and try again.");
-      const companionInstanceId = String(health.companionInstanceId);
-      const data = await publishingRequest("/api/companion/pair", session.token, {
-        method: "POST",
-        body: JSON.stringify({
-          label: "Workspace Companion",
-          companionInstanceId
-        })
-      });
-      const localPairing = await localCompanionRequest("/api/companion/pair", session.token, {
-        method: "POST",
-        body: JSON.stringify({
-          supabaseUrl: data.supabaseUrl,
-          supabaseApiKey: data.supabaseApiKey,
-          pairingCode: data.pairingCode
-        })
-      });
-      onCompanionSaved(localPairing.companion || null);
+      await pairThisComputer();
       setNotice({ tone: "success", message: "This device is paired. It will publish for authorized workspace members automatically." });
-      await refreshLocalCompanion({ force: true });
     } catch (error) {
       setNotice({ tone: "error", message: error instanceof Error && /Companion|pair/i.test(error.message) ? error.message : "Could not pair this device. Open AgenticThat Companion here, then try again." });
     } finally {
@@ -1775,10 +1787,14 @@ function PublishingManager({
             </div>
           </div>
           <div className="config-shared-companion-actions">
-            <button className="config-secondary" type="button" onClick={() => void pairWorkspaceCompanion()} disabled={companionBusy}>{companionBusy ? <Loader2 className="spin" size={15} /> : <RefreshCw size={15} />}Re-pair</button>
+            {thisComputerUnpaired
+              ? <button className="config-primary" type="button" onClick={() => void pairWorkspaceCompanion()} disabled={companionBusy}>{companionBusy ? <Loader2 className="spin" size={15} /> : <ShieldCheck size={15} />}Pair this computer</button>
+              : <button className="config-secondary" type="button" onClick={() => void pairWorkspaceCompanion()} disabled={companionBusy}>{companionBusy ? <Loader2 className="spin" size={15} /> : <RefreshCw size={15} />}Re-pair</button>}
             <button className="config-tertiary" type="button" onClick={() => void removeWorkspaceCompanion()} disabled={companionBusy}>Remove</button>
           </div>
-          <p>Team members can use their normal workspace on any device.</p>
+          <p>{thisComputerUnpaired
+            ? "Companion on this computer isn't paired yet. Pair it so the accounts you sign in to here are ready for the whole workspace."
+            : "Team members can use their normal workspace on any device."}</p>
         </section>
       )}
 
