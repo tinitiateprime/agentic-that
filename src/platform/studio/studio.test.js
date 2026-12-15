@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  brandingFor, cleanBrand, coloursFromPalette, contrast, paletteFromPixels, stylesFor, styleForPerson, cleanStyle, textOn,
+} from "./brand-model.js";
+import {
+  captionForApp, cleanCaptions, cleanContent, designChoices, describeReference, fileBase, fileWords, firstDesigns, nextDesign,
+  parseReference, parseSeconds, parseTimeRange, postText, readPostText, fitCaption,
+} from "./studio-model.js";
+import { applyCells, fillCells, savedFor } from "./sheet-fill.js";
+
+test("branding: business full, work posts carry the person, personal posts none", () => {
+  assert.equal(brandingFor("brand"), "full");
+  assert.equal(brandingFor("niche"), "person");
+  assert.equal(brandingFor("personal"), "none");
+});
+
+test("references: YouTube link with a time, a range, the whole video, social, web, invalid", () => {
+  const at = parseReference({ link: "https://youtu.be/dQw4w9WgXcQ?t=135" });
+  assert.equal(at.type, "youtube");
+  assert.equal(at.videoId, "dQw4w9WgXcQ");
+  assert.deepEqual(at.window, { start: 125, end: 185, at: 135 });
+
+  const range = parseReference({ link: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", time: "2:15 to 3:00" });
+  assert.equal(range.window.start, 135);
+  assert.equal(range.window.end, 180);
+  assert.match(describeReference(range), /2:15 to 3:00/);
+
+  const long = parseReference({ link: "https://www.youtube.com/shorts/dQw4w9WgXcQ", time: "1:00-20:00" });
+  assert.ok(long.window.end - long.window.start <= 300, "a range is capped at five minutes");
+
+  const whole = parseReference({ link: "youtube.com/watch?v=dQw4w9WgXcQ" });
+  assert.equal(whole.window.whole, true);
+
+  const insta = parseReference({ link: "https://www.instagram.com/p/abc/" });
+  assert.equal(insta.type, "social");
+  assert.ok(insta.problem, "asks for a screenshot");
+  assert.equal(parseReference({ link: "https://www.instagram.com/p/abc/", hasImage: true }).problem, "");
+
+  assert.equal(parseReference({ link: "https://example.com/blog/post" }).type, "web");
+  assert.equal(parseReference({ link: "javascript:alert(1)" }).type, "invalid");
+  assert.equal(parseReference({}), null);
+  assert.equal(parseReference({ note: "warm colours" }).type, "none");
+});
+
+test("times read the ways people type them", () => {
+  assert.equal(parseSeconds("2:15"), 135);
+  assert.equal(parseSeconds("1:02:03"), 3723);
+  assert.equal(parseSeconds("90s"), 90);
+  assert.equal(parseSeconds("1m30s"), 90);
+  assert.deepEqual(parseTimeRange("0:30 - 1:10"), { start: 30, end: 70 });
+});
+
+test("file names: no commas (the sheet splits Media on them) and no characters Drive or Windows dislike", () => {
+  assert.equal(fileWords('Tips, tricks: "best" #1/2'), "Tips tricks best 1 2");
+  assert.equal(fileBase({ date: "2026-12-16", by: "Ritika Rao", name: "1 project, not 10 certificates" }), "2026-12-16 Ritika Rao - 1 project not 10 certificates");
+});
+
+test("the .txt beside the picture reads back after someone edits it", () => {
+  const captions = cleanCaptions({
+    instagram: "Insta words #one #two", facebook: "FB words", linkedin: "LinkedIn words", x: "Short",
+    youtube: { title: "A title", description: "Desc" }, google: "Google words",
+  }, "brand");
+  const text = postText({ captions, alt: "A purple card", title: "Headline", by: "FirstStep", kind: "brand", media: "x.png" });
+  assert.match(text, /===== INSTAGRAM =====\nInsta words/);
+  const edited = text.replace("FB words", "New FB words\nwith two lines").replace(/\n/g, "\r\n");
+  const back = readPostText(edited);
+  assert.equal(back.captions.facebook, "New FB words\nwith two lines");
+  assert.equal(back.captions.youtube.title, "A title");
+  assert.equal(back.alt, "A purple card");
+  assert.equal(readPostText("no headings here"), null);
+});
+
+test("captions keep to each app's limits and personal posts get no Google text", () => {
+  assert.ok(fitCaption("x", "word ".repeat(200)).length <= 275);
+  const personal = cleanCaptions({ instagram: "hi", google: "should go" }, "personal");
+  assert.equal(personal.google, "");
+  assert.equal(captionForApp(personal, "youtube"), "");
+  assert.equal(captionForApp({ instagram: "i", facebook: "f" }, "threads"), "f");
+});
+
+test("designs: three different layouts first, then 'another' never repeats one on screen", () => {
+  const content = cleanContent({ headline: "One project beats ten certificates", points: ["Pick a problem", "Build it", "Share it"], quote: "Show, don't tell" });
+  const choices = designChoices({ content, kind: "niche", style: { layout: "notes", theme: "dark" } });
+  const first = firstDesigns(choices);
+  assert.equal(first.length, 3);
+  assert.equal(new Set(first.map((item) => item.layout)).size, 3);
+  assert.equal(first[0].layout, "notes");
+  const next = nextDesign(choices, first);
+  assert.ok(!first.some((item) => item.layout === next.layout && item.theme === next.theme));
+  assert.ok(designChoices({ content, kind: "personal", style: null }).every((item) => ["personal"].includes(item.layout)));
+});
+
+test("words: the coloured words must be in the headline", () => {
+  assert.equal(cleanContent({ headline: "Build one project", highlight: "one project" }).highlight, "one project");
+  assert.equal(cleanContent({ headline: "Build one project", highlight: "something else" }).highlight, "");
+});
+
+test("colours from a logo: a colourful primary, a different accent, readable text", () => {
+  const pixels = [];
+  for (let i = 0; i < 400; i += 1) pixels.push(36, 0, 107, 255);
+  for (let i = 0; i < 150; i += 1) pixels.push(59, 182, 96, 255);
+  for (let i = 0; i < 600; i += 1) pixels.push(255, 255, 255, 255);
+  for (let i = 0; i < 300; i += 1) pixels.push(200, 30, 30, 0); // see-through: ignored
+  const colours = coloursFromPalette(paletteFromPixels(pixels));
+  assert.equal(colours.primary.toUpperCase(), "#24006B");
+  assert.equal(colours.accent.toUpperCase(), "#3BB660");
+  assert.ok(contrast(textOn(colours.primary), colours.primary) >= 4.5);
+});
+
+test("brand kit input is cleaned", () => {
+  const brand = cleanBrand({ ready: true, colours: { primary: "red", accent: "#abc" }, handle: "@First Step!", fonts: "nope" }, {});
+  assert.equal(brand.ready, true);
+  assert.match(brand.colours.accent, /^#[0-9A-F]{6}$/i);
+  assert.match(brand.colours.primary, /^#[0-9A-F]{6}$/i);
+  assert.ok(!brand.handle.includes("@") && !brand.handle.includes(" "));
+});
+
+test("one person's style can be used by another, with their own name", () => {
+  const style = cleanStyle({ name: "Ritika's Notes", layout: "notes", theme: "dark", series: "Ritika's Notes", kinds: ["niche"] }, { id: "s1", owner: "p1" });
+  const people = [{ id: "p1", name: "Ritika" }, { id: "p2", name: "Arjun" }];
+  const list = stylesFor("niche", [style], { people, who: "p2" });
+  const found = list.find((item) => item.id === "s1");
+  assert.equal(found.ownerName, "Ritika");
+  assert.equal(found.mine, false);
+  const used = styleForPerson(style, { who: "p2", ownerName: "Ritika", name: "Arjun" });
+  assert.equal(used.series, "Arjun's Notes");
+  assert.equal(used.accentShift, 28);
+  assert.equal(styleForPerson(style, { who: "p1" }), style);
+  assert.ok(!stylesFor("personal", [style], { people }).some((item) => item.id === "s1"));
+});
+
+test("sheet: a row with a saved picture and no text gets the text for its app; typed words stay", () => {
+  const record = { kind: "niche", video: false, captions: cleanCaptions({ instagram: "IG text", linkedin: "LI text", youtube: { title: "YT title", description: "YT desc" } }, "niche") };
+  const lookup = { byName: new Map([["2026-12-16 ritika - notes.png", record]]), byId: new Map([["1AbCdEfGhIjKlMnOpQrStUvWx", record]]) };
+  assert.equal(savedFor("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWx/view", lookup), record);
+  const columns = { text: 5, title: 7, kind: 8 };
+  const rows = [
+    { number: 2, mediaName: "2026-12-16 Ritika - notes.png", app: "linkedin", text: "", title: "", kind: "" },
+    { number: 3, mediaName: "2026-12-16 Ritika - notes.png", app: "youtube", text: "", title: "", kind: "Niche" },
+    { number: 4, mediaName: "2026-12-16 Ritika - notes.png", app: "instagram", text: "Typed by hand", title: "", kind: "" },
+    { number: 5, mediaName: "other.png", app: "instagram", text: "", title: "", kind: "" },
+  ];
+  const cells = fillCells(rows, columns, lookup);
+  assert.deepEqual(cells, [
+    { row: 2, column: 5, value: "LI text" },
+    { row: 2, column: 8, value: "Niche" },
+    { row: 3, column: 5, value: "YT desc" },
+    { row: 3, column: 7, value: "YT title" },
+  ]);
+  const values = applyCells([["h"], ["a"], ["b"]], cells);
+  assert.equal(values[1][5], "LI text");
+  assert.equal(values[2][7], "YT title");
+});

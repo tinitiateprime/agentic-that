@@ -6,9 +6,9 @@ const nextConfig = {
     "/tools/pdf/assets/*": ["./node_modules/pdfjs-dist/build/pdf.worker.min.mjs", "./node_modules/pdfjs-dist/cmaps/**", "./node_modules/pdfjs-dist/standard_fonts/**", "./node_modules/pdfjs-dist/wasm/**", "./node_modules/pdfjs-dist/iccs/**"],
     "/api/website-studio": ["./node_modules/@sparticuz/chromium/bin/**"],
     "/api/website-studio/**": ["./node_modules/@sparticuz/chromium/bin/**"],
-    // The interview's questions, read at runtime (interview-kits-store.js).
-    "/api/businesses": ["./src/platform/personas/interview-questions.md"],
-    "/api/businesses/**": ["./src/platform/personas/interview-questions.md"],
+    // The interview's questions (interview-kits-store.js) and Create's fonts (studio-render.js), read at runtime.
+    "/api/businesses": ["./src/platform/personas/interview-questions.md", "./public/studio-fonts/**"],
+    "/api/businesses/**": ["./src/platform/personas/interview-questions.md", "./public/studio-fonts/**"],
   },
   outputFileTracingExcludes: {
     "/*": ["./data/**", "./.data/**", "./services/**/data/**"],

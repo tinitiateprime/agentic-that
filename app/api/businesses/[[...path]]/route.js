@@ -15,6 +15,10 @@ import { authorizeSheetUploadParts, completeSheetUploadParts, startSheetUpload }
 import { addPerson, draftPerson, makePersonAvatar, peopleOverview, personProfile, updatePersonProfile, uploadPersonPhoto } from "@platform/server/people-store";
 import { customersOverview, draftCustomerReply, markCustomerDone, sendCustomerReply } from "@platform/server/customers-store";
 import {
+  createPost, deleteStyle, describeStyle, logoFile, makeLogos, removeLogo, renderDesign, saveBrand, savePosts, saveStyle, setLogo, studioIdeas,
+  studioOverview, videoTarget,
+} from "@platform/server/studio-store";
+import {
   changeBusiness,
   clearBusinessAvatar,
   createBusiness,
@@ -71,6 +75,21 @@ import {
 //   POST   /api/businesses/<id>/posts/draft                the AI drafts one in its voice
 //   POST   /api/businesses/<id>/posts                      send it (now or scheduled), after the owner's review
 //   POST   /api/businesses/<id>/posts/ideas                three ideas for this week ({ skip: [titles passed on] })
+//
+// Create: branded posts (the AI writes the words, templates draw the pictures), saved to Google Drive:
+//   GET    /api/businesses/<id>/studio                      brand kit, styles, people, Drive, recent saves
+//   GET    /api/businesses/<id>/studio/logo                 the logo (PNG)
+//   POST   /api/businesses/<id>/studio/brand                { colours, fonts, handle, tagline, ready, logoShowsName }
+//   POST   /api/businesses/<id>/studio/logo                 { dataUrl, source: upload|made|letters } set the logo
+//   DELETE /api/businesses/<id>/studio/logo                 remove it
+//   POST   /api/businesses/<id>/studio/logo/make            { idea } three AI logo ideas and a letters logo, to pick from
+//   POST   /api/businesses/<id>/studio/styles               save a style; DELETE …/styles/<style> removes one
+//   POST   /api/businesses/<id>/studio/styles/describe      { description | image, kind } a style to check
+//   POST   /api/businesses/<id>/studio/ideas                { who, kind, skip } three ideas
+//   POST   /api/businesses/<id>/studio/create               { who, kind, idea, photo, frames, reference, styleId } words and three designs
+//   POST   /api/businesses/<id>/studio/render               { spec, photo } one design as PNG
+//   POST   /api/businesses/<id>/studio/video-target         { by, name, extension } where the browser uploads a video in Drive
+//   POST   /api/businesses/<id>/studio/save                 { items, plan } pictures (or videos) and their .txt to Drive; rows in the sheet with plan
 //
 // Its AI avatar (a presenter for marketing videos, made with the avatar maker):
 //   PUT    /api/businesses/<id>/avatar                     { personaId } link it (it never posts by itself)
@@ -176,6 +195,25 @@ function assertAccountAccess(principal, accounts) {
   }
 }
 
+/** Create's actions (all need the right to write and schedule posts). */
+async function studioPost(principal, id, action, more, input) {
+  const workspaceId = principal.workspaceId;
+  if (action === "brand") return Response.json(await saveBrand(principal, id, input));
+  if (action === "logo" && !more) return Response.json(await setLogo(principal, id, input));
+  if (action === "logo" && more === "make") return Response.json(await makeLogos(workspaceId, id, input));
+  if (action === "styles" && more === "describe") return Response.json(await describeStyle(workspaceId, id, input));
+  if (action === "styles" && !more) return Response.json(await saveStyle(principal, id, input));
+  if (action === "ideas") return Response.json(await studioIdeas(workspaceId, id, input));
+  if (action === "create") return Response.json(await createPost(principal, id, input));
+  if (action === "render") {
+    const png = await renderDesign(workspaceId, id, input);
+    return new Response(png, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
+  }
+  if (action === "video-target") return Response.json(await videoTarget(principal, id, input));
+  if (action === "save") return Response.json(await savePosts(principal, id, input));
+  return Response.json({ message: "Not found." }, { status: 404 });
+}
+
 export async function GET(request, context) {
   try {
     const [id, extra, more] = await parts(context);
@@ -192,6 +230,11 @@ export async function GET(request, context) {
       });
     }
     const principal = await viewer();
+    if (id && extra === "studio" && !more) return Response.json(await studioOverview(principal.workspaceId, id));
+    if (id && extra === "studio" && more === "logo") {
+      const logo = await logoFile(principal.workspaceId, id);
+      return new Response(logo.bytes, { headers: { "content-type": logo.mimeType, "cache-control": "private, max-age=31536000, immutable" } });
+    }
     if (id && extra === "google" && !more) return Response.json(await googleOverview(principal.workspaceId, id));
     if (id && extra === "people" && !more) return Response.json(await peopleOverview(principal.workspaceId, id));
     if (id && extra === "people" && more) return Response.json(await personProfile(principal.workspaceId, id, more));
@@ -214,6 +257,7 @@ export async function POST(request, context) {
     const [id, extra, third, reviewId, action, fifth] = await parts(context);
     const principal = await editor();
     const input = await body(request);
+    if (id && extra === "studio") return studioPost(principal, id, third, reviewId, input);
     if (id === "draft") return Response.json({ draft: await draftBusiness(input) });
     if (id === "interview") return Response.json(await interviewTurn(input));
     if (id && extra === "customers" && third === "draft") return Response.json(await draftCustomerReply(principal.workspaceId, id, input));
@@ -291,9 +335,14 @@ export async function PUT(request, context) {
 
 export async function DELETE(_request, context) {
   try {
-    const [id, extra] = await parts(context);
+    const [id, extra, third, styleId] = await parts(context);
     if (id && extra === "google") return Response.json(await disconnectGoogle(await connector(), id));
     if (id && extra === "avatar") return Response.json(await clearBusinessAvatar(await editor(), id));
+    if (id && extra === "studio") {
+      if (third === "logo") return Response.json(await removeLogo(await editor(), id));
+      if (third === "styles" && styleId) return Response.json(await deleteStyle(await editor(), id, styleId));
+      return Response.json({ message: "Not found." }, { status: 404 });
+    }
     if (!id || extra) return Response.json({ message: "Not found." }, { status: 404 });
     const principal = await editor();
     return Response.json(await deleteBusiness(principal, id));

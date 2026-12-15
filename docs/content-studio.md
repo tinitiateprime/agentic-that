@@ -1,0 +1,86 @@
+# Create (content studio)
+
+The **Create** tab on a business's home (`/personas/<id>?tab=create`) makes
+branded posts for the business and for its people, and saves them to the
+company's Google Drive, ready to pick in the posting sheet.
+
+## The flow
+
+1. **Brand kit** (first visit only; "Edit brand kit" later), `BrandKit.jsx`:
+   - Logo: upload one, **make one with AI** (three symbol directions, no
+     words in them, white made see-through, plus a letters logo), or use the
+     letters logo instantly. "My logo already shows the name" stops the name
+     being written twice.
+   - Colours: taken from the logo while the kit is being set up; after that a
+     new logo only *suggests* its colours.
+   - Fonts: five pairs (Modern, Clean, Bold, Friendly, Elegant), all OFL
+     fonts in `public/studio-fonts/`.
+   - Handle and tagline; a live preview (Light / Dark / Colour).
+   - The logo, profile pictures (1080, 400), a YouTube 800 tile and a colours
+     .txt go to Drive under `Brand/<Business>/` when Drive is set up.
+2. **Who it's for**: the business, or one of its people. For a person:
+   **Their work** (branded: brand colours, a small logo, "Name · Business",
+   a handwritten signature) or **Their own life** (no logo, no business name,
+   no brand colours; the text never mentions the business).
+3. **Style**: built-in ones, or a saved one ("New style": pick a layout and
+   colours, or describe the look / add a screenshot and the AI fills it in).
+   A person's style can be used by the business's other people: the same look
+   with their own name and signature, the accent shifted a little.
+4. **How to start**: their photo or video, their idea, or three AI ideas.
+   Optional **reference**: a YouTube link with a time ("2:15" or "2:15 to
+   3:00": only that part is watched; no time: the first 10 minutes), a web
+   page (read safely: public addresses only, 1.5 MB, 9 s), a screenshot
+   (Instagram, Facebook, X, TikTok, Threads and LinkedIn can't be read, so
+   these ask for one), a note, and whether to use it for the idea, the look or
+   both. It's inspiration only: the words are never copied.
+5. **Make 3 designs**: the AI writes the words on the picture and the text for
+   every app (Instagram, Facebook, LinkedIn, X, YouTube title and
+   description, Google for the business's own posts), within each app's
+   limits and with search-friendly words. Three different layouts are drawn
+   (1080 × 1080 PNG). "Another" swaps one; "More designs" adds one. The words
+   can be changed and the designs redraw by themselves.
+6. **Save to Drive**: each picked picture goes to `Media/<Business> posts/`
+   with a `.txt` of the same name holding every app's text. A video goes
+   straight from the browser to Drive (resumable upload) with the picked
+   design as its cover. **Save and plan in sheet** also adds rows to the
+   posting sheet, one day apart from tomorrow, one per linked account, with
+   Ready unticked.
+
+## The posting sheet
+
+The sheet's Media dropdown lists files in `Media/` and one level of folders
+inside it, so saved posts appear there. When a row's Media is a saved post
+and its Post text is empty, the sheet check fills in the text for that row's
+app (and the YouTube title and the Kind). Words someone typed are never
+replaced. If the .txt is edited in Drive, the new words are used.
+
+## Rules kept
+
+- Picture text is English (the renderer can't shape Indian scripts); the
+  captions follow the language of the idea.
+- Nothing is invented: no prices, results, numbers or experiences the owner
+  didn't give.
+- Personal posts never show the brand; work posts show it lightly.
+
+## Code
+
+| Part | File |
+|---|---|
+| Brand, colours, fonts, layouts, styles (pure) | `src/platform/studio/brand-model.js` |
+| References, prompts, captions, file names, designs (pure) | `src/platform/studio/studio-model.js` |
+| Picture templates (satori trees) | `src/platform/studio/templates.js` |
+| Sheet auto-fill (pure) | `src/platform/studio/sheet-fill.js` |
+| Screens | `StudioCreate.jsx`, `BrandKit.jsx`, `studio.module.css`, `studio-client.js` |
+| Server | `src/platform/server/studio-store.js`, `studio-render.js`, `studio-records.js` |
+| Tests | `src/platform/studio/studio.test.js`, `src/platform/server/studio-store.test.js` |
+
+API (all under `/api/businesses/<id>/studio`): `GET` (overview), `GET /logo`,
+`POST /brand`, `/logo`, `/logo/make`, `/styles`, `/styles/describe`, `/ideas`,
+`/create`, `/render` (PNG), `/video-target`, `/save`; `DELETE /logo`,
+`/styles/<styleId>`.
+
+## Later
+
+- "Make my week": a week of posts in one go.
+- Short videos made in a style (not only a cover for the owner's video).
+- Learning from which designs get picked.

@@ -28,6 +28,9 @@ import {
 } from "../sheets/sheet-model.js";
 import { mediaKindOf, validTimeZone } from "../../../services/publishing/queue-runner/shared/personas.js";
 import * as sheetsApi from "./google-sheets-api.js";
+import { fillCells, applyCells, savedFor } from "../studio/sheet-fill.js";
+import { readPostText } from "../studio/studio-model.js";
+import { savedPostsLookup, updateSavedWords } from "./studio-records.js";
 import { decryptGoogleToken, encryptGoogleToken, googleConnectionConfiguration, publicSiteOrigin, refreshGoogleGrant } from "./phone-front-desk-google.js";
 import { finishStagedMedia } from "./publishing-staged-media.js";
 import {
@@ -426,6 +429,50 @@ async function copyMedia(workspaceId, principal, token, file, deadline) {
 }
 
 // ---------------------------------------------------------------------------
+// Posts saved from Create: their words, for rows that pick their picture.
+
+/** The Media folder's files, and those in its folders (one level: "<Business> posts"). */
+async function mediaFolderFiles(token, mediaFolderId) {
+  const top = await google.listMediaFiles(token, mediaFolderId);
+  const files = top.filter((item) => item.mimeType !== "application/vnd.google-apps.folder");
+  const folders = top.filter((item) => item.mimeType === "application/vnd.google-apps.folder").slice(0, 25);
+  for (const folder of folders) {
+    try {
+      files.push(...(await google.listMediaFiles(token, folder.id)).filter((item) => item.mimeType !== "application/vnd.google-apps.folder"));
+    } catch (error) {
+      console.warn("A folder in Media couldn't be read", message(error, ""));
+    }
+  }
+  return files;
+}
+
+async function fillSavedText(workspaceId, token, parsed, folderFiles) {
+  const wanting = parsed.rows.filter((row) => !row.empty && !row.text && row.mediaName);
+  if (!wanting.length) return [];
+  const lookup = await savedPostsLookup(workspaceId);
+  // A .txt edited in Drive: its new words are used.
+  const checked = new Set();
+  for (const row of wanting) {
+    const record = savedFor(row.mediaName, lookup);
+    if (!record?.txtFileId || checked.has(record.fileId)) continue;
+    checked.add(record.fileId);
+    const txt = folderFiles.find((file) => file.id === record.txtFileId);
+    if (!txt?.version || txt.version === record.txtVersion) continue;
+    try {
+      const { bytes } = await google.downloadFile(token, txt.id);
+      const words = readPostText(bytes.toString("utf8"));
+      if (words) {
+        record.captions = words.captions;
+        await updateSavedWords(workspaceId, record.fileId, { captions: words.captions, alt: words.alt, txtVersion: txt.version });
+      }
+    } catch (error) {
+      console.warn("A saved post's text file couldn't be read", message(error, ""));
+    }
+  }
+  return fillCells(parsed.rows, parsed.columns, lookup);
+}
+
+// ---------------------------------------------------------------------------
 // A check
 
 async function runActions(principal, actions, people = []) {
@@ -623,9 +670,10 @@ async function runCheck(workspaceId, startedAt) {
       });
   }
 
-  // New or renamed accounts, or new files in the Media folder or in someone's
-  // own folder (Team → their name, and the folders in it): refresh the dropdowns.
-  const folderFiles = await google.listMediaFiles(token, mediaFolderId);
+  // New or renamed accounts, or new files in the Media folder (and its
+  // folders, like Create's "<Business> posts") or in someone's own folder
+  // (Team → their name, and the folders in it): refresh the dropdowns.
+  const folderFiles = await mediaFolderFiles(token, mediaFolderId);
   for (const folder of Object.values(document.memberFolders)) {
     if (!folder?.id || folder.rootId !== document.sheet.folderId) continue;
     try {
@@ -648,8 +696,20 @@ async function runCheck(workspaceId, startedAt) {
       });
   }
 
-  const parsed = readSheetRows(read.values, { accounts: snapshot.accounts, timeZone: read.timeZone, now: clock() });
+  let parsed = readSheetRows(read.values, { accounts: snapshot.accounts, timeZone: read.timeZone, now: clock() });
   if (parsed.problem) return { at: iso(startedAt), ok: false, error: parsed.problem, durationMs: clock() - startedAt };
+
+  // A picture or video saved from Create, with an empty Post text: the text
+  // for the row's app fills in by itself (never over words someone typed).
+  const filledCells = await fillSavedText(workspaceId, token, parsed, folderFiles).catch((error) => {
+    console.warn("Saved post text couldn't be filled in", message(error, ""));
+    return [];
+  });
+  if (filledCells.length) {
+    await google.writeCells(token, spreadsheetId, read.postsTitle, filledCells);
+    read.values = applyCells(read.values, filledCells);
+    parsed = readSheetRows(read.values, { accounts: snapshot.accounts, timeZone: read.timeZone, now: clock() });
+  }
 
   // Media: match names to Drive files, then copy new ones (big videos carry on next check).
   const uploadsBefore = new Map(snapshot.uploads.map((upload) => [upload.id, upload]));
@@ -840,19 +900,40 @@ export async function companyDriveStatus(workspaceId) {
  * Saves files into folders under the company's AgenticThat folder,
  * e.g. ["Personas", "Riya Sharma"]. Returns the last folder and the files.
  */
-export async function saveToCompanyDrive(workspaceId, folderNames, files, { member = null } = {}) {
+export async function saveToCompanyDrive(workspaceId, folderNames, files, { member = null, base = "company", versions = false } = {}) {
+  const { token, folderId, folderUrl } = await companyDriveFolder(workspaceId, folderNames, { member, base });
+  const saved = [];
+  for (const file of files) {
+    const uploaded = await google.uploadFile(token, { ...file, parentId: folderId });
+    // Its version (modified time), so a later edit in Drive can be told apart.
+    if (versions) uploaded.version = (await google.getDriveFile(token, uploaded.id).catch(() => null))?.version || "";
+    saved.push(uploaded);
+  }
+  return { folderId, folderUrl, files: saved };
+}
+
+/**
+ * A folder under the company's AgenticThat folder (base "company"), its Media
+ * folder (base "media": what's saved there shows in the sheet's Media
+ * dropdown), or a member's own folder; made when missing. With a short-lived
+ * token, for uploads straight from the browser.
+ */
+export async function companyDriveFolder(workspaceId, folderNames, { member = null, base = "company" } = {}) {
   const status = await companyDriveStatus(workspaceId);
   if (!status.ready) throw new SheetInputError(status.reason, 409);
   const document = await storeFor(workspaceId).read();
   const token = await accessToken(workspaceId);
-  // Saved by a member: into their own folder.
-  let folder = member?.userId
-    ? await memberFolder(workspaceId, token, member)
-    : { id: document.sheet.folderId, url: document.sheet.folderUrl || "" };
+  let folder;
+  if (member?.userId) folder = await memberFolder(workspaceId, token, member);
+  else if (base === "media" && document.sheet.mediaFolderId) folder = { id: document.sheet.mediaFolderId, url: document.sheet.mediaFolderUrl || "" };
+  else folder = { id: document.sheet.folderId, url: document.sheet.folderUrl || "" };
   for (const name of folderNames) folder = await google.ensureFolder(token, name, folder.id);
-  const saved = [];
-  for (const file of files) saved.push(await google.uploadFile(token, { ...file, parentId: folder.id }));
-  return { folderId: folder.id, folderUrl: folder.url, files: saved };
+  return { token, folderId: folder.id, folderUrl: folder.url || `https://drive.google.com/drive/folders/${folder.id}` };
+}
+
+/** What Drive says about a file AgenticThat may open (name, folder, size, version). */
+export async function companyDriveFileInfo(workspaceId, fileId) {
+  return google.getDriveFile(await accessToken(workspaceId), String(fileId || ""));
 }
 
 /** A file AgenticThat saved in the company's Drive. */

@@ -10,18 +10,20 @@ import PersonaCustomers from "./PersonaCustomers";
 import PersonaGoogle from "./PersonaGoogle";
 import PersonaPeople from "./PersonaPeople";
 import PersonaPosts from "./PersonaPosts";
+import StudioCreate from "../studio/StudioCreate";
 import { businessApi, personaHref, rememberPersona } from "./persona-api";
 import personaStyles from "./personas.module.css";
 import styles from "./business.module.css";
 
-// A persona's home, in four places:
+// A persona's home, in five places:
 //   Today          greeting, the one next step, this week, getting set up
 //   Posts          write a post (sent from here) and the calendar
+//   Create         branded post pictures and every app's text, saved to Drive
 //   <Customers>    what they say (Google reviews); named for the business ("Diners")
 //   Your business  details, Google listing, accounts, people
 // Older links (?tab=home|calendar|people|accounts|google|profile) still land in the right place.
 
-const TABS = ["today", "posts", "customers", "business"];
+const TABS = ["today", "create", "posts", "customers", "business"];
 const PARTS = [
   ["details", "Details"],
   ["google", "Google"],
@@ -111,7 +113,7 @@ export default function PersonaHome({ businessId, initialTab = "today", initialP
   }
 
   const peopleTitle = business.words?.peopleTitle || "Customers";
-  const tabLabels = { today: "Today", posts: "Posts", customers: peopleTitle, business: "Your business" };
+  const tabLabels = { today: "Today", create: "Create", posts: "Posts", customers: peopleTitle, business: "Your business" };
 
   const changeStaff = async (ids) => {
     try {
@@ -157,6 +159,10 @@ export default function PersonaHome({ businessId, initialTab = "today", initialP
       {place.tab === "today" && (
         <TodayTab business={business} upcoming={home.upcoming} firstName={firstName} canEdit={canEdit} onStep={openStep} onGo={go} onChanged={setHome} />
       )}
+
+      {place.tab === "create" && (canEdit
+        ? <StudioCreate business={business} />
+        : <p className={personaStyles.notice}>Only people who can edit {business.name} can make posts here.</p>)}
 
       {place.tab === "posts" && (
         <PersonaPosts

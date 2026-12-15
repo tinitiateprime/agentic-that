@@ -62,12 +62,16 @@ are its **People**.
    returns to the conversation as it was. "Prefer a form? Fill it in
    yourself" stays for those who want it. People not yet posting for a
    business come along.
-3. **Its home** (`/personas/<id>`), four places:
+3. **Its home** (`/personas/<id>`), five places:
    - **Today**: "Good evening, Jay", the one next step (step N of M, about how
      many minutes), this week, the set-up checklist, what's coming. Steps:
      connect accounts → put it on Google Maps (optional; only for a place
      people visit) → add how <diners> reach you → add people (optional) →
      plan this week's posts.
+   - **Create** (`src/platform/studio/`): branded post pictures (or a video's
+     cover) and every app's text, for the business or one of its people,
+     saved to Google Drive with a .txt beside each. See
+     [content-studio.md](content-studio.md).
    - **Posts** (`PersonaPosts.jsx`, `posts-model.js`): **Ideas for this
      week**, three suggestions from what the business told us (its themes,
      what it sells, what's already planned), each with why it works and a
