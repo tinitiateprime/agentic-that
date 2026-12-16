@@ -191,6 +191,16 @@ test("the AI's picks are drawn, and every new layout draws with a photo, a stick
     const png = await renderDesign("ws_studio", businessId, { spec: { ...post.designs[0], layout, logoAt, photo: true, theme: "light" }, photo });
     assert.equal(png.readUInt32BE(16), 1080, layout);
   }
+  // Every arrangement of the photo layouts draws, for the business and for a person, with the name on or off.
+  const arranged = ["photo", "banner", "magazine", "hero", "split", "frame", "menu", "plate"];
+  for (const layout of arranged) {
+    for (const variant of [0, 1, 2, 3]) {
+      const kind = variant === 2 && layout !== "magazine" && layout !== "plate" ? "niche" : "brand";
+      const brand = { ...post.designs[0].brand, showName: variant !== 3 };
+      const png = await renderDesign("ws_studio", businessId, { spec: { ...post.designs[0], kind, brand, layout, variant, logoAt: variant === 1 ? "badge" : post.designs[0].logoAt, photo: true }, photo });
+      assert.equal(png.readUInt32BE(16), 1080, `${layout} ${variant}`);
+    }
+  }
 });
 
 test("AI painted posters carry the real logo, have their words read back, and save as they are", async () => {

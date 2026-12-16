@@ -17,7 +17,7 @@ import { brandingFor, DECORS, houseStyle, LAYOUTS, LOGO_SPOTS, THEMES } from "./
  * (the site was updated while the page was open), the page asks for a refresh.
  * Raise it whenever Create's screens and server change together.
  */
-export const STUDIO_VERSION = 4;
+export const STUDIO_VERSION = 5;
 
 const text = (value, limit) => String(value ?? "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim().slice(0, limit);
 const line = (value, limit) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
@@ -505,6 +505,8 @@ function lookFor(layout, index, house, wanted = {}) {
   return {
     logoAt: spots.includes(wanted.logoAt) ? wanted.logoAt : spots[index % Math.max(1, spots.length)] || "",
     decor: DECORS.includes(wanted.decor) ? wanted.decor : decors[index % decors.length],
+    // The arrangement (which side the photo is on, where the words sit): each of four looks differs.
+    variant: Number.isInteger(wanted.variant) && wanted.variant >= 0 && wanted.variant < 4 ? wanted.variant : index % 4,
   };
 }
 
@@ -550,7 +552,8 @@ export function designChoices({ content, kind, style, hasPhoto = false, preferre
 export function variationsOf({ layout, kind, style = null, look = "", house = null, count = 4 }) {
   const themes = themesFor(kind, style?.theme, look);
   const total = Math.min(count, kind === "personal" ? themes.length : count);
-  return Array.from({ length: total }, (_, index) => ({ layout, theme: themes[index % themes.length], ...lookFor(layout, index, house) }));
+  // Four arrangements in four colours, then the same arrangements in other colours.
+  return Array.from({ length: total }, (_, index) => ({ layout, theme: themes[(index + Math.floor(index / 4)) % themes.length], ...lookFor(layout, index, house) }));
 }
 
 /** The first choices, preferring different layouts. */
@@ -569,7 +572,7 @@ export function firstDesigns(choices, count = 3) {
 
 /** "Another design": the next choice not on screen. */
 export function nextDesign(choices, shown = []) {
-  const key = (choice) => `${choice.layout}/${choice.theme}/${choice.logoAt || ""}`;
+  const key = (choice) => `${choice.layout}/${choice.theme}/${choice.logoAt || ""}/${choice.variant || 0}`;
   const seen = new Set(shown.map(key));
   return choices.find((choice) => !seen.has(key(choice))) || null;
 }
@@ -585,6 +588,7 @@ export function designSpec({ choice, kind, content, brand, person = null, series
     theme: choice.theme,
     logoAt: choice.logoAt || LAYOUTS[choice.layout]?.logo?.[0] || "",
     decor: choice.decor || house?.decors?.[0] || "rings",
+    variant: Number(choice.variant) || 0,
     radius: house?.radius || "soft",
     stickerShape: house?.sticker || "circle",
     kind,
@@ -607,6 +611,7 @@ export function restyle(spec, choice) {
     theme: choice.theme,
     logoAt: choice.logoAt || LAYOUTS[choice.layout]?.logo?.[0] || "",
     decor: choice.decor || spec.decor,
+    variant: Number(choice.variant) || 0,
     photo: Boolean(spec.photo || LAYOUTS[choice.layout]?.photo),
   };
 }

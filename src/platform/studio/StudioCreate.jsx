@@ -355,7 +355,7 @@ function Maker({ business, overview, onOverview, onEditKit }) {
   const here = (item, photo = coverPhoto) => (item.photo || "") === (photo || "");
   const shownIn = (group, photo = coverPhoto) => designs.filter((item) => item.group === group && here(item, photo));
   const baseSpec = () => designs.find((item) => !item.painted)?.spec;
-  const looksOf = (items) => items.map((item) => ({ layout: item.spec.layout, theme: item.spec.theme, logoAt: item.spec.logoAt }));
+  const looksOf = (items) => items.map((item) => ({ layout: item.spec.layout, theme: item.spec.theme, logoAt: item.spec.logoAt, variant: item.spec.variant || 0 }));
   const candidatesFor = (group, count = 12) => (group === "ai" ? post.choices : variationsOf({ layout: group, kind: post.kind, house: post.house, count }));
 
   // Posters painted by the AI: the unpicked ones are replaced, the picked ones stay.

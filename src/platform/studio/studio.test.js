@@ -230,5 +230,8 @@ test("every business gets its own look, and layouts fit only the words they suit
   assert.equal(variations.length, 4);
   assert.equal(new Set(variations.map((item) => item.theme)).size, 4);
   assert.ok(new Set(variations.map((item) => item.logoAt)).size >= 2, "the logo moves");
+  assert.deepEqual(variations.map((item) => item.variant), [0, 1, 2, 3], "four arrangements, not only four colours");
+  const twelve = variationsOf({ layout: "banner", kind: "brand", house: one, count: 12 });
+  assert.equal(new Set(twelve.map((item) => `${item.variant}/${item.theme}`)).size, 12, "\"Another\" keeps finding new looks");
   assert.equal(variationsOf({ layout: "personal", kind: "personal" }).length, 2);
 });

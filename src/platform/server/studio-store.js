@@ -735,6 +735,7 @@ export function cleanSpec(raw = {}) {
     theme: THEMES.includes(raw.theme) ? raw.theme : "light",
     logoAt: LOGO_SPOTS.includes(raw.logoAt) ? raw.logoAt : LAYOUTS[chosen].logo[0] || "",
     decor: DECORS.includes(raw.decor) ? raw.decor : "rings",
+    variant: [0, 1, 2, 3].includes(Number(raw.variant)) ? Number(raw.variant) : 0,
     radius: ["round", "soft", "sharp"].includes(raw.radius) ? raw.radius : "soft",
     stickerShape: ["circle", "burst", "tag"].includes(raw.stickerShape) ? raw.stickerShape : "circle",
     kind,

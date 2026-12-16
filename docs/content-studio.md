@@ -60,7 +60,15 @@ company's Google Drive, ready to pick in the posting sheet.
    (Bold poster, Announcement, Big words, Photo poster, Spotlight, Side by
    side, Menu card, Full photo, Cover, Ribbon, Framed photo, Steps,
    Checklist, This vs that, Big number, Quote; Notes card for people). Each
-   opens in four looks. Layouts that don't suit the words are greyed out with
+   opens in four looks. Each look is a different arrangement, not only other
+   colours (`spec.variant` 0–3): Full photo (words at the bottom, words at the
+   top, a frame of the brand colour, a solid card), Ribbon (tilted low, tilted
+   high, straight across the middle, a tape per line), Cover (masthead left,
+   centred, a colour masthead, cover lines), Photo poster and Menu card (photo
+   above or below), Side by side (photo left or right, straight or curved
+   edge), Framed photo (photo above or below, straight or tilted), Spotlight
+   (circle right or left). "Another" goes through the arrangements in other
+   colours. Layouts that don't suit the words are greyed out with
    the reason ("Needs a photo"). Picks are kept across the bar.
 7. **AI painted** (last in the bar): the image AI paints two whole posters
    with the post's words and photo (`POST /studio/paint`). Image AIs can
