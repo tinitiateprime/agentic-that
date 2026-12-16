@@ -201,6 +201,10 @@ test("the AI's picks are drawn, and every new layout draws with a photo, a stick
       assert.equal(png.readUInt32BE(16), 1080, `${layout} ${variant}`);
     }
   }
+  // The arrangement reaches the drawing: the same words, colours and logo place draw differently.
+  const same = { ...post.designs[0], layout: "banner", theme: "brand", logoAt: "pill", photo: true };
+  const drawn = await Promise.all([0, 1, 2, 3].map((variant) => renderDesign("ws_studio", businessId, { spec: { ...same, variant }, photo })));
+  assert.equal(new Set(drawn.map((png) => png.toString("base64"))).size, 4, "four different pictures");
 });
 
 test("AI painted posters carry the real logo, have their words read back, and save as they are", async () => {

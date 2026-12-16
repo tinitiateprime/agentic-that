@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { FaFacebook, FaGoogle, FaGoogleDrive, FaInstagram, FaLinkedin, FaXTwitter, FaYoutube } from "react-icons/fa6";
 import BrandKit, { logoUrl } from "./BrandKit";
-import { coloursFromPalette, KIND_LABELS, LAYOUTS, stylesFor, THEME_LABELS } from "./brand-model";
+import { coloursFromPalette, designName, KIND_LABELS, LAYOUTS, stylesFor, THEME_LABELS } from "./brand-model";
 import { CAPTION_LIMITS, describeReference, formatSeconds, galleryFor, nextDesign, parseReference, restyle, STUDIO_VERSION, variationsOf } from "./studio-model";
 import { fileKind, photoDataUrl, renderDesignUrl, studioApi, uploadVideoToDrive, videoFrames } from "./studio-client";
 import personaStyles from "../personas/personas.module.css";
@@ -749,7 +749,7 @@ function Maker({ business, overview, onOverview, onEditKit }) {
             <button type="button" className={styles.layoutChip} data-special="true" aria-pressed={view === "ai"} onClick={() => openView("ai")}>
               <Sparkles size={15} />AI picks{pickedIn("ai") > 0 && <b>{pickedIn("ai")}</b>}
             </button>
-            {gallery.map((item) => {
+            {[...gallery.filter((item) => item.fits), ...gallery.filter((item) => !item.fits)].map((item) => {
               const Icon = LAYOUT_ICONS[item.layout] || Type;
               return (
                 <button key={item.layout} type="button" className={styles.layoutChip} aria-pressed={view === item.layout} disabled={!item.fits} title={item.why || item.label} onClick={() => openView(item.layout)}>
@@ -780,7 +780,7 @@ function Maker({ business, overview, onOverview, onEditKit }) {
           <div className={styles.designs}>
             {visible.map((item) => {
               const isPicked = picked.includes(item.key);
-              const label = item.painted ? "AI painted" : `${LAYOUTS[item.spec.layout]?.label || "Design"} · ${THEME_LABELS[item.spec.theme] || ""}`;
+              const label = item.painted ? "AI painted" : designName(item.spec);
               const slips = item.check ? [...item.check.missing.map((word) => `“${word}” is missing`), ...item.check.extra.map((word) => `“${word}” wasn't asked for`)] : [];
               return (
                 <div key={item.key} className={styles.design} data-picked={isPicked}>

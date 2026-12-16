@@ -292,6 +292,25 @@ export const LAYOUTS = {
 export const THEMES = ["light", "dark", "brand", "accent"];
 export const THEME_LABELS = { light: "Light", dark: "Dark", brand: "Brand colour", accent: "Second colour" };
 
+/** The names of a layout's four arrangements (spec.variant 0–3), shown under each design. */
+const ARRANGEMENT_NAMES = {
+  photo: ["Words below", "Words on top", "Colour frame", "Colour card"],
+  banner: ["Tilted low", "Tilted high", "Straight band", "Tapes"],
+  magazine: ["Classic cover", "Centred cover", "Colour masthead", "Cover lines"],
+  hero: ["Photo below", "Photo on top", "Photo below", "Photo on top"],
+  menu: ["Photo on top", "Photo below", "Photo on top", "Photo below"],
+  split: ["Photo left", "Photo right", "Curved left", "Curved right"],
+  frame: ["Photo below", "Photo on top", "Tilted below", "Tilted on top"],
+  plate: ["Circle right", "Circle left", "Circle right", "Circle left"],
+};
+
+/** What a design is called: its layout, then its arrangement (or its colours when the layout has one arrangement). */
+export function designName(spec) {
+  const layout = LAYOUTS[spec?.layout]?.label || "Design";
+  const arrangement = ARRANGEMENT_NAMES[spec?.layout]?.[Number(spec?.variant) || 0];
+  return `${layout} · ${arrangement || THEME_LABELS[spec?.theme] || ""}`;
+}
+
 /** Where the logo can sit: a footer bar, a header, a big round badge, centred on top, on the photo, or as a masthead. */
 export const LOGO_SPOTS = ["bar", "top", "badge", "stamp", "pill", "masthead", "corner"];
 /** Background touches. */
