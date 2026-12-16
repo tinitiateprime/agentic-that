@@ -213,6 +213,7 @@ export function emptyBrand(business = {}) {
     handle: "",
     tagline: "",
     website: text(business.profile?.website, 120),
+    showName: true,
     logo: null,
     updatedAt: null,
   };
@@ -238,6 +239,8 @@ export function cleanBrand(input = {}, current = {}) {
     handle,
     tagline: input.tagline !== undefined ? text(input.tagline, 60) : base.tagline,
     website: input.website !== undefined ? text(input.website, 120) : base.website,
+    // Whether posts type the business's name beside the logo (off when the logo is enough).
+    showName: input.showName !== undefined ? Boolean(input.showName) : base.showName !== false,
     logo,
     updatedAt: base.updatedAt || null,
   };
@@ -254,6 +257,7 @@ export function brandForDrawing(brand, business = {}) {
     heading: pair.heading,
     headingWeight: pair.headingWeight,
     body: pair.body,
+    showName: brand?.showName !== false,
     logo: brand?.logo ? { version: brand.logo.version || "", width: brand.logo.width || 1, height: brand.logo.height || 1, showsName: Boolean(brand.logo.showsName) } : null,
   };
 }

@@ -13,7 +13,7 @@ import {
 } from "../studio/brand-model.js";
 import {
   cleanCaptions, cleanContent, contentPrompt, describeReference, designChoices, designSpec, directDesigns, fallbackContent, fallbackIdeas,
-  fileBase, ideasPrompt, parseReference, postText, readContent, readIdeas,
+  fileBase, ideasPrompt, parseReference, postText, readContent, readIdeas, STUDIO_VERSION,
 } from "../studio/studio-model.js";
 import { accountLabels, SHEET_HEADERS } from "../sheets/sheet-model.js";
 import { businessSkill } from "../personas/business-model.js";
@@ -134,6 +134,7 @@ export async function studioOverview(workspaceId, businessId) {
     fonts: FONT_PAIRS,
     ai: Boolean(String(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim()),
     city: business.profile?.city || "",
+    version: STUDIO_VERSION,
   };
 }
 
@@ -574,31 +575,46 @@ export async function createPost(principal, businessId, input = {}) {
   };
 }
 
+// Four ways to photograph the same things, so the owner can choose.
+const PICTURE_ANGLES = [
+  "Shot from directly above, everything neatly arranged.",
+  "A close 45-degree angle, the main thing sharp and the background softly blurred.",
+  "In its real setting, on a table or counter, with warm natural side light.",
+  "On a clean, bright, simple background with soft shadows, like a menu or catalogue photo.",
+];
+
 /**
- * A photo-like picture of what the post is about (the AI's description of it),
- * as a JPEG data URL for the designs. Never people's faces, words or logos:
- * those come from the owner and from our templates.
+ * Up to four photo-like pictures of what the post is about (the AI's
+ * description of it), each from another angle, as JPEG data URLs for the
+ * designs. Never people's faces, words or logos: those come from the owner
+ * and from our templates.
  */
-export async function makePostPicture(workspaceId, businessId, { picture = "", kind = "brand" } = {}) {
+export async function makePostPicture(workspaceId, businessId, { picture = "", kind = "brand", count = 4 } = {}) {
   const business = await readBusinessRecord(workspaceId, businessId);
   const scene = String(picture || "").replace(/\s+/g, " ").trim().slice(0, 600);
   if (!scene) throw new StudioError("Say what the picture should show.");
   const city = business.profile?.city ? ` in ${business.profile.city}` : "";
-  const prompt = [
-    `A professional, appetising social media photo for ${kind === "personal" ? "a personal post" : `${business.name}, a ${businessType(business.type).label.toLowerCase()}${city}`}.`,
-    `It shows: ${scene}`,
-    "Realistic photo, natural soft light, rich true colours, sharp focus on the main things, simple uncluttered background, square.",
-    "No people's faces. No text, letters, numbers, labels, logos or watermarks anywhere in the picture.",
-  ].join(" ");
-  let made;
-  try {
-    made = await deps.makeImage({ prompt, aspectRatio: "1:1" });
-  } catch (error) {
+  const food = business.type === "restaurant";
+  const how = Math.max(1, Math.min(PICTURE_ANGLES.length, Number(count) || PICTURE_ANGLES.length));
+  const sharp = await sharpModule();
+  const made = await Promise.allSettled(PICTURE_ANGLES.slice(0, how).map(async (angle) => {
+    const prompt = [
+      `A professional${food ? ", appetising" : ""} social media photo for ${kind === "personal" ? "a personal post" : `${business.name}, a ${businessType(business.type).label.toLowerCase()}${city}`}.`,
+      `It shows: ${scene}`,
+      angle,
+      "Realistic photo, rich true colours, sharp focus on the main things, uncluttered, square.",
+      "No people's faces. No text, letters, numbers, labels, logos or watermarks anywhere in the picture.",
+    ].join(" ");
+    const image = await deps.makeImage({ prompt, aspectRatio: "1:1" });
+    const bytes = await sharp(image.bytes).rotate().resize(1200, 1200, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 84, mozjpeg: true }).toBuffer();
+    return toDataUrl({ mimeType: "image/jpeg", bytes });
+  }));
+  const photos = made.filter((item) => item.status === "fulfilled").map((item) => item.value);
+  if (!photos.length) {
+    const error = made.find((item) => item.status === "rejected")?.reason;
     throw new StudioError(`The picture couldn't be made (${error?.message || "the AI is busy"}). Try again, or add your own photo.`, error?.status === 503 ? 503 : 502);
   }
-  const sharp = await sharpModule();
-  const bytes = await sharp(made.bytes).rotate().resize(1400, 1400, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 86, mozjpeg: true }).toBuffer();
-  return { photo: toDataUrl({ mimeType: "image/jpeg", bytes }) };
+  return { photos, photo: photos[0] };
 }
 
 // ---------------------------------------------------------------------------
@@ -732,6 +748,7 @@ export function cleanSpec(raw = {}) {
       heading: pair.heading,
       headingWeight: pair.headingWeight,
       body: families.has(brand.body) ? brand.body : pair.body,
+      showName: brand.showName !== false,
       logo: brand.logo ? { version: String(brand.logo.version || "").slice(0, 20), width: Number(brand.logo.width) || 1, height: Number(brand.logo.height) || 1, showsName: Boolean(brand.logo.showsName) } : null,
     },
     person: raw.person?.name ? { name: String(raw.person.name).slice(0, 40), role: String(raw.person.role || "").slice(0, 40) } : null,

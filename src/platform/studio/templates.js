@@ -207,6 +207,8 @@ function R(spec, size) {
 }
 
 const headingWeight = (spec, bold = 800) => (spec.brand.headingWeight === 400 ? 400 : bold);
+/** Whether the business's name is typed beside its logo (the owner can turn it off when the logo is enough). */
+const named = (spec) => spec.brand.showName !== false;
 
 /** A headline in its chosen lines, the highlighted words coloured (or marked underneath). */
 function Headline({ value, highlight = "", size, rows = null, color, accent, font, weight, marker = "", lineHeight = 1.06, align = "flex-start" }) {
@@ -282,13 +284,14 @@ function BrandBar({ spec, assets, p, cta = true }) {
   // A round or square one (an emblem) always gets the name beside it: its own small words can't be read in a post.
   const ratio = (logo?.width || 1) / (logo?.height || 1);
   const wide = Boolean(assets.logo && logo?.showsName && ratio >= 1.6);
+  const typed = !wide && named(spec);
   return box(
     { position: "absolute", left: 0, right: 0, bottom: 0, height: 150, padding: `0 ${PAD}px`, alignItems: "center", justifyContent: "space-between", background: p.footerBg, borderTop: `4px solid ${p.ink === p.footerInk ? p.ink : p.line}` },
     box({ alignItems: "center" },
       wide
         ? h("img", { src: assets.logo, height: Math.min(90, 420 / ratio), width: Math.min(90, 420 / ratio) * ratio })
-        : LogoBadge({ spec, assets, size: 100, ring: p.footerBg === "#FFFFFF" ? "#EEEEEE" : "" }),
-      !wide ? box({ flexDirection: "column", marginLeft: 24 },
+        : LogoBadge({ spec, assets, size: 118, ring: p.footerBg === "#FFFFFF" ? "#EEEEEE" : "" }),
+      typed ? box({ flexDirection: "column", marginLeft: 24 },
         box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 36, color: p.footerInk, letterSpacing: "-0.02em" }, spec.brand.name),
         spec.brand.handle ? box({ fontFamily: spec.brand.body, fontSize: 25, color: mix(p.footerInk, p.footerBg, 0.4), marginTop: 2 }, spec.brand.handle) : null,
       ) : null,
@@ -319,18 +322,21 @@ function SeriesPill({ spec, p }) {
 /** The small logo and name at the top right of a person's post. */
 function CornerBrand({ spec, assets, p }) {
   return box({ alignItems: "center" },
-    LogoBadge({ spec, assets, size: 64, ring: p.line }),
-    box({ marginLeft: 14, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: 26, color: p.ink }, spec.brand.name));
+    LogoBadge({ spec, assets, size: 78, ring: p.line }),
+    named(spec) ? box({ marginLeft: 14, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: 26, color: p.ink }, spec.brand.name) : null);
 }
 
 /** The logo and name on a white pill, for pictures over a photo. */
 function PhotoPill({ spec, assets, left = PAD - 16, top = PAD - 16 }) {
   const ink = spec.brand.colours.ink;
-  return box({ position: "absolute", left, top, alignItems: "center", padding: "10px 28px 10px 10px", borderRadius: 999, background: "rgba(255,255,255,0.95)" },
-    LogoBadge({ spec, assets, size: 76 }),
-    box({ marginLeft: 16, flexDirection: "column" },
-      box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 30, color: ink, letterSpacing: "-0.01em" }, spec.branding === "person" && spec.person ? spec.person.name : spec.brand.name),
-      box({ fontSize: 21, color: mix(ink, "#FFFFFF", 0.4) }, spec.branding === "person" ? spec.brand.name : spec.brand.handle || spec.brand.tagline || "")));
+  const person = spec.branding === "person" && spec.person;
+  // The logo alone, big, when the owner turned the name off (a person's post still says whose it is).
+  if (!named(spec) && !person) return box({ position: "absolute", left, top, padding: 8, borderRadius: 999, background: "rgba(255,255,255,0.95)" }, LogoBadge({ spec, assets, size: 124 }));
+  return box({ position: "absolute", left, top, alignItems: "center", padding: "10px 30px 10px 10px", borderRadius: 999, background: "rgba(255,255,255,0.95)" },
+    LogoBadge({ spec, assets, size: 96 }),
+    box({ marginLeft: 18, flexDirection: "column" },
+      box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 33, color: ink, letterSpacing: "-0.01em" }, person ? spec.person.name : spec.brand.name),
+      box({ fontSize: 22, color: mix(ink, "#FFFFFF", 0.4) }, person ? (named(spec) ? spec.brand.name : "") : spec.brand.handle || spec.brand.tagline || "")));
 }
 
 /** The logo big and round, with a ring in the brand's colour. */
@@ -357,13 +363,13 @@ function chrome(spec, assets, p) {
   if (spec.logoAt === "top") {
     const handleBelow = brand.tagline && brand.handle;
     return {
-      top: 124, bottom: cta || handleBelow ? 118 : 40, narrow: 0,
+      top: 146, bottom: cta || handleBelow ? 118 : 40, narrow: 0,
       nodes: [
-        box({ position: "absolute", left: PAD, top: PAD - 20, alignItems: "center" },
-          LogoBadge({ spec, assets, size: 100, ring: p.line }),
-          box({ flexDirection: "column", marginLeft: 20 },
+        box({ position: "absolute", left: PAD, top: PAD - 24, alignItems: "center" },
+          LogoBadge({ spec, assets, size: 126, ring: p.line }),
+          named(spec) ? box({ flexDirection: "column", marginLeft: 22 },
             box({ fontFamily: brand.heading, fontWeight: headingWeight(spec), fontSize: 34, color: p.ink, letterSpacing: "-0.02em", lineHeight: 1.1 }, brand.name),
-            second ? box({ fontFamily: brand.body, fontSize: 23, color: p.muted, marginTop: 4 }, second) : null)),
+            second ? box({ fontFamily: brand.body, fontSize: 23, color: p.muted, marginTop: 4 }, second) : null) : null),
         cta || handleBelow ? box({ position: "absolute", left: PAD, right: PAD, bottom: PAD - 24, alignItems: "center", justifyContent: "space-between" },
           box({ fontFamily: brand.body, fontSize: 25, color: p.muted }, handleBelow ? brand.handle : ""), cta) : null,
       ],
@@ -371,24 +377,24 @@ function chrome(spec, assets, p) {
   }
   if (spec.logoAt === "badge") {
     return {
-      top: 0, bottom: 132, narrow: 200,
+      top: 0, bottom: 132, narrow: 220,
       nodes: [
-        BigBadge({ spec, assets, p, size: 176, style: { right: PAD - 24, top: PAD - 24 } }),
+        BigBadge({ spec, assets, p, size: 200, style: { right: PAD - 26, top: PAD - 26 } }),
         box({ position: "absolute", left: PAD, right: PAD, bottom: PAD - 26, paddingTop: 24, alignItems: "center", justifyContent: "space-between", borderTop: `3px solid ${p.line}` },
           box({ flexDirection: "column" },
-            box({ fontFamily: brand.heading, fontWeight: headingWeight(spec), fontSize: 32, color: p.ink, letterSpacing: "-0.02em" }, brand.name),
-            brand.handle ? box({ fontFamily: brand.body, fontSize: 22, color: p.muted }, brand.handle) : null),
+            named(spec) ? box({ fontFamily: brand.heading, fontWeight: headingWeight(spec), fontSize: 32, color: p.ink, letterSpacing: "-0.02em" }, brand.name) : null,
+            brand.handle ? box({ fontFamily: brand.body, fontSize: named(spec) ? 22 : 26, color: p.muted }, brand.handle) : null),
           cta),
       ],
     };
   }
   if (spec.logoAt === "stamp") {
     return {
-      top: 178, bottom: cta ? 124 : 40, narrow: 0,
+      top: named(spec) ? 206 : 168, bottom: cta ? 124 : 40, narrow: 0,
       nodes: [
-        box({ position: "absolute", left: 0, right: 0, top: PAD - 28, flexDirection: "column", alignItems: "center" },
-          LogoBadge({ spec, assets, size: 112, ring: p.line }),
-          box({ marginTop: 12, fontFamily: brand.body, fontWeight: 600, fontSize: 22, letterSpacing: "0.2em", textTransform: "uppercase", color: p.muted }, brand.name)),
+        box({ position: "absolute", left: 0, right: 0, top: PAD - 30, flexDirection: "column", alignItems: "center" },
+          LogoBadge({ spec, assets, size: 140, ring: p.line }),
+          named(spec) ? box({ marginTop: 12, fontFamily: brand.body, fontWeight: 600, fontSize: 22, letterSpacing: "0.2em", textTransform: "uppercase", color: p.muted }, brand.name) : null),
         cta ? box({ position: "absolute", left: 0, right: 0, bottom: PAD - 18, justifyContent: "center" }, cta) : null,
       ],
     };
@@ -793,13 +799,13 @@ function photo(spec, assets, p) {
   return photoFrame(font,
     Photo({ assets, width: SIZE, height: SIZE, style: { position: "absolute", left: 0, top: 0 } }),
     ...shade({ top: 240, bottom: 720 }),
-    badge ? BigBadge({ spec, assets, p: { ...p, stickerBg: o.accent }, size: 150, style: { left: PAD - 16, top: PAD - 16 } }) : PhotoPill({ spec, assets }),
+    badge ? BigBadge({ spec, assets, p: { ...p, stickerBg: o.accent }, size: 176, style: { left: PAD - 16, top: PAD - 16 } }) : PhotoPill({ spec, assets }),
     Sticker({ spec, p: { ...p, stickerBg: o.accent, stickerInk: textOn(o.accent, spec.brand.colours.ink) }, size: 200, rotate: 10, style: { right: PAD - 20, top: PAD - 20 } }),
     box({ position: "absolute", left: PAD, right: PAD, bottom: PAD, flexDirection: "column" },
       spec.content.eyebrow ? Pill({ value: spec.content.eyebrow, bg: o.accent, color: textOn(o.accent, spec.brand.colours.ink), font, size: 23 }) : null,
       box({ marginTop: 22 }, Headline({ value: spec.content.headline, highlight: spec.content.highlight, ...(({ size, lines }) => ({ size, rows: lines }))(layoutHeadline(spec.content.headline, { width: W, lines: 3, max: 104, min: 50, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.035 })), color: "#FFFFFF", accent: o.accent, font: spec.brand.heading, weight: spec.brand.headingWeight })),
       box({ marginTop: 24, justifyContent: "space-between", alignItems: "center" },
-        box({ fontSize: 31, color: "rgba(255,255,255,0.86)", maxWidth: 640, lineHeight: 1.3 }, badge ? `${spec.brand.name}${spec.brand.handle ? ` · ${spec.brand.handle}` : ""}` : spec.content.subline || ""),
+        box({ fontSize: 31, color: "rgba(255,255,255,0.86)", maxWidth: 640, lineHeight: 1.3 }, badge ? [named(spec) ? spec.brand.name : "", spec.brand.handle].filter(Boolean).join(" · ") : spec.content.subline || ""),
         spec.content.cta ? Pill({ value: spec.content.cta, bg: "#FFFFFF", color: spec.brand.colours.ink, font, size: 27, self: "center" }) : null)),
   );
 }
@@ -833,8 +839,8 @@ function hero(spec, assets, p) {
   const person = spec.branding === "person";
   const full = spec.branding === "full";
   const at = full ? spec.logoAt : "";
-  const headerTop = at === "top" ? 124 : person ? 86 : 0;
-  const narrow = at === "badge" ? 190 : 0;
+  const headerTop = at === "top" ? 146 : person ? 96 : 0;
+  const narrow = at === "badge" ? 214 : 0;
   const sub = { width: W - (spec.content.sticker ? 240 : narrow), maxLines: 2, size: 32, marginTop: 14 };
   const head = headlineHeight(spec, { width: W - narrow, lines: 2, max: 92, min: 50 });
   const top = PAD + headerTop + (spec.content.eyebrow ? 44 : 0) + head + sublineHeight(spec, sub) + 44;
@@ -843,11 +849,11 @@ function hero(spec, assets, p) {
   const radius = R(spec, 70);
   return frame(p, font,
     spec.decor === "dots" || spec.decor === "confetti" ? Decor({ spec, p, assets }) : null,
-    at === "top" ? box({ position: "absolute", left: PAD, top: PAD - 20, alignItems: "center" },
-      LogoBadge({ spec, assets, size: 100, ring: p.line }),
-      box({ flexDirection: "column", marginLeft: 20 },
+    at === "top" ? box({ position: "absolute", left: PAD, top: PAD - 24, alignItems: "center" },
+      LogoBadge({ spec, assets, size: 126, ring: p.line }),
+      named(spec) ? box({ flexDirection: "column", marginLeft: 22 },
         box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 34, color: p.ink, letterSpacing: "-0.02em" }, spec.brand.name),
-        spec.brand.handle || spec.brand.tagline ? box({ fontSize: 23, color: p.muted }, spec.brand.tagline || spec.brand.handle) : null)) : null,
+        spec.brand.handle || spec.brand.tagline ? box({ fontSize: 23, color: p.muted }, spec.brand.tagline || spec.brand.handle) : null) : null) : null,
     person ? box({ position: "absolute", left: PAD, right: PAD, top: PAD - 10, justifyContent: "space-between", alignItems: "center" }, SeriesPill({ spec, p }) || box({}), CornerBrand({ spec, assets, p })) : null,
     box({ position: "absolute", left: PAD, right: PAD, top: PAD + headerTop, flexDirection: "column" },
       Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
@@ -855,10 +861,10 @@ function hero(spec, assets, p) {
       subline(spec, p, sub),
     ),
     Photo({ assets, width: SIZE, height: SIZE - top - bottom, radius: `${radius}px ${radius}px 0 0`, style: { position: "absolute", left: 0, top } }),
-    at === "badge" ? BigBadge({ spec, assets, p, size: 172, style: { right: PAD - 20, top: PAD - 20 } }) : null,
+    at === "badge" ? BigBadge({ spec, assets, p, size: 196, style: { right: PAD - 22, top: PAD - 22 } }) : null,
     Sticker({ spec, p, size: 200, rotate: -10, style: { right: PAD - 10, top: top - 70 } }),
     !bar && spec.content.cta && !person ? box({ position: "absolute", right: PAD, bottom: PAD - 10 }, Pill({ value: spec.content.cta, bg: "#FFFFFF", color: spec.brand.colours.ink, font, size: 28 })) : null,
-    at === "badge" && !bar ? box({ position: "absolute", left: PAD, bottom: PAD - 6, padding: "10px 24px", borderRadius: 999, background: "rgba(255,255,255,0.94)", fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 28, color: spec.brand.colours.ink }, spec.brand.name) : null,
+    at === "badge" && !bar && named(spec) ? box({ position: "absolute", left: PAD, bottom: PAD - 6, padding: "10px 24px", borderRadius: 999, background: "rgba(255,255,255,0.94)", fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 28, color: spec.brand.colours.ink }, spec.brand.name) : null,
     bar ? BrandBar({ spec, assets, p }) : null,
     person ? box({ position: "absolute", left: PAD, bottom: PAD - 10, padding: "12px 26px", borderRadius: 999, background: "rgba(255,255,255,0.94)", flexDirection: "column" },
       spec.signature ? box({ fontFamily: "Caveat", fontWeight: 700, fontSize: 46, lineHeight: 1, color: spec.brand.colours.primary }, (spec.person?.name || "").split(/\s+/)[0]) : null,
@@ -906,10 +912,10 @@ function split(spec, assets, p) {
   const points = spec.content.points.slice(0, 3);
   return frame(p, font,
     Photo({ assets, width: half, height: SIZE, style: { position: "absolute", left: 0, top: 0 } }),
-    box({ position: "absolute", left: half, top: 0, width: SIZE - half, height: SIZE, flexDirection: "column", padding: `${PAD - 10 + (badge ? 150 : 0)}px 60px ${PAD - 10}px 60px` },
+    box({ position: "absolute", left: half, top: 0, width: SIZE - half, height: SIZE, flexDirection: "column", padding: `${PAD - 10 + (badge ? 170 : 0)}px 60px ${PAD - 10}px 60px` },
       full && !badge ? box({ alignItems: "center", marginBottom: 40 },
-        LogoBadge({ spec, assets, size: 84, ring: p.line }),
-        box({ marginLeft: 16, flexDirection: "column" },
+        LogoBadge({ spec, assets, size: 110, ring: p.line }),
+        !named(spec) ? null : box({ marginLeft: 16, flexDirection: "column" },
           box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 28, color: p.ink, letterSpacing: "-0.02em" }, spec.brand.name),
           spec.brand.handle ? box({ fontSize: 21, color: p.muted }, spec.brand.handle) : null)) : null,
       person ? box({ marginBottom: 36 }, SeriesPill({ spec, p }) || Eyebrow({ value: spec.brand.name, color: p.eyebrow, font, size: 22 })) : null,
@@ -927,12 +933,12 @@ function split(spec, assets, p) {
           box({ fontSize: 22, color: p.muted, marginTop: 4 }, `${spec.person?.name || ""} · ${spec.brand.name}`))
         : badge
           ? box({ flexDirection: "column" },
-            box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 30, color: p.ink }, spec.brand.name),
+            named(spec) ? box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 30, color: p.ink }, spec.brand.name) : null,
             spec.brand.handle ? box({ fontSize: 22, color: p.muted }, spec.brand.handle) : null,
             spec.content.cta ? box({ marginTop: 18 }, Pill({ value: spec.content.cta, bg: p.accent, color: p.onAccent, font, size: 27 })) : null)
           : spec.content.cta ? Pill({ value: spec.content.cta, bg: p.accent, color: p.onAccent, font, size: 27 }) : null,
     ),
-    badge ? BigBadge({ spec, assets, p, size: 160, style: { left: half - 80, top: PAD - 20 } }) : null,
+    badge ? BigBadge({ spec, assets, p, size: 184, style: { left: half - 92, top: PAD - 24 } }) : null,
     Sticker({ spec, p, size: 190, rotate: -10, style: { left: half - 230, bottom: PAD } }),
   );
 }
@@ -975,16 +981,16 @@ function menu(spec, assets, p) {
 function magazine(spec, assets, p) {
   const font = spec.brand.body;
   const o = overPhoto(spec, p);
-  const name = spec.brand.name;
-  const logoSize = 96;
-  const nameSize = fitSize(name, { width: W - logoSize - 24, lines: 1, max: 120, min: 48, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.03 });
+  const name = named(spec) ? spec.brand.name : "";
+  const logoSize = name ? 120 : 150;
+  const nameSize = name ? fitSize(name, { width: W - logoSize - 24, lines: 1, max: 120, min: 48, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.03 }) : 0;
   return photoFrame(font,
     Photo({ assets, width: SIZE, height: SIZE, style: { position: "absolute", left: 0, top: 0 } }),
     ...shade({ top: 380, bottom: 640 }),
     box({ position: "absolute", left: PAD, right: PAD, top: PAD - 24, flexDirection: "column" },
       box({ alignItems: "center" },
         LogoBadge({ spec, assets, size: logoSize }),
-        box({ marginLeft: 24, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight, fontSize: nameSize, color: "#FFFFFF", letterSpacing: "-0.03em", lineHeight: 1 }, name)),
+        name ? box({ marginLeft: 24, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight, fontSize: nameSize, color: "#FFFFFF", letterSpacing: "-0.03em", lineHeight: 1 }, name) : null),
       box({ marginTop: 18, paddingTop: 14, borderTop: "2px solid rgba(255,255,255,0.6)", justifyContent: "space-between", fontSize: 22, letterSpacing: "0.16em", textTransform: "uppercase", color: "rgba(255,255,255,0.9)" },
         box({}, spec.content.eyebrow || spec.brand.tagline || ""), box({}, spec.brand.handle || ""))),
     Sticker({ spec, p: { ...p, stickerBg: o.accent, stickerInk: textOn(o.accent, spec.brand.colours.ink) }, size: 210, rotate: 12, style: { right: PAD - 20, top: 380 } }),
@@ -1009,13 +1015,13 @@ function banner(spec, assets, p) {
   return photoFrame(font,
     Photo({ assets, width: SIZE, height: SIZE, style: { position: "absolute", left: 0, top: 0 } }),
     ...shade({ top: 230, bottom: 420, strength: 0.55 }),
-    badge ? BigBadge({ spec, assets, p: { ...p, stickerBg: o.accent }, size: 150, style: { left: PAD - 16, top: PAD - 16 } }) : PhotoPill({ spec, assets }),
+    badge ? BigBadge({ spec, assets, p: { ...p, stickerBg: o.accent }, size: 176, style: { left: PAD - 16, top: PAD - 16 } }) : PhotoPill({ spec, assets }),
     Sticker({ spec, p: { ...p, stickerBg: o.accent, stickerInk: textOn(o.accent, spec.brand.colours.ink) }, size: 196, rotate: 10, style: { right: PAD - 20, top: PAD - 20 } }),
     box({ position: "absolute", left: -60, right: -60, top: bandTop, height: bandHeight, background: o.band, transform: "rotate(-4deg)", flexDirection: "column", justifyContent: "center", padding: `0 ${PAD + 80}px` },
       spec.content.eyebrow ? box({ fontSize: 24, fontWeight: 600, letterSpacing: "0.16em", textTransform: "uppercase", color: o.bandAccent, marginBottom: 12 }, spec.content.eyebrow) : null,
       Headline({ value: spec.content.headline, highlight: spec.content.highlight, size: fitted.size, rows: fitted.lines, color: o.bandInk, accent: o.bandAccent, font: hFont, weight })),
     tag ? box({ position: "absolute", left: PAD + 30, top: bandTop + bandHeight + 36, padding: "16px 34px", background: o.second, color: textOn(o.second, spec.brand.colours.ink), transform: "rotate(-4deg)", fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: 32, borderRadius: R(spec, 12) }, tag) : null,
-    badge ? box({ position: "absolute", right: PAD, bottom: PAD - 10, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 30, color: "#FFFFFF" }, spec.brand.name) : null,
+    badge && named(spec) ? box({ position: "absolute", right: PAD, bottom: PAD - 10, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 30, color: "#FFFFFF" }, spec.brand.name) : null,
   );
 }
 

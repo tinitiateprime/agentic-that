@@ -156,8 +156,10 @@ test("no photo but the post names dishes: an AI picture is offered, then made, a
   assert.match(post.picture, /idlis/);
   assert.ok(post.photoChoices.some((choice) => choice.layout === "photo"));
   assert.ok(post.photoPlan.length === 4 && post.photoPlan.filter((choice) => ["hero", "plate", "photo", "split", "menu", "banner", "magazine", "frame"].includes(choice.layout)).length >= 3, "the picture leads the designs");
-  const { photo } = await makePostPicture("ws_studio", businessId, { picture: post.picture, kind: "brand" });
+  const { photo, photos } = await makePostPicture("ws_studio", businessId, { picture: post.picture, kind: "brand" });
   assert.match(photo, /^data:image\/jpeg;base64,/);
+  assert.equal(photos.length, 4, "four pictures to choose from");
+  assert.equal(new Set(asked.slice(0, 4)).size, 4, "each from another angle");
   assert.match(asked[0], /No people's faces. No text/);
   const png = await renderDesign("ws_studio", businessId, { spec: { ...post.designs[0], layout: "photo", photo: true }, photo });
   assert.equal(png.readUInt32BE(16), 1080);
@@ -214,4 +216,15 @@ test("AI painted posters carry the real logo, have their words read back, and sa
   const saved = drive.at(-1).files.find((file) => file.name.endsWith(".png"));
   assert.equal(saved.bytes.readUInt32BE(16), 1080);
   await assert.rejects(paintPost(owner, businessId, { content: { headline: "" } }), /headline/);
+});
+
+test("the name beside the logo can be turned off, and it's remembered", async () => {
+  const overview = await saveBrand(owner, businessId, { showName: false });
+  assert.equal(overview.brand.showName, false);
+  assert.equal(overview.drawing.showName, false);
+  assert.equal(typeof overview.version, "number", "the page can tell when Create was updated");
+  const { post } = await createPost(owner, businessId, { who: "business", kind: "brand", idea: "projects", aiPicture: false });
+  assert.ok(post.designs.every((spec) => spec.brand.showName === false));
+  for (const spec of post.designs.slice(0, 2)) assert.equal((await renderDesign("ws_studio", businessId, { spec })).readUInt32BE(16), 1080);
+  assert.equal((await saveBrand(owner, businessId, { showName: true })).brand.showName, true);
 });

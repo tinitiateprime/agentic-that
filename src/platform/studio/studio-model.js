@@ -12,6 +12,13 @@
 
 import { brandingFor, DECORS, houseStyle, LAYOUTS, LOGO_SPOTS, THEMES } from "./brand-model.js";
 
+/**
+ * Create's version. The page and the server each carry it; when they differ
+ * (the site was updated while the page was open), the page asks for a refresh.
+ * Raise it whenever Create's screens and server change together.
+ */
+export const STUDIO_VERSION = 4;
+
 const text = (value, limit) => String(value ?? "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim().slice(0, limit);
 const line = (value, limit) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
 

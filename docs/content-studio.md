@@ -39,8 +39,13 @@ company's Google Drive, ready to pick in the posting sheet.
    from the business details, and the things it names (dishes, products) are
    named in the words. With no photo, "Make an AI photo of what I mention"
    (on by default) has the AI describe a photo of those things; a second
-   request (`POST /studio/picture`) makes it (no faces, words or logos) and the
-   designs are drawn around it ("Another picture" makes a new one). The AI writes the words on the picture and the text for
+   request (`POST /studio/picture`) makes **four** pictures of it from
+   different angles (from above, close up, in a real setting, on a clean
+   background; no faces, words or logos). They sit in a row above the
+   designs: tapping one shows the designs drawn with it, and "More designs",
+   the layout bar and "AI painted" use the picture on screen. Picks keep their
+   own picture, so posts from different pictures can be saved together. "New
+   pictures" makes four more. The AI writes the words on the picture and the text for
    every app (Instagram, Facebook, LinkedIn, X, YouTube title and
    description, Google for the business's own posts), within each app's
    limits and with search-friendly words. As art director, the AI also picks
@@ -64,7 +69,11 @@ company's Google Drive, ready to pick in the posting sheet.
    to leave the top-left corner plain, and our real logo and name are laid
    there; it never draws a logo. Painted posters keep the words they were
    painted with ("Paint again" after changing them).
-8. **Save to Drive**: each picked picture goes to `Media/<Business> posts/`
+8. **Name beside the logo**: a tick box under the designs ("Show
+   “Business” beside the logo") turns the business name off on every design
+   when the logo is enough. It is kept in the brand kit (`showName`), so
+   later posts remember it. Not shown for personal posts.
+9. **Save to Drive**: each picked picture goes to `Media/<Business> posts/`
    with a `.txt` of the same name holding every app's text. A video goes
    straight from the browser to Drive (resumable upload) with the picked
    design as its cover. **Save and plan in sheet** also adds rows to the
@@ -90,6 +99,9 @@ replaced. If the .txt is edited in Drive, the new words are used.
   background touches (dots, its own icons, stripes, arches, fine lines,
   grids, confetti…), corner shape and sticker shape come from its kind and
   its id, so two restaurants don't get the same-looking posts.
+- When Create changes, `STUDIO_VERSION` (studio-model.js) goes up. A page
+  opened before the change sees a different version from the server and asks
+  to be refreshed, so old screens never draw new designs with blank words.
 - No blurred shadows and no clipped photos in the templates: both make a
   picture take twice as long to draw.
 
