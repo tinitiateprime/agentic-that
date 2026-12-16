@@ -175,3 +175,60 @@ test("the owner's idea leads, and the AI may describe a photo of what it names",
   const words = readContent({ headline: "Hot idly and dosa now", captions: { instagram: "Ready!" }, picture: "Idli, dosa and vada on a banana leaf" });
   assert.equal(words.picture, "Idli, dosa and vada on a banana leaf");
 });
+
+test("art direction: the AI's picks lead, every design differs, and unfit picks are left out", async () => {
+  const { directDesigns, readArt, contentPrompt } = await import("./studio-model.js");
+  const { houseStyle } = await import("./brand-model.js");
+  const content = cleanContent({ headline: "Hot idly and vada are ready", sticker: "Ready now", points: [{ label: "Soft", text: "Idly" }, { label: "Crispy", text: "Vada" }] });
+  const house = houseStyle({ type: "restaurant", id: "biz_1" });
+  const art = readArt([
+    { layout: "announce", colours: "brand", logo: "stamp", decor: "dots" },
+    { layout: "hero", colours: "light", logo: "top" },
+    { layout: "made-up", colours: "purple" },
+    { layout: "bigtype", colours: "brand", logo: "nowhere" },
+  ]);
+  assert.deepEqual(art.map((item) => item.layout), ["announce", "hero", "bigtype"], "unknown layouts are dropped");
+  assert.equal(art[2].logoAt, "", "unknown logo spots are dropped");
+  // Without a photo the photo layout can't be used; the others fill in.
+  const plain = directDesigns({ content, kind: "brand", art, house });
+  assert.equal(plain.length, 4);
+  assert.deepEqual(plain.slice(0, 2).map((item) => item.layout), ["announce", "bigtype"]);
+  assert.ok(!plain.some((item) => item.layout === "hero"));
+  assert.equal(new Set(plain.map((item) => item.layout)).size, 4, "four different layouts");
+  assert.equal(new Set(plain.map((item) => item.theme)).size, 4, "and four different colours");
+  assert.equal(plain[0].logoAt, "stamp");
+  assert.equal(plain[0].decor, "dots");
+  // With a photo, the photo layouts come in.
+  const withPhoto = directDesigns({ content, kind: "brand", art, house, hasPhoto: true });
+  assert.ok(withPhoto.some((item) => item.layout === "hero"));
+  // The prompt tells the AI about every layout and this business's own touches.
+  const prompt = contentPrompt({ business: { name: "NK", profile: {} }, skill: "", kind: "brand", idea: "x", layouts: ["poster", "hero", "menu"], house });
+  assert.match(prompt, /art director/);
+  assert.match(prompt, /- menu: a list of items/);
+  assert.match(prompt, /"sticker"/);
+});
+
+test("every business gets its own look, and layouts fit only the words they suit", async () => {
+  const { houseStyle } = await import("./brand-model.js");
+  const { galleryFor, layoutFits, variationsOf } = await import("./studio-model.js");
+  const one = houseStyle({ type: "restaurant", id: "biz_a" });
+  assert.deepEqual(houseStyle({ type: "restaurant", id: "biz_a" }), one, "the same business always looks the same");
+  assert.ok(["icons", "dots", "blob", "arch"].includes(one.decors[0]));
+  const looks = new Set(["a", "b", "c", "d", "e", "f", "g", "h"].map((id) => JSON.stringify(houseStyle({ type: "restaurant", id }))));
+  assert.ok(looks.size >= 3, "restaurants don't all look alike");
+  assert.notDeepEqual(houseStyle({ type: "gym", id: "x" }).decors, houseStyle({ type: "salon", id: "x" }).decors);
+  const dishes = cleanContent({ headline: "Breakfast is ready", points: [{ label: "Soft", text: "Idly" }, { label: "Crispy", text: "Dosa" }] });
+  assert.equal(layoutFits("menu", { content: dishes, kind: "brand", hasPhoto: true }), true);
+  assert.equal(layoutFits("menu", { content: dishes, kind: "brand", hasPhoto: false }), false, "photo layouts need a photo");
+  assert.equal(layoutFits("steps", { content: dishes, kind: "brand" }), false, "a list of dishes is never steps");
+  assert.equal(layoutFits("steps", { content: cleanContent({ headline: "x", points: [{ label: "Week 1", text: "a" }, { label: "Week 2", text: "b" }] }), kind: "brand" }), true);
+  const gallery = galleryFor({ content: dishes, kind: "brand", hasPhoto: false });
+  assert.equal(gallery.find((item) => item.layout === "hero").why, "Needs a photo");
+  assert.equal(gallery.find((item) => item.layout === "compare").why, "Needs two sides");
+  assert.ok(gallery.find((item) => item.layout === "poster").fits);
+  const variations = variationsOf({ layout: "poster", kind: "brand", house: one });
+  assert.equal(variations.length, 4);
+  assert.equal(new Set(variations.map((item) => item.theme)).size, 4);
+  assert.ok(new Set(variations.map((item) => item.logoAt)).size >= 2, "the logo moves");
+  assert.equal(variationsOf({ layout: "personal", kind: "personal" }).length, 2);
+});

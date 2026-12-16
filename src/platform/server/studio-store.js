@@ -1,17 +1,19 @@
-// Create: brand kits, styles, making posts (the AI writes the words, our
-// templates draw the pictures) and saving them to the company's Google Drive.
+// Create: brand kits, styles, making posts (the AI writes the words and art
+// directs four designs, our templates draw them; or the AI paints a whole
+// poster that we check for spelling and give the real logo) and saving them
+// to the company's Google Drive.
 // Rules and words: studio/brand-model.js, studio/studio-model.js. Pictures:
 // studio-render.js. Records: studio-records.js.
 
 import { lookup } from "node:dns/promises";
 import net from "node:net";
 import {
-  brandForDrawing, builtInStyles, cleanBrand, cleanHex, cleanStyle, coloursFromPalette, emptyBrand, FONT_PAIRS, fontPair,
-  KINDS, LAYOUTS, paletteFromPixels, styleForPerson, THEMES,
+  brandForDrawing, builtInStyles, cleanBrand, cleanHex, cleanStyle, coloursFromPalette, DECORS, emptyBrand, FONT_PAIRS, fontPair,
+  houseStyle, KINDS, LAYOUTS, LOGO_SPOTS, paletteFromPixels, styleForPerson, THEMES,
 } from "../studio/brand-model.js";
 import {
-  cleanCaptions, cleanContent, contentPrompt, describeReference, designChoices, designSpec, fallbackContent, fallbackIdeas,
-  fileBase, firstDesigns, ideasPrompt, parseReference, postText, readContent, readIdeas,
+  cleanCaptions, cleanContent, contentPrompt, describeReference, designChoices, designSpec, directDesigns, fallbackContent, fallbackIdeas,
+  fileBase, ideasPrompt, parseReference, postText, readContent, readIdeas,
 } from "../studio/studio-model.js";
 import { accountLabels, SHEET_HEADERS } from "../sheets/sheet-model.js";
 import { businessSkill } from "../personas/business-model.js";
@@ -20,7 +22,7 @@ import { geminiJson, readBusinessRecord } from "./businesses-store.js";
 import { generateImage } from "./gemini-images.js";
 import { listPersonaViews, personaAccountChoices } from "./personas-store.js";
 import { companyDriveFileInfo, companyDriveFolder, companyDriveStatus, importRowsToSheet, saveToCompanyDrive } from "./publishing-sheet-store.js";
-import { renderLettersLogo, renderPost, renderProfilePicture } from "./studio-render.js";
+import { renderLettersLogo, renderLogoOverlay, renderPost, renderProfilePicture } from "./studio-render.js";
 import { logoStore, rememberSaved, studioStore } from "./studio-records.js";
 
 export class StudioError extends Error {
@@ -42,6 +44,7 @@ let deps = {
   driveFile: companyDriveFileInfo,
   addSheetRows: importRowsToSheet,
   render: renderPost,
+  renderOverlay: renderLogoOverlay,
   fetchPage: fetchPageText,
   now: () => Date.now(),
 };
@@ -52,6 +55,7 @@ export const studioTestHooks = {
   },
 };
 
+const SQUARE = 1080;
 const PHOTO_TYPES = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const MAX_FRAMES = 4;
@@ -502,9 +506,11 @@ export async function createPost(principal, businessId, input = {}) {
     }
   }
   const skill = businessSkill(business);
+  // This business's own look (its touches, corners and sticker), so its posts never look like another's.
+  const house = houseStyle({ type: business.type, id: business.id });
   const prompt = contentPrompt({
     business, skill, who: person, kind, idea, hasPhoto: Boolean(photo), hasVideo: frames.length > 0, reference, pageText,
-    series: seriesName, layouts: Object.keys(LAYOUTS).filter((layout) => LAYOUTS[layout].kinds.includes(kind)),
+    series: seriesName, layouts: Object.keys(LAYOUTS).filter((layout) => LAYOUTS[layout].kinds.includes(kind)), house,
   });
   const parts = [{ text: prompt }];
   if (photo) parts.push(inlinePart(photo));
@@ -530,12 +536,17 @@ export async function createPost(principal, businessId, input = {}) {
   const hasPhoto = Boolean(photo || frames.length);
   // No photo, but the post is about things people can see (dishes, products): an AI picture of them can be made next.
   const picture = !hasPhoto && input.aiPicture !== false && words.picture && !words.plain ? words.picture : "";
-  const photoChoices = picture ? designChoices({ content: words.content, kind, style: used, hasPhoto: true, preferred: words.layouts, look: reference?.use !== "idea" ? words.look : "" }) : [];
-  const choices = designChoices({ content: words.content, kind, style: used, hasPhoto, preferred: words.layouts, look: reference?.use !== "idea" ? words.look : "" });
+  const look = reference?.use !== "idea" ? words.look : "";
+  const preferred = [...words.art.map((item) => item.layout), ...words.layouts];
+  const direct = (withPhoto) => directDesigns({ content: words.content, kind, style: used, hasPhoto: withPhoto, art: words.art, look, house });
+  // The AI's four picks for this post; with an AI picture coming, the picks that show it.
+  const photoPlan = picture ? direct(true) : [];
+  const photoChoices = picture ? designChoices({ content: words.content, kind, style: used, hasPhoto: true, preferred, look, house }) : [];
+  const choices = designChoices({ content: words.content, kind, style: used, hasPhoto, preferred, look, house });
   const series = seriesName ? { name: seriesName, number: (document.series[seriesKey(business.id, person.id, seriesName)] || 0) + 1 } : null;
   const drawing = brandForDrawing(brand, business);
-  const designs = firstDesigns(choices).map((choice) => designSpec({
-    choice, kind, content: words.content, brand: drawing, person, series, signature: Boolean(used?.signature) || kind !== "brand", accentShift: used?.accentShift || 0, hasPhoto,
+  const designs = direct(hasPhoto).map((choice) => designSpec({
+    choice, kind, content: words.content, brand: drawing, person, series, signature: Boolean(used?.signature) || kind !== "brand", accentShift: used?.accentShift || 0, hasPhoto, house,
   }));
   return {
     post: {
@@ -551,7 +562,11 @@ export async function createPost(principal, businessId, input = {}) {
       choices,
       designs,
       picture,
+      photoPlan,
       photoChoices,
+      hasPhoto,
+      house,
+      art: Boolean(words.art.length),
       series,
       reference: reference ? describeReference(reference) : "",
     },
@@ -586,6 +601,109 @@ export async function makePostPicture(workspaceId, businessId, { picture = "", k
   return { photo: toDataUrl({ mimeType: "image/jpeg", bytes }) };
 }
 
+// ---------------------------------------------------------------------------
+// "AI painted": the whole poster drawn by the image AI, for a look no template
+// has. Image AIs can misspell, so every word on it is read back and checked,
+// and the AI leaves the top-left corner plain for our real logo (it never draws one).
+
+const PAINT_DIRECTIONS = [
+  "Rich and bold: the things shown big and close with appetising, dramatic light; a deep background in the main brand colour; the headline huge.",
+  "Bright and modern: a light background in the paper colour, the things shown neatly with soft shadows, playful shapes in the brand colours, lots of air.",
+];
+const LETTERING = {
+  modern: "bold geometric sans-serif lettering",
+  clean: "clean modern sans-serif lettering",
+  bold: "heavy, wide sans-serif lettering",
+  friendly: "bold, rounded, friendly sans-serif lettering",
+  elegant: "an elegant high-contrast serif headline with clean sans-serif small words",
+};
+const wordsOf = (value) => String(value || "").toLowerCase().normalize("NFKD").replace(/[^\p{L}\p{N}\s']/gu, " ").replace(/'/g, "").split(/\s+/).filter((word) => word.length > 1);
+
+/** What the painted poster should say, and how it is checked: the words we asked for against the words we read. */
+export function spellingCheck(expected = [], found = "") {
+  const want = new Set(expected.flatMap(wordsOf));
+  const seen = new Set(wordsOf(found));
+  const missing = [...want].filter((word) => !seen.has(word));
+  const extra = [...seen].filter((word) => !want.has(word));
+  return { ok: !missing.length && !extra.length, missing: missing.slice(0, 8), extra: extra.slice(0, 8) };
+}
+
+export function paintPrompt({ business, typeLabel = "", kind = "brand", person = null, content, brand, picture = "", hasPhoto = false, direction = PAINT_DIRECTIONS[0] }) {
+  const branded = kind !== "personal";
+  const city = business.profile?.city ? ` in ${business.profile.city}` : "";
+  const said = [
+    content.eyebrow ? `- Small line at the top: "${content.eyebrow}"` : "",
+    `- Big headline: "${content.headline}"`,
+    content.subline ? `- Second line, smaller: "${content.subline}"` : "",
+    content.sticker ? `- On a round sticker: "${content.sticker}"` : "",
+    content.cta ? `- On a button: "${content.cta}"` : "",
+  ].filter(Boolean);
+  return [
+    branded
+      ? `Design a finished, scroll-stopping square social media post (a poster) for ${business.name}, a ${typeLabel.toLowerCase() || "business"}${city}${kind === "niche" && person ? `, posted by ${person.name} who works there` : ""}.`
+      : "Design a finished, warm square social media post for a personal page. No business, no brand, no selling.",
+    hasPhoto ? "The attached photo shows the real things: make them the hero of the design and keep them looking exactly the same." : picture ? `Show: ${picture}` : "",
+    direction,
+    "Put exactly these words on it, spelled exactly like this, and no other words at all:",
+    ...said,
+    branded ? `Colours: main ${brand.colours.primary}, second ${brand.colours.accent}, text ${brand.colours.ink}, light background ${brand.colours.paper}.` : "Colours: soft, warm and natural.",
+    `Lettering: ${LETTERING[brand.fonts] || LETTERING.modern}, large, high contrast and perfectly legible on a phone.`,
+    branded ? "Leave the top-left corner (the top fifth, left half) plain and empty, with no words or objects: the real logo goes there later." : "",
+    "No logos, no watermarks, no prices, phone numbers, addresses, hashtags, people's faces or any other words. Professional graphic design, balanced and uncluttered.",
+  ].filter(Boolean).join("\n");
+}
+
+/**
+ * Two posters painted by the AI from the post's words (and its photo, when it
+ * has one), each given the real logo and read back for spelling.
+ */
+export async function paintPost(principal, businessId, { content = {}, kind = "brand", who = "business", photo = "", picture = "" } = {}) {
+  const workspaceId = principal.workspaceId;
+  const business = await readBusinessRecord(workspaceId, businessId);
+  const safeKind = KINDS.includes(kind) ? kind : "brand";
+  const people = safeKind === "brand" ? [] : await peopleOf(workspaceId, business);
+  const person = safeKind === "brand" ? null : whoOf(business, people, who);
+  const words = cleanContent(content);
+  if (!words.headline) throw new StudioError("Write a headline first.");
+  const document = await studioStore(workspaceId).read();
+  const brand = cleanBrand({}, document.brands[business.id] || emptyBrand(business));
+  const reference = photo ? imageFromDataUrl(photo, "photo") : null;
+  const branded = safeKind !== "personal";
+  const drawing = brandForDrawing(brand, business);
+  const logo = branded ? await logoDataUrl(workspaceId, business.id) : "";
+  if (!logo) drawing.logo = null;
+  const overlaySpec = { branding: safeKind === "brand" ? "full" : safeKind === "niche" ? "person" : "none", brand: drawing, person: person ? { name: person.name, role: person.role } : null, content: words };
+  const expected = [words.eyebrow, words.headline, words.subline, words.sticker, words.cta];
+  const sharp = await sharpModule();
+  const made = await Promise.allSettled(PAINT_DIRECTIONS.map(async (direction, index) => {
+    const prompt = paintPrompt({ business, typeLabel: businessType(business.type).label, kind: safeKind, person, content: words, brand, picture: String(picture || "").slice(0, 600), hasPhoto: Boolean(reference), direction });
+    const image = await deps.makeImage({ prompt, aspectRatio: "1:1", reference });
+    let png = await sharp(image.bytes).rotate().resize(SQUARE, SQUARE, { fit: "cover" }).png().toBuffer();
+    if (branded) png = await sharp(png).composite([{ input: await deps.renderOverlay(overlaySpec, { logo }) }]).png().toBuffer();
+    const jpeg = await sharp(png).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
+    let check = { ok: null, missing: [], extra: [] };
+    try {
+      const read = await deps.askWithMedia([
+        { text: 'Read every word printed on this picture exactly as it is spelled (keep any mistakes), in reading order. Answer as JSON: {"words":""}' },
+        inlinePart({ mimeType: "image/jpeg", bytes: jpeg }),
+      ], { timeoutMs: 30_000 });
+      // The name on our logo pill is ours, not the AI's: it doesn't count.
+      const ours = branded ? [drawing.name, drawing.handle, drawing.tagline, person?.name || ""] : [];
+      const found = wordsOf(read?.words).filter((word) => !ours.flatMap(wordsOf).includes(word)).join(" ");
+      check = spellingCheck(expected, found);
+    } catch {
+      // Not checked: the owner reads it.
+    }
+    return { id: `painted-${deps.now().toString(36)}-${index}`, image: toDataUrl({ mimeType: "image/jpeg", bytes: jpeg }), check };
+  }));
+  const posters = made.filter((item) => item.status === "fulfilled").map((item) => item.value);
+  if (!posters.length) {
+    const reason = made.find((item) => item.status === "rejected")?.reason?.message || "the AI is busy";
+    throw new StudioError(`The AI couldn't paint a poster (${reason}). Try again in a minute.`, 502);
+  }
+  return { posters };
+}
+
 /** A design as the server will draw it: only known values, the brand's own logo. */
 export function cleanSpec(raw = {}) {
   const kind = KINDS.includes(raw.kind) ? raw.kind : "brand";
@@ -594,10 +712,15 @@ export function cleanSpec(raw = {}) {
   const colours = Object.fromEntries(["primary", "accent", "ink", "paper"].map((key) => [key, cleanHex(brand.colours?.[key], "#222222")]));
   const pair = FONT_PAIRS.find((item) => item.heading === brand.heading) || FONT_PAIRS[0];
   const layout = LAYOUTS[raw.layout] ? raw.layout : "poster";
+  const chosen = LAYOUTS[layout].kinds.includes(kind) ? layout : kind === "personal" ? "personal" : kind === "niche" ? "notes" : "poster";
   return {
-    v: 1,
-    layout: LAYOUTS[layout].kinds.includes(kind) ? layout : kind === "personal" ? "personal" : kind === "niche" ? "notes" : "poster",
+    v: 2,
+    layout: chosen,
     theme: THEMES.includes(raw.theme) ? raw.theme : "light",
+    logoAt: LOGO_SPOTS.includes(raw.logoAt) ? raw.logoAt : LAYOUTS[chosen].logo[0] || "",
+    decor: DECORS.includes(raw.decor) ? raw.decor : "rings",
+    radius: ["round", "soft", "sharp"].includes(raw.radius) ? raw.radius : "soft",
+    stickerShape: ["circle", "burst", "tag"].includes(raw.stickerShape) ? raw.stickerShape : "circle",
     kind,
     branding: kind === "personal" ? "none" : kind === "niche" ? "person" : "full",
     content: cleanContent(raw.content || {}),
@@ -698,7 +821,13 @@ export async function savePosts(principal, businessId, { items = [], plan = fals
     }
     const files = [];
     let pngName = "";
-    if (!video) {
+    if (!video && item.painted) {
+      // A poster the AI painted (the owner saw it and picked it): saved as it is, as a PNG.
+      const sharp = await sharpModule();
+      const png = await sharp(imageFromDataUrl(item.painted, "poster").bytes).resize(SQUARE, SQUARE, { fit: "cover" }).png().toBuffer();
+      pngName = uniqueName(base, "png", taken);
+      files.push({ name: pngName, mimeType: "image/png", bytes: png });
+    } else if (!video) {
       const png = await renderDesign(workspaceId, businessId, { spec, photo: item.photo || "" });
       pngName = uniqueName(base, "png", taken);
       files.push({ name: pngName, mimeType: "image/png", bytes: png });

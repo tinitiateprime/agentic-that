@@ -4,11 +4,13 @@
 // idea we suggest), an optional reference (a YouTube link at a time, a web
 // page, a screenshot, a note), who it's for (the business, or one of its
 // people about their work or their own life) and a style. The AI writes the
-// words once: the few words on the picture and the text for every app. The
-// pictures are drawn from templates (templates.js), never by the AI, so the
-// logo, colours and spelling are always right.
+// words once (the few words on the picture and the text for every app) and,
+// as art director, picks four clearly different designs for this post from
+// the layouts. Our templates (templates.js) draw them, so the logo, colours and
+// spelling are always right. (An "AI painted" poster is the one exception:
+// studio-store.js paintPost, checked for spelling and given the real logo.)
 
-import { brandingFor, LAYOUTS, THEMES } from "./brand-model.js";
+import { brandingFor, DECORS, houseStyle, LAYOUTS, LOGO_SPOTS, THEMES } from "./brand-model.js";
 
 const text = (value, limit) => String(value ?? "").replace(/\r\n?/g, "\n").replace(/[ \t]+/g, " ").trim().slice(0, limit);
 const line = (value, limit) => String(value ?? "").replace(/\s+/g, " ").trim().slice(0, limit);
@@ -142,7 +144,7 @@ const KIND_RULES = {
  * @param {{ business: any, skill: string, who: { name: string, role?: string, skill?: string } | null, kind: string,
  *   idea?: string, hasPhoto?: boolean, hasVideo?: boolean, reference?: any, pageText?: string, series?: string, layouts?: string[] }} input
  */
-export function contentPrompt({ business, skill, who = null, kind = "brand", idea = "", hasPhoto = false, hasVideo = false, reference = null, pageText = "", series = "", layouts = [] }) {
+export function contentPrompt({ business, skill, who = null, kind = "brand", idea = "", hasPhoto = false, hasVideo = false, reference = null, pageText = "", series = "", layouts = [], house = null }) {
   const person = who && kind !== "brand" ? who : null;
   const lines = [
     `You write one social media post for ${person ? `${person.name}${person.role ? `, ${person.role}` : ""}` : business.name}.`,
@@ -182,7 +184,8 @@ export function contentPrompt({ business, skill, who = null, kind = "brand", ide
     "## Rules",
     "- Never invent prices, offers, dates, results, numbers, reviews, awards or years of experience. If a fact isn't given above, don't state it.",
     "- Words on the picture are always in English and very short. The post text is in the language of the owner's idea (English if unclear).",
-    `- The picture's text: an eyebrow (2-3 words), a headline (at most 7 words, a strong hook), the words of the headline to colour (highlight), a subline (at most 12 words), 2-4 short points (each a label of 1-2 words and text of at most 5 words), an optional "compare" (two sides: what doesn't work vs what does, each a 1-4 word title and a 3-6 word note), an optional "stat" (a number that's really true from the details, with a short label), an optional quote (at most 16 words), a call to action (2-4 words, like "Save for later" or "Book a table").`,
+    `- The picture's text: an eyebrow (2-3 words), a headline (at most 7 words, a strong hook), the words of the headline to colour (highlight), a subline (at most 12 words), 2-4 short points (each a label of 1-2 words and text of at most 5 words; when the post names items like dishes or products, one point per item: the item's name as text and a 1-3 word note as label), an optional "compare" (two sides: what doesn't work vs what does, each a 1-4 word title and a 3-6 word note), an optional "stat" (a number that's really true from the details, with a short label), an optional quote (at most 16 words), a call to action (2-4 words, like "Save for later" or "Book a table").`,
+    "- \"sticker\": 1-3 words for a round sticker that grabs the eye (\"Ready now\", \"Fresh today\", \"New\", \"Back again\") only when it's true from the idea or details; else empty. Never a price or an offer that wasn't given.",
     `- Pick one icon from: ${ICON_NAMES.join(", ")}.`,
     `- Search-friendly: use the words people would search for (the kind of business, what it offers${business.profile?.city ? `, ${business.profile.city}` : ""}) naturally, in the first line and the alt text.`,
     "- Instagram: a hook first line, 3-6 short lines, a question or call to action, then exactly 5 relevant hashtags at the end.",
@@ -194,7 +197,18 @@ export function contentPrompt({ business, skill, who = null, kind = "brand", ide
     "- Plain words, no clichés (\"Elevate\", \"Unlock\", \"game-changer\"), at most 2 emojis per text.",
   );
   if (series) lines.push(`- This post is part of the series "${series}".`);
-  if (layouts.length) lines.push(`- Best picture layouts, most fitting first, from: ${layouts.join(", ")}.`);
+  if (layouts.length) {
+    lines.push(
+      "",
+      "## Designs (you are the art director)",
+      "Pick 4 designs for this post that look clearly different from each other: 4 different layouts, and different colours. The post must look like a top brand's, made for this business, never generic.",
+      "Layouts:",
+      ...layouts.map((id) => `- ${id}: ${LAYOUTS[id]?.best || ""}${LAYOUTS[id]?.photo ? " (needs a photo)" : ""}`),
+      "Colours: light (the brand's light paper), dark (deep brand colour), brand (the main brand colour as background), accent (the second brand colour as background).",
+      `Logo: bar (a footer with logo and name), top (logo and name at the top), badge (a big round logo), stamp (logo centred on top). Touches: ${DECORS.join(", ")}${house?.decors ? ` (this business's own: ${house.decors.slice(0, 3).join(", ")})` : ""}.`,
+      "For things people can see (food, products, places), lead with photo layouts. For news (ready, new, open), use an announcement or a photo poster with a sticker.",
+    );
+  }
   if (!hasPhoto && !hasVideo) {
     lines.push(kind === "personal"
       ? "- \"picture\": if the post is about a thing or a place people can see (a dish, a book, a view), describe one photo of it in English for an image maker; never a person. Else leave it empty."
@@ -203,7 +217,7 @@ export function contentPrompt({ business, skill, who = null, kind = "brand", ide
   lines.push(
     "",
     "Answer as JSON only:",
-    '{"eyebrow":"","headline":"","highlight":"","subline":"","points":[{"label":"","text":""}],"compare":{"left":{"title":"","note":""},"right":{"title":"","note":""}},"stat":{"value":"","label":""},"quote":"","cta":"","icon":"","layouts":[""],"look":{"theme":"light|dark|brand"},"captions":{"instagram":"","facebook":"","linkedin":"","x":"","youtube":{"title":"","description":""},"google":""},"alt":"one sentence describing the picture","name":"3-6 word file name","picture":""}',
+    '{"eyebrow":"","headline":"","highlight":"","subline":"","points":[{"label":"","text":""}],"compare":{"left":{"title":"","note":""},"right":{"title":"","note":""}},"stat":{"value":"","label":""},"quote":"","cta":"","sticker":"","icon":"","designs":[{"layout":"","colours":"light|dark|brand|accent","logo":"bar|top|badge|stamp","decor":""}],"look":{"theme":"light|dark|brand"},"captions":{"instagram":"","facebook":"","linkedin":"","x":"","youtube":{"title":"","description":""},"google":""},"alt":"one sentence describing the picture","name":"3-6 word file name","picture":""}',
     "Leave out compare, stat or quote when they don't fit; never fill them with made-up facts.",
   );
   return lines.join("\n");
@@ -264,6 +278,7 @@ export function cleanContent(raw = {}) {
     stat,
     quote: line(raw.quote, 130),
     cta: line(raw.cta, 24),
+    sticker: line(raw.sticker, 22),
     icon: ICON_NAMES.includes(String(raw.icon)) ? String(raw.icon) : "sparkles",
   };
 }
@@ -301,9 +316,23 @@ export function readContent(answer, { kind = "brand" } = {}) {
     alt: line(raw.alt, 240) || content.headline,
     name: fileWords(raw.name) || fileWords(content.headline),
     layouts: (Array.isArray(raw.layouts) ? raw.layouts : []).filter((layout) => LAYOUTS[layout]),
+    art: readArt(raw.designs),
     look: THEMES.includes(raw.look?.theme) ? raw.look.theme : "",
     picture: text(raw.picture, 600),
   };
+}
+
+/** The AI's design picks, made safe: known layouts, colours, logo spots and touches only. */
+export function readArt(raw) {
+  return (Array.isArray(raw) ? raw : [])
+    .filter((item) => item && LAYOUTS[item.layout])
+    .map((item) => ({
+      layout: item.layout,
+      theme: THEMES.includes(item.colours) ? item.colours : THEMES.includes(item.theme) ? item.theme : "",
+      logoAt: LOGO_SPOTS.includes(item.logo) ? item.logo : "",
+      decor: DECORS.includes(item.decor) ? item.decor : "",
+    }))
+    .slice(0, 6);
 }
 
 /** Plain words when the AI is busy: the post still gets made, from the idea itself. */
@@ -328,6 +357,7 @@ export function fallbackContent({ business, kind = "brand", idea = "", who = nul
     alt: headline,
     name: fileWords(headline),
     layouts: [],
+    art: [],
     look: "",
     plain: true,
   };
@@ -399,54 +429,124 @@ export function captionForApp(captions, app) {
 }
 
 // ---------------------------------------------------------------------------
-// Designs: three different pictures of the same words.
+// Designs: the AI's four picks (all different), and every other design these
+// words can have, for "Another", "More designs" and the layout gallery.
+
+const KIND_ORDER = {
+  brand: {
+    photo: ["hero", "plate", "photo", "split", "menu", "banner", "magazine", "frame", "poster", "announce", "bigtype", "compare", "steps", "list", "stat", "quote"],
+    text: ["poster", "announce", "bigtype", "compare", "steps", "list", "stat", "quote"],
+  },
+  niche: {
+    photo: ["split", "hero", "frame", "photo", "banner", "menu", "notes", "announce", "bigtype", "compare", "list", "steps", "quote", "stat"],
+    text: ["notes", "bigtype", "compare", "list", "steps", "announce", "quote", "stat"],
+  },
+  personal: { photo: ["personalPhoto", "personal"], text: ["personal"] },
+};
+
+// Points read as steps only when they're labelled like steps (a list of dishes never is).
+const STEP_LABEL = /^(step|week|day|month|phase|part|stage|level)\b|^\d+$/i;
+
+/** Whether a layout suits these words, this kind of post and the photo (or its lack). */
+export function layoutFits(layout, { content, kind, hasPhoto = false, preferred = [] }) {
+  const info = LAYOUTS[layout];
+  if (!info || !info.kinds.includes(kind)) return false;
+  if (info.photo && !hasPhoto) return false;
+  const items = content.points.length;
+  if (layout === "compare") return Boolean(content.compare);
+  if (layout === "steps") return items >= 2 && items <= 4 && (preferred.includes("steps") || content.points.some((point) => STEP_LABEL.test(point.label)));
+  if (layout === "list" || layout === "menu") return items >= 2;
+  if (layout === "stat") return Boolean(content.stat);
+  if (layout === "quote") return Boolean(content.quote);
+  return true;
+}
 
 /** Which layouts fit these words and this kind of post, best first. */
 export function layoutsFor({ content, kind, hasPhoto = false, preferred = [] }) {
-  const fits = {
-    photo: hasPhoto,
-    frame: hasPhoto,
-    personalPhoto: hasPhoto,
-    compare: Boolean(content.compare),
-    // Steps only when the points are really steps (labelled, or the AI chose it): never for a list of dishes.
-    steps: content.points.length >= 2 && content.points.length <= 4 && (content.points.some((point) => point.label) || preferred.includes("steps")),
-    list: content.points.length >= 2,
-    stat: Boolean(content.stat),
-    quote: Boolean(content.quote),
-    poster: true,
-    notes: true,
-    personal: true,
-  };
-  const order = {
-    brand: hasPhoto ? ["photo", "frame", "poster", "compare", "steps", "list", "stat", "quote"] : ["poster", "steps", "compare", "list", "stat", "quote"],
-    niche: hasPhoto ? ["frame", "notes", "photo", "compare", "list", "steps", "quote", "stat"] : ["notes", "compare", "list", "steps", "quote", "stat"],
-    personal: hasPhoto ? ["personalPhoto", "personal"] : ["personal"],
-  }[kind] || ["poster"];
-  const allowed = order.filter((layout) => fits[layout] && LAYOUTS[layout]?.kinds.includes(kind));
+  const order = KIND_ORDER[kind]?.[hasPhoto ? "photo" : "text"] || ["poster"];
+  const allowed = order.filter((layout) => layoutFits(layout, { content, kind, hasPhoto, preferred }));
   const first = preferred.filter((layout) => allowed.includes(layout));
   return [...new Set([...first, ...allowed])];
 }
 
+/** Every layout of this kind for the gallery: whether it fits, and why not ("needs a photo"). */
+export function galleryFor({ content, kind, hasPhoto = false }) {
+  const order = KIND_ORDER[kind]?.photo || [];
+  return order.map((layout) => {
+    const fits = layoutFits(layout, { content, kind, hasPhoto, preferred: [layout] });
+    let why = "";
+    if (!fits) {
+      if (LAYOUTS[layout].photo && !hasPhoto) why = "Needs a photo";
+      else if (layout === "compare") why = "Needs two sides";
+      else if (layout === "stat") why = "Needs a true number";
+      else if (layout === "quote") why = "Needs a quote";
+      else why = "Needs 2 or more points";
+    }
+    return { layout, label: LAYOUTS[layout].label, fits, why };
+  });
+}
+
 function themesFor(kind, styleTheme, look) {
   if (kind === "personal") return ["light", "dark"];
-  return [...new Set([styleTheme, look, "light", "dark", "brand"].filter((theme) => THEMES.includes(theme)))];
+  return [...new Set([styleTheme, look, "light", "brand", "dark", "accent"].filter((theme) => THEMES.includes(theme)))];
+}
+
+/** Where the logo goes and the background touch, for one design (varied by its place in the row). */
+function lookFor(layout, index, house, wanted = {}) {
+  const spots = LAYOUTS[layout]?.logo || [];
+  const decors = house?.decors?.length ? house.decors : DECORS;
+  return {
+    logoAt: spots.includes(wanted.logoAt) ? wanted.logoAt : spots[index % Math.max(1, spots.length)] || "",
+    decor: DECORS.includes(wanted.decor) ? wanted.decor : decors[index % decors.length],
+  };
 }
 
 /**
- * Every design these words can have, in the order they're offered: the
- * style's own first, then other layouts, then other colour themes.
+ * The designs shown first: the AI art director's picks that fit (one per
+ * layout), filled up from the layouts that fit best, each in other colours.
+ * A saved style with its own layout or colours leads.
  */
-export function designChoices({ content, kind, style, hasPhoto = false, preferred = [], look = "" }) {
+export function directDesigns({ content, kind, style = null, hasPhoto = false, art = [], look = "", house = null, count = 4 }) {
+  const fixed = style?.layout && style.layout !== "auto" ? style.layout : "";
+  const wishes = [...(fixed ? [{ layout: fixed, theme: style.builtIn ? "" : style.theme }] : []), ...art];
+  const layouts = layoutsFor({ content, kind, hasPhoto, preferred: wishes.map((item) => item.layout) });
+  const themes = themesFor(kind, style?.theme, look);
+  const picks = [];
+  for (const wish of wishes) {
+    if (picks.length >= count) break;
+    if (layouts.includes(wish.layout) && !picks.some((item) => item.layout === wish.layout)) picks.push(wish);
+  }
+  for (const layout of layouts) {
+    if (picks.length >= count) break;
+    if (!picks.some((item) => item.layout === layout)) picks.push({ layout });
+  }
+  const used = [];
+  return picks.map((wish, index) => {
+    const free = themes.filter((theme) => !used.includes(theme));
+    const theme = themes.includes(wish.theme) && (!used.includes(wish.theme) || !free.length) ? wish.theme : free[0] || themes[index % themes.length];
+    used.push(theme);
+    return { layout: wish.layout, theme, ...lookFor(wish.layout, index, house, wish) };
+  });
+}
+
+/** Every design these words can have, in the order "Another" offers them. */
+export function designChoices({ content, kind, style, hasPhoto = false, preferred = [], look = "", house = null }) {
   const fixed = style?.layout && style.layout !== "auto" ? [style.layout] : [];
   const layouts = layoutsFor({ content, kind, hasPhoto, preferred: [...fixed, ...preferred] });
   const themes = themesFor(kind, style?.theme, look);
   const choices = [];
-  // Different layouts first (more choice), each in the style's theme; then the other themes.
-  for (const theme of themes) for (const layout of layouts) choices.push({ layout, theme });
+  themes.forEach((theme, round) => layouts.forEach((layout, index) => choices.push({ layout, theme, ...lookFor(layout, index + round, house) })));
   return choices;
 }
 
-/** The first three choices, preferring different layouts. */
+/** One layout in several looks (colours, logo place, touches) for the gallery. */
+export function variationsOf({ layout, kind, style = null, look = "", house = null, count = 4 }) {
+  const themes = themesFor(kind, style?.theme, look);
+  const total = Math.min(count, kind === "personal" ? themes.length : count);
+  return Array.from({ length: total }, (_, index) => ({ layout, theme: themes[index % themes.length], ...lookFor(layout, index, house) }));
+}
+
+/** The first choices, preferring different layouts. */
 export function firstDesigns(choices, count = 3) {
   const picked = [];
   for (const choice of choices) {
@@ -462,7 +562,7 @@ export function firstDesigns(choices, count = 3) {
 
 /** "Another design": the next choice not on screen. */
 export function nextDesign(choices, shown = []) {
-  const key = (choice) => `${choice.layout}/${choice.theme}`;
+  const key = (choice) => `${choice.layout}/${choice.theme}/${choice.logoAt || ""}`;
   const seen = new Set(shown.map(key));
   return choices.find((choice) => !seen.has(key(choice))) || null;
 }
@@ -471,11 +571,15 @@ export function nextDesign(choices, shown = []) {
  * What the server needs to draw one picture. Everything is checked on the
  * server again (cleanSpec): only the words, colours and choices, never markup.
  */
-export function designSpec({ choice, kind, content, brand, person = null, series = null, signature = false, accentShift = 0, hasPhoto = false }) {
+export function designSpec({ choice, kind, content, brand, person = null, series = null, signature = false, accentShift = 0, hasPhoto = false, house = null }) {
   return {
-    v: 1,
+    v: 2,
     layout: choice.layout,
     theme: choice.theme,
+    logoAt: choice.logoAt || LAYOUTS[choice.layout]?.logo?.[0] || "",
+    decor: choice.decor || house?.decors?.[0] || "rings",
+    radius: house?.radius || "soft",
+    stickerShape: house?.sticker || "circle",
     kind,
     branding: brandingFor(kind),
     content,
@@ -487,6 +591,20 @@ export function designSpec({ choice, kind, content, brand, person = null, series
     photo: Boolean(hasPhoto),
   };
 }
+
+/** A design's spec in another look (layout, colours, logo place, touch), the words kept. */
+export function restyle(spec, choice) {
+  return {
+    ...spec,
+    layout: choice.layout,
+    theme: choice.theme,
+    logoAt: choice.logoAt || LAYOUTS[choice.layout]?.logo?.[0] || "",
+    decor: choice.decor || spec.decor,
+    photo: Boolean(spec.photo || LAYOUTS[choice.layout]?.photo),
+  };
+}
+
+export { houseStyle };
 
 // ---------------------------------------------------------------------------
 // Ideas for a person or the business

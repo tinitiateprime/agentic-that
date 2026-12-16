@@ -261,21 +261,69 @@ export function brandForDrawing(brand, business = {}) {
 // ---------------------------------------------------------------------------
 // Styles: saved looks. Every business has three built in; owners add their own.
 
+// Every layout a post picture can have. `photo`: needs a photo (the owner's or
+// the AI's). `best`: what it suits (the AI art director reads this). `logo`:
+// where the business's logo can go on it, the first the usual place.
 export const LAYOUTS = {
-  poster: { label: "Bold poster", kinds: ["brand"] },
-  steps: { label: "Steps", kinds: ["brand", "niche"] },
-  list: { label: "Checklist", kinds: ["brand", "niche"] },
-  compare: { label: "This vs that", kinds: ["brand", "niche"] },
-  stat: { label: "Big number", kinds: ["brand", "niche"] },
-  quote: { label: "Quote", kinds: ["brand", "niche"] },
-  photo: { label: "Full photo", kinds: ["brand", "niche"] },
-  frame: { label: "Framed photo", kinds: ["brand", "niche"] },
-  notes: { label: "Notes card", kinds: ["niche"] },
-  personal: { label: "Personal note", kinds: ["personal"] },
-  personalPhoto: { label: "Personal photo", kinds: ["personal"] },
+  poster: { label: "Bold poster", kinds: ["brand"], best: "a short, strong message; with a photo, the photo sits in a tilted card", logo: ["bar", "top", "badge"] },
+  announce: { label: "Announcement", kinds: ["brand", "niche"], best: "news: something is ready, new, open, back, on today", logo: ["stamp", "top"] },
+  bigtype: { label: "Big words", kinds: ["brand", "niche"], best: "a punchy line of 2 to 6 words, said loud", logo: ["top", "badge"] },
+  hero: { label: "Photo poster", kinds: ["brand", "niche"], photo: true, best: "showing things people can see (dishes, products, a place) with a clear message", logo: ["top", "badge", "bar"] },
+  plate: { label: "Spotlight", kinds: ["brand"], photo: true, best: "one star thing (a dish, a product) in a round spotlight", logo: ["top", "bar", "badge"] },
+  split: { label: "Side by side", kinds: ["brand", "niche"], photo: true, best: "a photo with a few words or points beside it", logo: ["top", "badge"] },
+  menu: { label: "Menu card", kinds: ["brand", "niche"], photo: true, best: "a list of items (dishes, products, services) with a photo", logo: ["top", "bar"] },
+  photo: { label: "Full photo", kinds: ["brand", "niche"], photo: true, best: "a beautiful photo that speaks for itself", logo: ["pill", "badge"] },
+  magazine: { label: "Cover", kinds: ["brand"], photo: true, best: "a premium, magazine-cover feel; the business's name big at the top", logo: ["masthead"] },
+  banner: { label: "Ribbon", kinds: ["brand", "niche"], photo: true, best: "a photo with a bold, eye-catching message across it", logo: ["pill", "badge"] },
+  frame: { label: "Framed photo", kinds: ["brand", "niche"], photo: true, best: "a photo with a headline above it", logo: ["bar", "top"] },
+  steps: { label: "Steps", kinds: ["brand", "niche"], best: "a how-to in 2 to 4 steps", logo: ["bar", "top"] },
+  list: { label: "Checklist", kinds: ["brand", "niche"], best: "tips or reasons, 2 to 4 short points", logo: ["bar", "top"] },
+  compare: { label: "This vs that", kinds: ["brand", "niche"], best: "a mistake against the right way", logo: ["bar", "top"] },
+  stat: { label: "Big number", kinds: ["brand", "niche"], best: "a true number from the details", logo: ["bar", "top"] },
+  quote: { label: "Quote", kinds: ["brand", "niche"], best: "a saying, a tip or a customer's words given by the owner", logo: ["bar", "top"] },
+  notes: { label: "Notes card", kinds: ["niche"], best: "a person's tip or lesson, in their own series", logo: ["corner"] },
+  personal: { label: "Personal note", kinds: ["personal"], best: "a personal thought", logo: [] },
+  personalPhoto: { label: "Personal photo", kinds: ["personal"], photo: true, best: "a personal moment in a photo", logo: [] },
 };
-export const THEMES = ["light", "dark", "brand"];
-export const THEME_LABELS = { light: "Light", dark: "Dark", brand: "Brand colour" };
+export const THEMES = ["light", "dark", "brand", "accent"];
+export const THEME_LABELS = { light: "Light", dark: "Dark", brand: "Brand colour", accent: "Second colour" };
+
+/** Where the logo can sit: a footer bar, a header, a big round badge, centred on top, on the photo, or as a masthead. */
+export const LOGO_SPOTS = ["bar", "top", "badge", "stamp", "pill", "masthead", "corner"];
+/** Background touches. */
+export const DECORS = ["rings", "dots", "blob", "stripes", "arch", "confetti", "icons", "lines", "grid", "none"];
+
+// Each kind of business gets its own feel, and two of the same kind still
+// differ: their id picks the order of touches, the corners and the sticker.
+const HOUSE = {
+  restaurant: { decors: ["icons", "dots", "blob", "arch"], radius: ["round", "soft"], stickers: ["burst", "circle"] },
+  clothing: { decors: ["lines", "arch", "blob", "none"], radius: ["sharp", "soft"], stickers: ["tag", "circle"] },
+  salon: { decors: ["lines", "arch", "blob", "dots"], radius: ["round", "soft"], stickers: ["circle", "tag"] },
+  gym: { decors: ["stripes", "grid", "none", "rings"], radius: ["sharp", "soft"], stickers: ["tag", "burst"] },
+  shop: { decors: ["confetti", "dots", "blob", "rings"], radius: ["round", "soft"], stickers: ["burst", "tag"] },
+  services: { decors: ["grid", "rings", "lines", "dots"], radius: ["soft", "sharp"], stickers: ["tag", "circle"] },
+  creator: { decors: ["confetti", "blob", "rings", "stripes"], radius: ["round", "soft"], stickers: ["burst", "circle"] },
+  online: { decors: ["grid", "dots", "blob", "rings"], radius: ["soft", "round"], stickers: ["tag", "circle"] },
+};
+const HOUSE_DEFAULT = { decors: ["rings", "dots", "blob", "grid"], radius: ["soft", "round"], stickers: ["circle", "tag"] };
+
+function seedOf(value) {
+  let hash = 2166136261;
+  for (const char of String(value || "")) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619) >>> 0;
+  return hash;
+}
+
+/** A business's own look: its touches (best first), corner shape and sticker shape. */
+export function houseStyle({ type = "", id = "" } = {}) {
+  const base = HOUSE[type] || HOUSE_DEFAULT;
+  const seed = seedOf(id);
+  const turn = seed % base.decors.length;
+  return {
+    decors: [...base.decors.slice(turn), ...base.decors.slice(0, turn)],
+    radius: base.radius[(seed >> 3) % base.radius.length],
+    sticker: base.stickers[(seed >> 5) % base.stickers.length],
+  };
+}
 
 const BUILT_IN = [
   { id: "builtin-brand", name: "Bold & clean", owner: "business", kinds: ["brand"], layout: "auto", theme: "light", series: "", signature: false, builtIn: true },

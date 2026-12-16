@@ -15,7 +15,7 @@ import { authorizeSheetUploadParts, completeSheetUploadParts, startSheetUpload }
 import { addPerson, draftPerson, makePersonAvatar, peopleOverview, personProfile, updatePersonProfile, uploadPersonPhoto } from "@platform/server/people-store";
 import { customersOverview, draftCustomerReply, markCustomerDone, sendCustomerReply } from "@platform/server/customers-store";
 import {
-  createPost, deleteStyle, describeStyle, logoFile, makeLogos, makePostPicture, removeLogo, renderDesign, saveBrand, savePosts, saveStyle, setLogo, studioIdeas,
+  createPost, deleteStyle, describeStyle, logoFile, makeLogos, makePostPicture, paintPost, removeLogo, renderDesign, saveBrand, savePosts, saveStyle, setLogo, studioIdeas,
   studioOverview, videoTarget,
 } from "@platform/server/studio-store";
 import {
@@ -88,6 +88,7 @@ import {
 //   POST   /api/businesses/<id>/studio/ideas                { who, kind, skip } three ideas
 //   POST   /api/businesses/<id>/studio/create               { who, kind, idea, photo, frames, reference, styleId } words and three designs
 //   POST   /api/businesses/<id>/studio/picture              { picture, kind } an AI photo of what the post shows (JPEG data URL)
+//   POST   /api/businesses/<id>/studio/paint                { content, kind, who, photo, picture } two posters painted by the AI, real logo added, spelling read back
 //   POST   /api/businesses/<id>/studio/render               { spec, photo } one design as PNG
 //   POST   /api/businesses/<id>/studio/video-target         { by, name, extension } where the browser uploads a video in Drive
 //   POST   /api/businesses/<id>/studio/save                 { items, plan } pictures (or videos) and their .txt to Drive; rows in the sheet with plan
@@ -207,6 +208,7 @@ async function studioPost(principal, id, action, more, input) {
   if (action === "ideas") return Response.json(await studioIdeas(workspaceId, id, input));
   if (action === "create") return Response.json(await createPost(principal, id, input));
   if (action === "picture") return Response.json(await makePostPicture(workspaceId, id, input));
+  if (action === "paint") return Response.json(await paintPost(principal, id, input));
   if (action === "render") {
     const png = await renderDesign(workspaceId, id, input);
     return new Response(png, { headers: { "content-type": "image/png", "cache-control": "no-store" } });

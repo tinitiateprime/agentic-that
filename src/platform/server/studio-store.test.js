@@ -78,11 +78,14 @@ test("a letters logo is made without the AI, then used", async () => {
   assert.equal(result.coloursApplied, false, "colours the owner already chose stay");
 });
 
-test("a business post: words for every app and three different designs, drawn as 1080 px PNGs", async () => {
+test("a business post: words for every app and four different designs, drawn as 1080 px PNGs", async () => {
   const { post } = await createPost(owner, businessId, { who: "business", kind: "brand", idea: "projects matter more than certificates" });
   assert.equal(post.kind, "brand");
-  assert.equal(post.designs.length, 3);
-  assert.ok(new Set(post.designs.map((spec) => spec.layout)).size >= 2, "different layouts first");
+  assert.equal(post.designs.length, 4);
+  assert.equal(new Set(post.designs.map((spec) => spec.layout)).size, 4, "four different layouts");
+  assert.equal(new Set(post.designs.map((spec) => spec.theme)).size, 4, "in four different colours");
+  assert.ok(post.designs.every((spec) => spec.decor && spec.radius && spec.stickerShape), "in the business's own look");
+  assert.match(prompts.at(-1), /you are the art director/);
   assert.ok(!post.designs.some((spec) => spec.layout === "steps"), "plain points are a list, not steps");
   assert.ok(post.designs.every((spec) => spec.branding === "full"));
   assert.match(post.captions.linkedin, /Recruiters/);
@@ -152,6 +155,7 @@ test("no photo but the post names dishes: an AI picture is offered, then made, a
   const { post } = await createPost(owner, businessId, { who: "business", kind: "brand", idea: "Idly, dosa, vada, fruite jucie are ready" });
   assert.match(post.picture, /idlis/);
   assert.ok(post.photoChoices.some((choice) => choice.layout === "photo"));
+  assert.ok(post.photoPlan.length === 4 && post.photoPlan.filter((choice) => ["hero", "plate", "photo", "split", "menu", "banner", "magazine", "frame"].includes(choice.layout)).length >= 3, "the picture leads the designs");
   const { photo } = await makePostPicture("ws_studio", businessId, { picture: post.picture, kind: "brand" });
   assert.match(photo, /^data:image\/jpeg;base64,/);
   assert.match(asked[0], /No people's faces. No text/);
@@ -160,4 +164,54 @@ test("no photo but the post names dishes: an AI picture is offered, then made, a
   // Turned off, or with the owner's own photo: no AI picture.
   const off = await createPost(owner, businessId, { who: "business", kind: "brand", idea: "Idly is ready", aiPicture: false });
   assert.equal(off.post.picture, "");
+});
+
+test("the AI's picks are drawn, and every new layout draws with a photo, a sticker and the logo anywhere", async () => {
+  const sharp = (await import("sharp")).default;
+  studioTestHooks.use({
+    ai: async () => ({
+      eyebrow: "Morning special", headline: "Hot idly and vada are ready", highlight: "are ready", subline: "Fresh chutney and sambar.", sticker: "Ready now", cta: "Order now",
+      points: [{ label: "Soft", text: "Idly" }, { label: "Crispy", text: "Vada" }, { label: "Fresh", text: "Fruit juice" }],
+      captions: { instagram: "Ready! #idly", facebook: "Ready!" },
+      designs: [{ layout: "announce", colours: "accent", logo: "stamp" }, { layout: "bigtype", colours: "dark", logo: "badge" }],
+    }),
+  });
+  const { post } = await createPost(owner, businessId, { who: "business", kind: "brand", idea: "idly and vada ready", aiPicture: false });
+  assert.equal(post.designs[0].layout, "announce");
+  assert.equal(post.designs[0].theme, "accent");
+  assert.equal(post.designs[0].logoAt, "stamp");
+  assert.equal(post.designs[1].logoAt, "badge");
+  assert.equal(post.designs[0].content.sticker, "Ready now");
+  const photoBytes = await sharp({ create: { width: 96, height: 96, channels: 3, background: "#c98a3a" } }).jpeg().toBuffer();
+  const photo = `data:image/jpeg;base64,${photoBytes.toString("base64")}`;
+  const looks = [["hero", "top"], ["hero", "badge"], ["plate", "bar"], ["split", "badge"], ["menu", "top"], ["magazine", "masthead"], ["banner", "badge"], ["poster", "badge"], ["bigtype", "top"]];
+  for (const [layout, logoAt] of looks) {
+    const png = await renderDesign("ws_studio", businessId, { spec: { ...post.designs[0], layout, logoAt, photo: true, theme: "light" }, photo });
+    assert.equal(png.readUInt32BE(16), 1080, layout);
+  }
+});
+
+test("AI painted posters carry the real logo, have their words read back, and save as they are", async () => {
+  const { paintPost } = await import("./studio-store.js");
+  const sharp = (await import("sharp")).default;
+  const asked = [];
+  studioTestHooks.use({
+    makeImage: async ({ prompt }) => {
+      asked.push(prompt);
+      return { mimeType: "image/png", bytes: await sharp({ create: { width: 512, height: 512, channels: 3, background: "#0c3b20" } }).png().toBuffer() };
+    },
+    askWithMedia: async () => ({ words: "Hot idly are raedy Order now FirstStep" }),
+  });
+  const content = { headline: "Hot idly are ready", cta: "Order now" };
+  const { posters } = await paintPost(owner, businessId, { content, kind: "brand" });
+  assert.equal(posters.length, 2);
+  assert.match(asked[0], /spelled exactly like this/);
+  assert.match(asked[0], /"Hot idly are ready"/);
+  assert.match(asked[0], /top-left corner/);
+  assert.deepEqual(posters[0].check, { ok: false, missing: ["ready"], extra: ["raedy"] }, "the business's own name on the logo doesn't count");
+  const result = await savePosts(owner, businessId, { items: [{ spec: { kind: "brand", content }, painted: posters[0].image, captions: { instagram: "Ready" }, name: "idly ready", who: "business" }] });
+  assert.match(result.saved[0].name, /idly ready\.png$/);
+  const saved = drive.at(-1).files.find((file) => file.name.endsWith(".png"));
+  assert.equal(saved.bytes.readUInt32BE(16), 1080);
+  await assert.rejects(paintPost(owner, businessId, { content: { headline: "" } }), /headline/);
 });

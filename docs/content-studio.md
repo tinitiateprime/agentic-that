@@ -35,7 +35,7 @@ company's Google Drive, ready to pick in the posting sheet.
    (Instagram, Facebook, X, TikTok, Threads and LinkedIn can't be read, so
    these ask for one), a note, and whether to use it for the idea, the look or
    both. It's inspiration only: the words are never copied.
-5. **Make 3 designs**: the owner's idea is the topic, even when it differs
+5. **Make 4 designs**: the owner's idea is the topic, even when it differs
    from the business details, and the things it names (dishes, products) are
    named in the words. With no photo, "Make an AI photo of what I mention"
    (on by default) has the AI describe a photo of those things; a second
@@ -43,10 +43,28 @@ company's Google Drive, ready to pick in the posting sheet.
    designs are drawn around it ("Another picture" makes a new one). The AI writes the words on the picture and the text for
    every app (Instagram, Facebook, LinkedIn, X, YouTube title and
    description, Google for the business's own posts), within each app's
-   limits and with search-friendly words. Three different layouts are drawn
-   (1080 × 1080 PNG). "Another" swaps one; "More designs" adds one. The words
-   can be changed and the designs redraw by themselves.
-6. **Save to Drive**: each picked picture goes to `Media/<Business> posts/`
+   limits and with search-friendly words. As art director, the AI also picks
+   four designs for this post: four different layouts in four different
+   colours (light, dark, brand colour, second colour), with the logo in a
+   different place on each (footer bar, header, big round badge, centred
+   stamp) and a sticker ("Ready now") when it's true. Picks that don't fit
+   (a photo layout without a photo) are left out and the best-fitting layouts
+   fill in. Drawn as 1080 × 1080 PNGs. "Another" swaps one; "More designs"
+   adds one. The words can be changed and the designs redraw by themselves.
+6. **The layout bar** above the designs: *AI picks*, then every layout
+   (Bold poster, Announcement, Big words, Photo poster, Spotlight, Side by
+   side, Menu card, Full photo, Cover, Ribbon, Framed photo, Steps,
+   Checklist, This vs that, Big number, Quote; Notes card for people). Each
+   opens in four looks. Layouts that don't suit the words are greyed out with
+   the reason ("Needs a photo"). Picks are kept across the bar.
+7. **AI painted** (last in the bar): the image AI paints two whole posters
+   with the post's words and photo (`POST /studio/paint`). Image AIs can
+   misspell, so every word is read back and compared with the words asked for
+   ("Words checked", or "Check the words" with what's wrong). The AI is told
+   to leave the top-left corner plain, and our real logo and name are laid
+   there; it never draws a logo. Painted posters keep the words they were
+   painted with ("Paint again" after changing them).
+8. **Save to Drive**: each picked picture goes to `Media/<Business> posts/`
    with a `.txt` of the same name holding every app's text. A video goes
    straight from the browser to Drive (resumable upload) with the picked
    design as its cover. **Save and plan in sheet** also adds rows to the
@@ -68,6 +86,12 @@ replaced. If the .txt is edited in Drive, the new words are used.
 - Nothing is invented: no prices, results, numbers or experiences the owner
   didn't give.
 - Personal posts never show the brand; work posts show it lightly.
+- Every business has its own look (`houseStyle` in brand-model.js): its
+  background touches (dots, its own icons, stripes, arches, fine lines,
+  grids, confetti…), corner shape and sticker shape come from its kind and
+  its id, so two restaurants don't get the same-looking posts.
+- No blurred shadows and no clipped photos in the templates: both make a
+  picture take twice as long to draw.
 
 ## Code
 
@@ -83,7 +107,7 @@ replaced. If the .txt is edited in Drive, the new words are used.
 
 API (all under `/api/businesses/<id>/studio`): `GET` (overview), `GET /logo`,
 `POST /brand`, `/logo`, `/logo/make`, `/styles`, `/styles/describe`, `/ideas`,
-`/create`, `/picture`, `/render` (PNG), `/video-target`, `/save`; `DELETE /logo`,
+`/create`, `/picture`, `/paint`, `/render` (PNG), `/video-target`, `/save`; `DELETE /logo`,
 `/styles/<styleId>`.
 
 ## Later

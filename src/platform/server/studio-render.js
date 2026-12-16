@@ -13,7 +13,7 @@ import {
   PartyPopper, PawPrint, PenLine, Rocket, Scissors, Shirt, ShoppingBag, Smile, Sparkles, Star, Stethoscope, Sun, Tag, Target,
   TrendingUp, Trophy, Users, Utensils, Wrench, X, Zap,
 } from "lucide-react";
-import { drawLettersLogo, drawPost, drawProfilePicture, SIZE, useMeasurer } from "../studio/templates.js";
+import { drawLettersLogo, drawLogoOverlay, drawPost, drawProfilePicture, SIZE, useMeasurer } from "../studio/templates.js";
 
 const ICONS = {
   sparkles: Sparkles, star: Star, heart: Heart, lightbulb: Lightbulb, target: Target, rocket: Rocket, trophy: Trophy, gift: Gift,
@@ -138,6 +138,12 @@ export async function renderPost(spec, { logo = "", photo = "" } = {}) {
   await fonts();
   const tree = drawPost(spec, { logo, photo, icon: iconSource });
   return toPng(tree, SIZE, SIZE);
+}
+
+/** The real logo and name on a see-through square, laid over a poster the AI painted. */
+export async function renderLogoOverlay(spec, { logo = "" } = {}) {
+  await fonts();
+  return toPng(drawLogoOverlay(spec, { logo, icon: iconSource }), SIZE, SIZE);
 }
 
 /** The letters logo (transparent background), 1024 px. */

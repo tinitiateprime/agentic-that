@@ -8,6 +8,11 @@
 //   full    logo, brand colours, name, handle, call to action
 //   person  brand colours, a small logo, "Name · Business", their signature
 //   none    a personal post: no logo, no brand colours, no business name
+//
+// A design also says where the logo goes (spec.logoAt: a footer bar, a header,
+// a big badge, a centred stamp), the business's background touch (spec.decor),
+// its corner shape (spec.radius) and sticker shape (spec.stickerShape), so two
+// businesses never get the same-looking posts.
 
 import { createElement as h } from "react";
 import { contrast, luminance, mix, shiftHue, textOn } from "./brand-model.js";
@@ -37,7 +42,7 @@ function readable(colour, background, minimum = 3) {
 export function paletteOf(spec) {
   if (spec.branding === "none") {
     const base = PERSONAL[spec.theme === "dark" ? "dark" : "light"];
-    return { ...base, onAccent: textOn(base.accent, base.ink), highlight: base.accent, eyebrow: base.accent, line: mix(base.bg, base.ink, 0.15), footerBg: base.bg, footerInk: base.ink };
+    return { ...base, onAccent: textOn(base.accent, base.ink), highlight: base.accent, eyebrow: base.accent, line: mix(base.bg, base.ink, 0.15), footerBg: base.bg, footerInk: base.ink, stickerBg: base.accent, stickerInk: textOn(base.accent, base.ink) };
   }
   const c = spec.brand.colours;
   const primary = c.primary;
@@ -52,7 +57,20 @@ export function paletteOf(spec) {
       bg, ink: "#FFFFFF", muted: mix("#FFFFFF", bg, 0.3), soft: mix(bg, "#FFFFFF", 0.08), card: mix(bg, "#FFFFFF", 0.1),
       accent: readable(accent, bg, 3), onAccent: textOn(readable(accent, bg, 3), bg), eyebrow: readable(accent, bg, 4.5),
       highlight: readable(accent, bg, 3), primary: readable(primary, bg, 2), line: mix(bg, "#FFFFFF", 0.18),
-      footerBg: mix(bg, "#FFFFFF", 0.06), footerInk: "#FFFFFF",
+      footerBg: mix(bg, "#FFFFFF", 0.06), footerInk: "#FFFFFF", second: readable(primary, bg, 2),
+      stickerBg: readable(accent, bg, 3), stickerInk: textOn(readable(accent, bg, 3), ink),
+    };
+  }
+  if (spec.theme === "accent") {
+    const bg = accent;
+    const fg = textOn(bg, ink);
+    const lead = contrast(primary, bg) >= 3 ? primary : fg;
+    const card = fg === "#FFFFFF" ? mix(bg, "#000000", 0.16) : mix(bg, "#FFFFFF", 0.6);
+    return {
+      bg, ink: fg, muted: mix(fg, bg, 0.3), soft: mix(bg, fg === "#FFFFFF" ? "#000000" : "#FFFFFF", 0.14), card,
+      accent: lead, onAccent: textOn(lead, ink), highlight: lead, primary: lead, eyebrow: fg === "#FFFFFF" ? fg : lead, line: mix(bg, fg, 0.22),
+      footerBg: "#FFFFFF", footerInk: ink, marker: lead === fg ? mix(bg, fg, 0.3) : "", second: lead,
+      stickerBg: contrast(primary, bg) >= 1.6 ? primary : ink, stickerInk: textOn(contrast(primary, bg) >= 1.6 ? primary : ink, ink),
     };
   }
   if (spec.theme === "brand") {
@@ -63,6 +81,7 @@ export function paletteOf(spec) {
       bg, ink: fg, muted: mix(fg, bg, 0.28), soft: mix(bg, fg, 0.1), card: mix(bg, fg, 0.12),
       accent: highlight, onAccent: textOn(highlight, ink), highlight, primary: fg, eyebrow: fg, line: mix(bg, fg, 0.25),
       footerBg: "#FFFFFF", footerInk: ink, marker: highlight === fg ? mix(bg, fg, 0.3) : "",
+      stickerBg: contrast(accent, bg) >= 1.6 ? accent : "#FFFFFF", stickerInk: textOn(contrast(accent, bg) >= 1.6 ? accent : "#FFFFFF", ink),
     };
   }
   return {
@@ -70,6 +89,7 @@ export function paletteOf(spec) {
     accent: readable(primary, paper, 3), onAccent: textOn(readable(primary, paper, 3), ink),
     highlight: readable(primary, paper, 3), primary: readable(primary, paper, 3), second: accent, eyebrow: readable(primary, paper, 4.5),
     line: mix(paper, ink, 0.14), footerBg: "#FFFFFF", footerInk: ink, marker: mix(accent, paper, 0.35),
+    stickerBg: contrast(accent, paper) >= 1.5 ? accent : primary, stickerInk: textOn(contrast(accent, paper) >= 1.5 ? accent : primary, ink),
   };
 }
 
@@ -177,6 +197,16 @@ export function fitSize(textValue, { width, lines, max, min = 28, font = "Poppin
 
 const box = (style, ...children) => h("div", { style: { display: "flex", ...style } }, ...children.flat().filter((child) => child !== null && child !== undefined && child !== false && child !== ""));
 const words = (value) => String(value || "").split(/\s+/).filter(Boolean);
+const W = SIZE - PAD * 2;
+
+/** Corner roundness in the business's own shape (round, soft or sharp). */
+function R(spec, size) {
+  if (spec.radius === "sharp") return Math.round(size * 0.18);
+  if (spec.radius === "round") return Math.round(size * 1.35);
+  return size;
+}
+
+const headingWeight = (spec, bold = 800) => (spec.brand.headingWeight === 400 ? 400 : bold);
 
 /** A headline in its chosen lines, the highlighted words coloured (or marked underneath). */
 function Headline({ value, highlight = "", size, rows = null, color, accent, font, weight, marker = "", lineHeight = 1.06, align = "flex-start" }) {
@@ -208,19 +238,26 @@ function Headline({ value, highlight = "", size, rows = null, color, accent, fon
   );
 }
 
-function Eyebrow({ value, color, font, size = 26 }) {
+function Eyebrow({ value, color, font, size = 26, align = "flex-start" }) {
   if (!value) return null;
-  return box({ fontFamily: font, fontWeight: 600, fontSize: size, letterSpacing: "0.16em", color, textTransform: "uppercase" }, value);
+  return box({ fontFamily: font, fontWeight: 600, fontSize: size, letterSpacing: "0.16em", color, textTransform: "uppercase", justifyContent: align }, value);
 }
 
-function Pill({ value, bg, color, font, size = 26, border = "", self = "flex-start" }) {
+function Pill({ value, bg, color, font, size = 26, border = "", self = "flex-start", weight = 600 }) {
   if (!value) return null;
-  return box({ alignSelf: self, alignItems: "center", padding: `${size * 0.5}px ${size * 1.05}px`, borderRadius: 999, background: bg, color, fontFamily: font, fontWeight: 600, fontSize: size, ...(border ? { border: `3px solid ${border}` } : {}) }, value);
+  return box({ alignSelf: self, alignItems: "center", padding: `${size * 0.5}px ${size * 1.05}px`, borderRadius: 999, background: bg, color, fontFamily: font, fontWeight: weight, fontSize: size, ...(border ? { border: `3px solid ${border}` } : {}) }, value);
 }
 
 function Icon({ assets, name, color, size }) {
   const src = assets.icon?.(name, color, size);
   return src ? h("img", { src, width: size, height: size }) : null;
+}
+
+/** A photo filling its box (cropped, never stretched). Drawn without clipping: clipping a photo is slow. */
+function Photo({ assets, width, height, radius = 0, style = {} }) {
+  const corners = typeof radius === "number" ? (radius ? { borderRadius: radius } : {}) : { borderRadius: radius };
+  if (!assets.photo) return box({ width, height, background: "#2A2A2A", flexShrink: 0, ...corners, ...style });
+  return h("img", { src: assets.photo, width, height, style: { width, height, objectFit: "cover", flexShrink: 0, ...corners, ...style } });
 }
 
 /** The logo in a round white badge (or the business's initials in its colour). */
@@ -231,11 +268,11 @@ function LogoBadge({ spec, assets, size = 96, ring = "" }) {
     const ratio = (logo.width || 1) / (logo.height || 1);
     const width = ratio >= 1 ? inner : inner * ratio;
     const height = ratio >= 1 ? inner / ratio : inner;
-    return box({ width: size, height: size, borderRadius: size, background: "#FFFFFF", alignItems: "center", justifyContent: "center", ...(ring ? { border: `4px solid ${ring}` } : {}) },
+    return box({ width: size, height: size, borderRadius: size, background: "#FFFFFF", alignItems: "center", justifyContent: "center", flexShrink: 0, ...(ring ? { border: `${Math.max(3, Math.round(size / 26))}px solid ${ring}` } : {}) },
       h("img", { src: assets.logo, width, height }));
   }
   const initials = (spec.brand.name.match(/\p{L}+/gu) || ["A"]).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
-  return box({ width: size, height: size, borderRadius: size, background: spec.brand.colours.primary, color: textOn(spec.brand.colours.primary), alignItems: "center", justifyContent: "center", fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight, fontSize: size * 0.4, ...(ring ? { border: `4px solid ${ring}` } : {}) }, initials);
+  return box({ width: size, height: size, borderRadius: size, background: spec.brand.colours.primary, color: textOn(spec.brand.colours.primary), alignItems: "center", justifyContent: "center", flexShrink: 0, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight, fontSize: size * 0.4, ...(ring ? { border: `${Math.max(3, Math.round(size / 26))}px solid ${ring}` } : {}) }, initials);
 }
 
 /** The business's footer: logo, name, handle, call to action. */
@@ -250,13 +287,13 @@ function BrandBar({ spec, assets, p, cta = true }) {
     box({ alignItems: "center" },
       wide
         ? h("img", { src: assets.logo, height: Math.min(90, 420 / ratio), width: Math.min(90, 420 / ratio) * ratio })
-        : LogoBadge({ spec, assets, size: 92, ring: p.footerBg === "#FFFFFF" ? "#EEEEEE" : "" }),
+        : LogoBadge({ spec, assets, size: 100, ring: p.footerBg === "#FFFFFF" ? "#EEEEEE" : "" }),
       !wide ? box({ flexDirection: "column", marginLeft: 24 },
-        box({ fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 800, fontSize: 34, color: p.footerInk, letterSpacing: "-0.02em" }, spec.brand.name),
+        box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 36, color: p.footerInk, letterSpacing: "-0.02em" }, spec.brand.name),
         spec.brand.handle ? box({ fontFamily: spec.brand.body, fontSize: 25, color: mix(p.footerInk, p.footerBg, 0.4), marginTop: 2 }, spec.brand.handle) : null,
       ) : null,
     ),
-    cta && spec.content.cta ? Pill({ value: spec.content.cta, bg: "transparent", color: p.footerInk, border: p.footerInk, font: spec.brand.body, size: 26, self: "center" }) : null,
+    cta && spec.content.cta ? Pill({ value: spec.content.cta, bg: p.footerBg === "#FFFFFF" ? spec.brand.colours.primary : "transparent", color: p.footerBg === "#FFFFFF" ? textOn(spec.brand.colours.primary) : p.footerInk, border: p.footerBg === "#FFFFFF" ? "" : p.footerInk, font: spec.brand.body, size: 27, self: "center" }) : null,
   );
 }
 
@@ -283,78 +320,312 @@ function SeriesPill({ spec, p }) {
 function CornerBrand({ spec, assets, p }) {
   return box({ alignItems: "center" },
     LogoBadge({ spec, assets, size: 64, ring: p.line }),
-    box({ marginLeft: 14, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 700, fontSize: 26, color: p.ink }, spec.brand.name));
+    box({ marginLeft: 14, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: 26, color: p.ink }, spec.brand.name));
 }
 
-function Footer({ spec, assets, p }) {
-  if (spec.branding === "full") return BrandBar({ spec, assets, p });
-  return PersonBar({ spec, assets, p });
+/** The logo and name on a white pill, for pictures over a photo. */
+function PhotoPill({ spec, assets, left = PAD - 16, top = PAD - 16 }) {
+  const ink = spec.brand.colours.ink;
+  return box({ position: "absolute", left, top, alignItems: "center", padding: "10px 28px 10px 10px", borderRadius: 999, background: "rgba(255,255,255,0.95)" },
+    LogoBadge({ spec, assets, size: 76 }),
+    box({ marginLeft: 16, flexDirection: "column" },
+      box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 30, color: ink, letterSpacing: "-0.01em" }, spec.branding === "person" && spec.person ? spec.person.name : spec.brand.name),
+      box({ fontSize: 21, color: mix(ink, "#FFFFFF", 0.4) }, spec.branding === "person" ? spec.brand.name : spec.brand.handle || spec.brand.tagline || "")));
+}
+
+/** The logo big and round, with a ring in the brand's colour. */
+function BigBadge({ spec, assets, p, size = 168, style = {} }) {
+  return box({ position: "absolute", width: size, height: size, borderRadius: size, ...style },
+    LogoBadge({ spec, assets, size, ring: p.stickerBg || spec.brand.colours.accent }));
+}
+
+/**
+ * The brand around a picture, where the design puts the logo:
+ *   bar    a footer: logo, name, handle, call to action
+ *   top    logo and name at the top; handle and call to action at the bottom
+ *   badge  a big round logo at the top right; name and call to action at the bottom
+ *   stamp  the logo centred on top with the name under it; call to action centred at the bottom
+ * A person's work posts keep their own footer; personal posts carry no brand.
+ * Returns the space it takes at the top and bottom, and how much narrower the top lines must be.
+ */
+function chrome(spec, assets, p) {
+  if (spec.branding === "person") return { top: 0, bottom: footerSpace(spec), narrow: 0, nodes: [PersonBar({ spec, assets, p })] };
+  if (spec.branding === "none") return { top: 0, bottom: 0, narrow: 0, nodes: [] };
+  const { brand, content } = spec;
+  const second = brand.tagline || brand.handle;
+  const cta = content.cta ? Pill({ value: content.cta, bg: p.accent, color: p.onAccent, font: brand.body, size: 27, self: "center" }) : null;
+  if (spec.logoAt === "top") {
+    const handleBelow = brand.tagline && brand.handle;
+    return {
+      top: 124, bottom: cta || handleBelow ? 118 : 40, narrow: 0,
+      nodes: [
+        box({ position: "absolute", left: PAD, top: PAD - 20, alignItems: "center" },
+          LogoBadge({ spec, assets, size: 100, ring: p.line }),
+          box({ flexDirection: "column", marginLeft: 20 },
+            box({ fontFamily: brand.heading, fontWeight: headingWeight(spec), fontSize: 34, color: p.ink, letterSpacing: "-0.02em", lineHeight: 1.1 }, brand.name),
+            second ? box({ fontFamily: brand.body, fontSize: 23, color: p.muted, marginTop: 4 }, second) : null)),
+        cta || handleBelow ? box({ position: "absolute", left: PAD, right: PAD, bottom: PAD - 24, alignItems: "center", justifyContent: "space-between" },
+          box({ fontFamily: brand.body, fontSize: 25, color: p.muted }, handleBelow ? brand.handle : ""), cta) : null,
+      ],
+    };
+  }
+  if (spec.logoAt === "badge") {
+    return {
+      top: 0, bottom: 132, narrow: 200,
+      nodes: [
+        BigBadge({ spec, assets, p, size: 176, style: { right: PAD - 24, top: PAD - 24 } }),
+        box({ position: "absolute", left: PAD, right: PAD, bottom: PAD - 26, paddingTop: 24, alignItems: "center", justifyContent: "space-between", borderTop: `3px solid ${p.line}` },
+          box({ flexDirection: "column" },
+            box({ fontFamily: brand.heading, fontWeight: headingWeight(spec), fontSize: 32, color: p.ink, letterSpacing: "-0.02em" }, brand.name),
+            brand.handle ? box({ fontFamily: brand.body, fontSize: 22, color: p.muted }, brand.handle) : null),
+          cta),
+      ],
+    };
+  }
+  if (spec.logoAt === "stamp") {
+    return {
+      top: 178, bottom: cta ? 124 : 40, narrow: 0,
+      nodes: [
+        box({ position: "absolute", left: 0, right: 0, top: PAD - 28, flexDirection: "column", alignItems: "center" },
+          LogoBadge({ spec, assets, size: 112, ring: p.line }),
+          box({ marginTop: 12, fontFamily: brand.body, fontWeight: 600, fontSize: 22, letterSpacing: "0.2em", textTransform: "uppercase", color: p.muted }, brand.name)),
+        cta ? box({ position: "absolute", left: 0, right: 0, bottom: PAD - 18, justifyContent: "center" }, cta) : null,
+      ],
+    };
+  }
+  return { top: 0, bottom: 150, narrow: 0, nodes: [BrandBar({ spec, assets, p })] };
 }
 
 const footerSpace = (spec) => (spec.branding === "full" ? 150 : 190);
+
+// ---------------------------------------------------------------------------
+// Stickers and background touches
+
+/** Words in a sticker: a few short lines, as big as fit. */
+function stickerText(value, inner, font, weight) {
+  const upper = String(value).toUpperCase();
+  const fitted = layoutHeadline(upper, { width: inner, lines: 3, max: inner * 0.34, min: 18, font, weight, spacing: 0.02, gap: 0.3 });
+  return fitted;
+}
+
+/** A round, star or tag sticker ("Ready now", "Fresh today") that grabs the eye. */
+function Sticker({ spec, p, size = 200, rotate = -10, style = {} }) {
+  const value = spec.content.sticker;
+  if (!value) return null;
+  const shape = spec.stickerShape || "circle";
+  const bg = p.stickerBg || p.accent;
+  const fg = p.stickerInk || textOn(bg);
+  const font = spec.branding === "none" ? "Inter" : spec.brand.heading;
+  const weight = spec.branding === "none" ? 800 : headingWeight(spec, 800);
+  if (shape === "tag") {
+    const width = size * 1.45;
+    const height = size * 0.62;
+    const fitted = stickerText(value, width - 90, font, weight);
+    return box({ position: "absolute", width, height, borderRadius: height * 0.3, background: bg, alignItems: "center", paddingLeft: 58, paddingRight: 24, transform: `rotate(${rotate}deg)`, ...style },
+      box({ position: "absolute", left: 22, top: height / 2 - 11, width: 22, height: 22, borderRadius: 22, background: mix(bg, fg, 0.35) }),
+      Headline({ value: fitted.lines.map((row) => row.join(" ")).join(" ").toUpperCase(), rows: fitted.lines.map((row) => row.map((word) => word.toUpperCase())), size: fitted.size, color: fg, accent: fg, font, weight, lineHeight: 1 }));
+  }
+  const inner = size * (shape === "burst" ? 0.64 : 0.7);
+  const fitted = stickerText(value, inner, font, weight);
+  const text = box({ position: "absolute", left: 0, top: 0, width: size, height: size, alignItems: "center", justifyContent: "center" },
+    Headline({ value: String(value).toUpperCase(), rows: fitted.lines.map((row) => row.map((word) => word.toUpperCase())), size: fitted.size, color: fg, accent: fg, font, weight, lineHeight: 1, align: "center" }));
+  if (shape === "burst") {
+    const square = size * 0.74;
+    const offset = (size - square) / 2;
+    return box({ position: "absolute", width: size, height: size, transform: `rotate(${rotate}deg)`, ...style },
+      [0, 30, 60].map((turn) => box({ key: turn, position: "absolute", left: offset, top: offset, width: square, height: square, background: bg, borderRadius: square * 0.08, transform: `rotate(${turn}deg)` })),
+      text);
+  }
+  return box({ position: "absolute", width: size, height: size, borderRadius: size, background: bg, transform: `rotate(${rotate}deg)`, ...style },
+    box({ position: "absolute", left: size * 0.06, top: size * 0.06, width: size * 0.88, height: size * 0.88, borderRadius: size, border: `3px dashed ${mix(fg, bg, 0.45)}` }),
+    text);
+}
 
 function Rings({ color, right = -160, top = -160, size = 620 }) {
   return box({ position: "absolute", right, top, width: size, height: size, borderRadius: size, border: `3px solid ${color}` },
     box({ position: "absolute", left: 90, top: 90, width: size - 180, height: size - 180, borderRadius: size, border: `3px solid ${color}` }));
 }
 
+// Where the confetti falls (along the right and bottom edges, away from the words).
+const CONFETTI = [
+  [930, 60, 26, 0, "c"], [1010, 170, 18, 20, "s"], [860, 150, 14, 0, "c"], [980, 300, 30, 35, "b"], [1030, 430, 16, 0, "c"],
+  [890, 260, 12, 45, "s"], [1000, 560, 22, 15, "s"], [760, 70, 16, 30, "b"], [1040, 680, 14, 0, "c"], [700, 160, 10, 0, "c"],
+];
+
+/** The business's background touch (faint, behind everything). */
+function Decor({ spec, p, assets }) {
+  const faint = p.line;
+  const avoidTop = spec.logoAt === "badge";
+  switch (spec.decor) {
+    case "dots": {
+      const rows = Array.from({ length: 5 }, (_, row) => box({ key: row, marginTop: row ? 24 : 0 },
+        Array.from({ length: 7 }, (__, col) => box({ key: col, width: 11, height: 11, borderRadius: 11, marginLeft: col ? 24 : 0, background: p.highlight, opacity: 0.32 }))));
+      return box({ position: "absolute", right: PAD - 20, ...(avoidTop ? { bottom: 330 } : { top: PAD - 16 }), flexDirection: "column" }, rows);
+    }
+    case "blob":
+      return box({ position: "absolute", left: 0, top: 0, width: SIZE, height: SIZE },
+        box({ position: "absolute", right: -190, top: -210, width: 640, height: 640, borderRadius: 640, background: p.soft }),
+        box({ position: "absolute", left: -170, bottom: -230, width: 520, height: 520, borderRadius: 520, background: p.soft }));
+    case "stripes":
+      return box({ position: "absolute", right: -260, top: -260, width: 620, height: 620, transform: "rotate(45deg)", flexDirection: "column", overflow: "hidden" },
+        Array.from({ length: 14 }, (_, index) => box({ key: index, height: 16, marginTop: index ? 22 : 0, background: faint })));
+    case "arch":
+      return box({ position: "absolute", right: 56, bottom: 0, width: 400, height: 640, borderRadius: "200px 200px 0 0", background: p.soft });
+    case "confetti":
+      return box({ position: "absolute", left: 0, top: 0, width: SIZE, height: SIZE },
+        CONFETTI.map(([x, y, size, turn, shape], index) => box({
+          key: index, position: "absolute", left: x, top: avoidTop ? y + 260 : y, width: shape === "b" ? size * 2.2 : size, height: size,
+          borderRadius: shape === "c" ? size : shape === "b" ? size : 3, transform: `rotate(${turn}deg)`,
+          background: [p.highlight, p.second || p.accent, faint][index % 3], opacity: 0.75,
+        })));
+    case "icons": {
+      const names = [spec.content.icon || "sparkles", "sparkles", spec.content.icon || "star", "star"];
+      const spots = [[880, 80, 96, -12], [990, 260, 60, 14], [800, 250, 54, 8], [1000, 470, 80, -18]];
+      return box({ position: "absolute", left: 0, top: 0, width: SIZE, height: SIZE },
+        spots.map(([x, y, size, turn], index) => box({ key: index, position: "absolute", left: x, top: avoidTop ? y + 260 : y, transform: `rotate(${turn}deg)`, opacity: 0.5 },
+          Icon({ assets, name: names[index], color: faint, size }))));
+    }
+    case "lines":
+      return box({ position: "absolute", left: 26, top: 26, right: 26, bottom: 26, border: `2px solid ${faint}`, borderRadius: R(spec, 26) },
+        box({ position: "absolute", left: 8, top: 8, right: 8, bottom: 8, border: `1px solid ${faint}`, borderRadius: R(spec, 20) }));
+    case "grid": {
+      const lines = Array.from({ length: 7 }, (_, index) => index);
+      return box({ position: "absolute", right: 0, ...(avoidTop ? { bottom: 160 } : { top: 0 }), width: 420, height: 420 },
+        lines.map((index) => box({ key: `v${index}`, position: "absolute", left: index * 64, top: 0, width: 2, height: 420, background: faint, opacity: 1 - index * 0.04 })),
+        lines.map((index) => box({ key: `h${index}`, position: "absolute", left: 0, top: index * 64, width: 420, height: 2, background: faint })));
+    }
+    case "none":
+      return null;
+    default:
+      return Rings({ color: faint });
+  }
+}
+
 function frame(p, font, ...children) {
   return box({ width: SIZE, height: SIZE, position: "relative", flexDirection: "column", background: p.bg, fontFamily: font, color: p.ink, overflow: "hidden" }, ...children);
 }
 
-function headlineBlock(spec, p, { width = SIZE - PAD * 2, lines = 3, max = 112, min = 54, align = "flex-start" } = {}) {
-  const font = spec.branding === "none" ? "DM Serif Display" : spec.brand.heading;
-  const weight = spec.branding === "none" ? 400 : spec.brand.headingWeight;
-  const fitted = layoutHeadline(spec.content.headline, { width, lines, max, min, font, weight, spacing: font === "DM Serif Display" ? -0.01 : -0.035 });
-  return Headline({ value: spec.content.headline, highlight: spec.content.highlight, size: fitted.size, rows: fitted.lines, color: p.ink, accent: p.highlight, font, weight, marker: spec.theme === "light" ? p.marker : spec.theme === "brand" ? p.marker : "", align });
+function headlineFont(spec) {
+  return spec.branding === "none" ? { font: "DM Serif Display", weight: 400 } : { font: spec.brand.heading, weight: spec.brand.headingWeight };
 }
 
-function subline(spec, p, { size = 34, width = SIZE - PAD * 2, maxLines = 2 } = {}) {
+function headlineBlock(spec, p, { width = W, lines = 3, max = 112, min = 54, align = "flex-start", height = 0, color = p.ink } = {}) {
+  const { font, weight } = headlineFont(spec);
+  const fitted = layoutHeadline(spec.content.headline, { width, lines, max, min, font, weight, spacing: font === "DM Serif Display" ? -0.01 : -0.035 });
+  const size = height ? Math.max(min, Math.min(fitted.size, Math.floor(height / (fitted.lines.length * 1.04)))) : fitted.size;
+  return Headline({ value: spec.content.headline, highlight: spec.content.highlight, size, rows: fitted.lines, color, accent: p.highlight, font, weight, marker: p.marker || "", align });
+}
+
+/** How tall a headline will be (so a photo or list can start below it). */
+function headlineHeight(spec, { width = W, lines = 3, max = 112, min = 54 } = {}) {
+  const { font, weight } = headlineFont(spec);
+  const fitted = layoutHeadline(spec.content.headline, { width, lines, max, min, font, weight, spacing: font === "DM Serif Display" ? -0.01 : -0.035 });
+  return Math.ceil(fitted.lines.length * fitted.size * 1.06);
+}
+
+function subline(spec, p, { size = 34, width = W, maxLines = 2, align = "left", color = p.muted, marginTop = 22 } = {}) {
   if (!spec.content.subline) return null;
-  const fitted = fitSize(spec.content.subline, { width, lines: maxLines, max: size, min: 24, font: spec.branding === "none" ? "Inter" : spec.brand.body, weight: 400 });
-  return box({ fontFamily: spec.branding === "none" ? "Inter" : spec.brand.body, fontSize: fitted, lineHeight: 1.35, color: p.muted, marginTop: 22, maxWidth: width }, spec.content.subline);
+  const font = spec.branding === "none" ? "Inter" : spec.brand.body;
+  const fitted = fitSize(spec.content.subline, { width, lines: maxLines, max: size, min: 28, font, weight: 400 });
+  return box({ fontFamily: font, fontSize: fitted, lineHeight: 1.35, color, marginTop, maxWidth: width, textAlign: align, justifyContent: align === "center" ? "center" : "flex-start" }, spec.content.subline);
+}
+
+/** How tall the subline will be, with its gap above (0 without one). */
+function sublineHeight(spec, { size = 34, width = W, maxLines = 2, marginTop = 22 } = {}) {
+  if (!spec.content.subline) return 0;
+  const font = spec.branding === "none" ? "Inter" : spec.brand.body;
+  const fitted = fitSize(spec.content.subline, { width, lines: maxLines, max: size, min: 28, font, weight: 400 });
+  const lines = Math.min(maxLines + 1, wrap(spec.content.subline, { size: fitted, width, font, weight: 400 }).lines);
+  return Math.ceil(lines * fitted * 1.35) + marginTop;
 }
 
 // ---------------------------------------------------------------------------
-// Layouts
+// Layouts: words only
 
 function poster(spec, assets, p) {
   const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
   const points = spec.content.points.slice(0, 3);
+  const withPhoto = Boolean(assets.photo && spec.photo);
+  const tile = withPhoto ? 380 : 300;
+  const tileBottom = c.bottom + (withPhoto ? 46 : 64);
   return frame(p, font,
-    Rings({ color: p.line }),
-    box({ flexDirection: "column", padding: `${PAD}px ${PAD}px 0`, width: SIZE },
+    Decor({ spec, p, assets }),
+    box({ flexDirection: "column", padding: `${PAD + c.top}px ${PAD}px 0`, width: SIZE },
       Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
-      box({ marginTop: 18 }, headlineBlock(spec, p, { width: 860, lines: 3, max: points.length ? 104 : 120 })),
-      subline(spec, p, { width: 820, maxLines: points.length ? 1 : 2 }),
-      // The points follow the words (never on top of them), beside the icon tile.
-      points.length ? box({ flexDirection: "column", width: 540, marginTop: 40 },
+      box({ marginTop: 18 }, headlineBlock(spec, p, { width: 860 - c.narrow, lines: 3, max: points.length ? 100 : 118, height: 360 - c.top / 2 })),
+      subline(spec, p, { width: points.length || withPhoto ? 520 : 820, maxLines: 2 }),
+      // The points follow the words (never on top of them), beside the photo or icon.
+      points.length ? box({ flexDirection: "column", width: 500, marginTop: 34 },
         points.map((point, index) => box({ key: index, alignItems: "center", marginTop: index ? 16 : 0 },
-          box({ width: 44, height: 44, flexShrink: 0, borderRadius: 44, background: p.soft, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: "check", color: p.primary, size: 26 })),
-          box({ marginLeft: 18, fontSize: 30, fontWeight: 600, color: p.ink, lineHeight: 1.2 }, point.text)))) : null,
+          box({ width: 46, height: 46, flexShrink: 0, borderRadius: 46, background: p.soft, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: "check", color: p.primary, size: 27 })),
+          box({ marginLeft: 18, fontSize: 31, fontWeight: 600, color: p.ink, lineHeight: 1.2 }, point.text)))) : null,
     ),
-    box({ position: "absolute", right: PAD, bottom: 150 + 64, width: 300, height: 300, borderRadius: 72, background: p.accent, alignItems: "center", justifyContent: "center", transform: "rotate(-6deg)" },
-      Icon({ assets, name: spec.content.icon, color: p.onAccent, size: 150 })),
-    box({ position: "absolute", right: PAD + 250, bottom: 150 + 300, width: 54, height: 54, borderRadius: 54, background: p.second || p.highlight, opacity: 0.9 }),
-    Footer({ spec, assets, p }),
+    withPhoto
+      ? box({ position: "absolute", right: PAD - 16, bottom: tileBottom, padding: 12, background: "#FFFFFF", borderRadius: R(spec, 40), transform: "rotate(-5deg)" },
+        Photo({ assets, width: tile, height: tile, radius: R(spec, 30) }))
+      : box({ position: "absolute", right: PAD, bottom: tileBottom, width: tile, height: tile, borderRadius: R(spec, 72), background: p.accent, alignItems: "center", justifyContent: "center", transform: "rotate(-6deg)" },
+        Icon({ assets, name: spec.content.icon, color: p.onAccent, size: 150 })),
+    spec.content.sticker
+      ? Sticker({ spec, p, size: 190, rotate: 12, style: { right: PAD - 50, bottom: tileBottom + tile - 110 } })
+      : box({ position: "absolute", right: PAD + tile - 50, bottom: tileBottom + tile, width: 54, height: 54, borderRadius: 54, background: p.second || p.highlight, opacity: 0.9 }),
+    ...c.nodes,
+  );
+}
+
+function announce(spec, assets, p) {
+  const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
+  const person = spec.branding === "person";
+  const rule = box({ width: 54, height: 3, background: p.eyebrow, opacity: 0.6 });
+  return frame(p, font,
+    Decor({ spec, p, assets }),
+    person ? box({ position: "absolute", left: PAD, right: PAD, top: PAD - 6, justifyContent: "space-between", alignItems: "center" }, SeriesPill({ spec, p }) || box({}), CornerBrand({ spec, assets, p })) : null,
+    box({ position: "absolute", left: PAD, right: PAD, top: PAD + c.top + (person ? 90 : 0), bottom: c.bottom + 30, flexDirection: "column", alignItems: "center", justifyContent: "center" },
+      spec.content.eyebrow ? box({ alignItems: "center" }, rule, box({ margin: "0 20px" }, Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font, size: 27 })), rule) : null,
+      box({ marginTop: 26 }, headlineBlock(spec, p, { width: W - 40, lines: 3, max: 132, min: 60, align: "center", height: 470 - c.top / 2 })),
+      subline(spec, p, { width: 780, maxLines: 2, align: "center", size: 36, marginTop: 28 }),
+    ),
+    Sticker({ spec, p, size: 196, rotate: 12, style: { right: PAD - 30, top: PAD - 30 } }),
+    ...c.nodes,
+  );
+}
+
+function bigtype(spec, assets, p) {
+  const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
+  const person = spec.branding === "person";
+  const top = PAD + c.top + (person ? 90 : 10);
+  const room = SIZE - top - c.bottom - 60 - (spec.content.eyebrow ? 50 : 0) - (spec.content.subline ? 70 : 0);
+  return frame(p, font,
+    Decor({ spec, p, assets }),
+    person ? box({ position: "absolute", left: PAD, right: PAD, top: PAD - 6, justifyContent: "space-between", alignItems: "center" }, SeriesPill({ spec, p }) || box({}), CornerBrand({ spec, assets, p })) : null,
+    box({ position: "absolute", left: PAD, right: PAD, top, bottom: c.bottom + 40, flexDirection: "column", justifyContent: "center" },
+      Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
+      box({ marginTop: 14 }, headlineBlock(spec, p, { width: W - c.narrow / 2, lines: 4, max: 200, min: 70, height: room })),
+      box({ marginTop: 26, width: 150, height: 14, borderRadius: R(spec, 14), background: p.second && spec.theme !== "accent" ? p.second : p.highlight }),
+      subline(spec, p, { width: 860, maxLines: 1, size: 34, marginTop: 26 }),
+    ),
+    ...c.nodes,
   );
 }
 
 function steps(spec, assets, p) {
   const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
   const points = spec.content.points.slice(0, 4);
   const count = points.length;
   const gap = 20;
-  const width = (SIZE - PAD * 2 - gap * (count - 1)) / count;
-  const bottom = footerSpace(spec) + (spec.branding === "full" ? 0 : 20);
+  const width = (W - gap * (count - 1)) / count;
+  const bottom = c.bottom + (spec.branding === "full" ? 0 : 20);
   const person = spec.branding === "person";
-  const tallest = person ? 390 : spec.content.subline ? 440 : 480;
+  const tallest = Math.min(person ? 390 : spec.content.subline ? 440 : 480, SIZE - bottom - PAD - c.top - 320);
   return frame(p, font,
-    Rings({ color: p.line, right: -220, top: -220 }),
-    box({ flexDirection: "column", padding: `${PAD}px ${PAD}px 0` },
-      spec.branding === "person" ? box({ justifyContent: "space-between", alignItems: "center", marginBottom: 26 }, SeriesPill({ spec, p }) || box({}), CornerBrand({ spec, assets, p })) : null,
+    Decor({ spec, p, assets }),
+    box({ flexDirection: "column", padding: `${PAD + c.top}px ${PAD}px 0` },
+      person ? box({ justifyContent: "space-between", alignItems: "center", marginBottom: 26 }, SeriesPill({ spec, p }) || box({}), CornerBrand({ spec, assets, p })) : null,
       person ? null : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
-      box({ marginTop: 14 }, headlineBlock(spec, p, { width: 900, lines: 2, max: person ? 92 : 104 })),
+      box({ marginTop: 14 }, headlineBlock(spec, p, { width: 900 - c.narrow, lines: 2, max: person ? 92 : 104 })),
       person ? null : subline(spec, p, { size: 32, maxLines: 1 }),
     ),
     box({ position: "absolute", left: PAD, right: PAD, bottom, height: tallest, alignItems: "flex-end" },
@@ -363,138 +634,107 @@ function steps(spec, assets, p) {
         const tint = count === 1 ? 1 : index / (count - 1);
         const bg = mix(mix(p.bg, p.primary, 0.18), p.primary, tint);
         const fg = textOn(bg, p.ink === "#FFFFFF" ? "#111111" : p.ink);
-        return box({ key: index, width, height, marginLeft: index ? gap : 0, borderRadius: "28px 28px 0 0", background: bg, flexDirection: "column", padding: "26px 24px" },
+        return box({ key: index, width, height, marginLeft: index ? gap : 0, borderRadius: `${R(spec, 28)}px ${R(spec, 28)}px 0 0`, background: bg, flexDirection: "column", padding: "26px 24px" },
           box({ fontSize: 21, fontWeight: 600, letterSpacing: "0.14em", color: mix(fg, bg, 0.25), textTransform: "uppercase" }, point.label || String(index + 1).padStart(2, "0")),
-          box({ marginTop: 10, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 700, fontSize: fitSize(point.text, { width: width - 48, lines: 3, max: 38, min: 24, font: spec.brand.heading, weight: 700 }), lineHeight: 1.15, color: fg }, point.text));
+          box({ marginTop: 10, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: fitSize(point.text, { width: width - 48, lines: 3, max: 38, min: 24, font: spec.brand.heading, weight: 700 }), lineHeight: 1.15, color: fg }, point.text));
       })),
-    Footer({ spec, assets, p }),
+    ...c.nodes,
   );
 }
 
 function list(spec, assets, p) {
   const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
   const points = spec.content.points.slice(0, 4);
-  const tight = points.length > 3;
+  const tight = points.length > 3 || c.top > 0;
+  const person = spec.branding === "person";
   return frame(p, font,
-    box({ flexDirection: "column", padding: `${PAD}px ${PAD}px 0` },
+    spec.decor === "lines" || spec.decor === "blob" ? Decor({ spec, p, assets }) : null,
+    box({ flexDirection: "column", padding: `${PAD + c.top}px ${PAD}px 0` },
       box({ justifyContent: "space-between", alignItems: "center" },
-        spec.branding === "person" ? SeriesPill({ spec, p }) || Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }) : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
-        spec.branding === "person" ? CornerBrand({ spec, assets, p }) : box({ width: 84, height: 84, borderRadius: 24, background: p.accent, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: spec.content.icon, color: p.onAccent, size: 46 })),
+        person ? SeriesPill({ spec, p }) || Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }) : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
+        person ? CornerBrand({ spec, assets, p }) : c.narrow ? null : box({ width: 84, height: 84, borderRadius: R(spec, 24), background: p.accent, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: spec.content.icon, color: p.onAccent, size: 46 })),
       ),
-      box({ marginTop: 26 }, headlineBlock(spec, p, { width: SIZE - PAD * 2, lines: 2, max: tight ? 84 : 96 })),
-      box({ flexDirection: "column", marginTop: tight ? 30 : 40, padding: "18px 34px", borderRadius: 32, background: p.card, border: `2px solid ${p.line}` },
-        points.map((point, index) => box({ key: index, alignItems: "center", padding: tight ? "15px 0" : "22px 0", borderTop: index ? `2px solid ${p.line}` : "none" },
-          box({ width: 58, height: 58, borderRadius: 58, background: p.accent, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: "check", color: p.onAccent, size: 32 })),
+      box({ marginTop: 26 }, headlineBlock(spec, p, { width: W - c.narrow, lines: 2, max: tight ? 84 : 96 })),
+      box({ flexDirection: "column", marginTop: tight ? 28 : 40, padding: "16px 34px", borderRadius: R(spec, 32), background: p.card, border: `2px solid ${p.line}` },
+        points.map((point, index) => box({ key: index, alignItems: "center", padding: tight ? "14px 0" : "22px 0", borderTop: index ? `2px solid ${p.line}` : "none" },
+          box({ width: 58, height: 58, flexShrink: 0, borderRadius: 58, background: p.accent, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: "check", color: p.onAccent, size: 32 })),
           box({ flexDirection: "column", marginLeft: 26 },
             point.label ? box({ fontSize: 20, fontWeight: 600, letterSpacing: "0.12em", color: p.muted, textTransform: "uppercase" }, point.label) : null,
-            box({ fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 700, fontSize: tight ? 33 : 38, color: p.ink, letterSpacing: "-0.02em" }, point.text))))),
+            box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: tight ? 33 : 38, color: p.ink, letterSpacing: "-0.02em" }, point.text))))),
     ),
-    Footer({ spec, assets, p }),
+    ...c.nodes,
   );
 }
 
 function compare(spec, assets, p) {
   const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
   const { left, right } = spec.content.compare;
-  const cardWidth = (SIZE - PAD * 2 - 28) / 2;
+  const cardWidth = (W - 28) / 2;
+  const person = spec.branding === "person";
+  const cardHeight = c.top || c.narrow ? 290 : 330;
   const sideTitle = (value, width) => fitSize(value, { width: width - 64, lines: 2, max: 46, min: 28, font: spec.brand.heading, weight: 700, spacing: -0.02 });
   return frame(p, font,
-    box({ flexDirection: "column", padding: `${PAD - 8}px ${PAD}px 0` },
+    box({ flexDirection: "column", padding: `${PAD - 8 + c.top}px ${PAD}px 0` },
       box({ justifyContent: "space-between", alignItems: "center", marginBottom: 30 },
-        spec.branding === "person" ? (SeriesPill({ spec, p }) || box({})) : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
-        spec.branding === "person" ? CornerBrand({ spec, assets, p }) : box({})),
-      headlineBlock(spec, p, { width: SIZE - PAD * 2, lines: 2, max: spec.branding === "person" ? 88 : 100 }),
-      box({ marginTop: spec.branding === "person" ? 32 : 40, justifyContent: "space-between" },
-        box({ width: cardWidth, height: 330, flexDirection: "column", justifyContent: "flex-end", padding: 32, borderRadius: 32, border: `3px dashed ${p.line}`, background: p.soft, position: "relative" },
+        person ? (SeriesPill({ spec, p }) || box({})) : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
+        person ? CornerBrand({ spec, assets, p }) : box({})),
+      headlineBlock(spec, p, { width: W - c.narrow, lines: 2, max: person ? 88 : 96 }),
+      box({ marginTop: person ? 32 : 36, justifyContent: "space-between" },
+        box({ width: cardWidth, height: cardHeight, flexDirection: "column", justifyContent: "flex-end", padding: 32, borderRadius: R(spec, 32), border: `3px dashed ${p.line}`, background: p.soft, position: "relative" },
           box({ position: "absolute", right: 26, top: 26, width: 70, height: 70, borderRadius: 70, background: p.second || p.highlight, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: "x", color: textOn(p.second || p.highlight), size: 36 })),
-          box({ fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 700, fontSize: sideTitle(left.title, cardWidth), color: p.muted, textDecoration: "line-through", lineHeight: 1.1 }, left.title),
-          left.note ? box({ marginTop: 10, fontSize: 25, color: p.muted, lineHeight: 1.3 }, left.note) : null),
-        box({ width: cardWidth, height: 330, flexDirection: "column", justifyContent: "flex-end", padding: 32, borderRadius: 32, background: p.accent, position: "relative" },
+          box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: sideTitle(left.title, cardWidth), color: p.muted, textDecoration: "line-through", lineHeight: 1.1 }, left.title),
+          left.note ? box({ marginTop: 10, fontSize: 26, color: p.muted, lineHeight: 1.3 }, left.note) : null),
+        box({ width: cardWidth, height: cardHeight, flexDirection: "column", justifyContent: "flex-end", padding: 32, borderRadius: R(spec, 32), background: p.accent, position: "relative" },
           box({ position: "absolute", right: 26, top: 26, width: 70, height: 70, borderRadius: 70, background: p.bg, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: "check", color: p.highlight === p.accent ? p.ink : p.highlight, size: 38 })),
-          box({ fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 800, fontSize: sideTitle(right.title, cardWidth), color: p.onAccent, lineHeight: 1.1 }, right.title),
-          right.note ? box({ marginTop: 10, fontSize: 25, color: mix(p.onAccent, p.accent, 0.15), lineHeight: 1.3 }, right.note) : null),
+          box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: sideTitle(right.title, cardWidth), color: p.onAccent, lineHeight: 1.1 }, right.title),
+          right.note ? box({ marginTop: 10, fontSize: 26, color: mix(p.onAccent, p.accent, 0.15), lineHeight: 1.3 }, right.note) : null),
       ),
-      spec.content.quote || spec.content.subline ? box({ marginTop: 34, alignItems: "center", justifyContent: "center" },
+      (spec.content.quote || spec.content.subline) && !c.top ? box({ marginTop: 32, alignItems: "center", justifyContent: "center" },
         Icon({ assets, name: "lightbulb", color: p.highlight, size: 34 }),
         box({ marginLeft: 14, fontSize: 29, color: p.ink, maxWidth: 860 }, spec.content.quote || spec.content.subline)) : null,
     ),
-    Footer({ spec, assets, p }),
+    ...c.nodes,
   );
 }
 
 function stat(spec, assets, p) {
   const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
   const value = spec.content.stat?.value || "1";
-  const size = fitSize(value, { width: SIZE - PAD * 2, lines: 1, max: 330, min: 140, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.05 });
+  const person = spec.branding === "person";
+  const size = fitSize(value, { width: W - c.narrow, lines: 1, max: c.top ? 270 : 330, min: 140, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.05 });
   return frame(p, font,
-    Rings({ color: p.line, right: -260, top: 120, size: 760 }),
-    box({ flexDirection: "column", padding: `${PAD}px ${PAD}px 0` },
+    Decor({ spec, p, assets }),
+    box({ flexDirection: "column", padding: `${PAD + c.top}px ${PAD}px 0` },
       box({ justifyContent: "space-between", alignItems: "center" },
-        spec.branding === "person" ? (SeriesPill({ spec, p }) || Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font })) : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
-        spec.branding === "person" ? CornerBrand({ spec, assets, p }) : null),
+        person ? (SeriesPill({ spec, p }) || Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font })) : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
+        person ? CornerBrand({ spec, assets, p }) : null),
       box({ marginTop: 20, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight, fontSize: size, lineHeight: 1, color: p.highlight, letterSpacing: "-0.05em" }, value),
-      box({ marginTop: 6, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 700, fontSize: fitSize(spec.content.stat?.label || "", { width: 860, lines: 2, max: 58, min: 34, font: spec.brand.heading, weight: 700, spacing: -0.02 }), lineHeight: 1.12, color: p.ink, maxWidth: 880, letterSpacing: "-0.02em" }, spec.content.stat?.label || ""),
+      box({ marginTop: 6, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: fitSize(spec.content.stat?.label || "", { width: 860, lines: 2, max: 58, min: 34, font: spec.brand.heading, weight: 700, spacing: -0.02 }), lineHeight: 1.12, color: p.ink, maxWidth: 880, letterSpacing: "-0.02em" }, spec.content.stat?.label || ""),
       box({ marginTop: 26, width: 120, height: 10, borderRadius: 10, background: p.accent }),
-      box({ marginTop: 26 }, headlineBlock({ ...spec, content: { ...spec.content, highlight: "" } }, { ...p, ink: p.muted }, { width: 860, lines: 2, max: 44, min: 28 })),
+      box({ marginTop: 26 }, headlineBlock({ ...spec, content: { ...spec.content, highlight: "" } }, { ...p, ink: p.muted, marker: "" }, { width: 860, lines: 2, max: 44, min: 28 })),
     ),
-    Footer({ spec, assets, p }),
+    ...c.nodes,
   );
 }
 
 function quote(spec, assets, p) {
   const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
   const said = spec.content.quote || spec.content.headline;
-  const size = fitSize(said, { width: SIZE - PAD * 2, lines: 5, max: 76, min: 40, font: spec.brand.heading, weight: 700, spacing: -0.02 });
+  const size = fitSize(said, { width: W, lines: 5, max: c.top ? 68 : 76, min: 40, font: spec.brand.heading, weight: 700, spacing: -0.02 });
   return frame(p, font,
-    box({ flexDirection: "column", justifyContent: "center", padding: `0 ${PAD}px`, height: SIZE - footerSpace(spec) },
+    spec.decor === "lines" ? Decor({ spec, p, assets }) : null,
+    box({ flexDirection: "column", justifyContent: "center", padding: `${c.top}px ${PAD}px 0`, height: SIZE - c.bottom },
       box({ justifyContent: "space-between", alignItems: "flex-start" },
         box({ fontFamily: "DM Serif Display", fontSize: 260, lineHeight: 0.8, color: p.accent, height: 150 }, "“"),
-        spec.branding === "person" ? CornerBrand({ spec, assets, p }) : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font })),
-      box({ marginTop: 10, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 700, fontSize: size, lineHeight: 1.18, color: p.ink, letterSpacing: "-0.02em", maxWidth: SIZE - PAD * 2 }, said),
+        spec.branding === "person" ? CornerBrand({ spec, assets, p }) : c.narrow ? null : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font })),
+      box({ marginTop: 10, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: size, lineHeight: 1.18, color: p.ink, letterSpacing: "-0.02em", maxWidth: W }, said),
       spec.content.quote && spec.content.headline !== said ? box({ marginTop: 30, fontSize: 30, color: p.muted }, spec.content.headline) : null,
     ),
-    Footer({ spec, assets, p }),
-  );
-}
-
-function photo(spec, assets, p) {
-  const font = spec.brand.body;
-  const shade = "#000000";
-  return box({ width: SIZE, height: SIZE, position: "relative", flexDirection: "column", background: "#111111", fontFamily: font, overflow: "hidden" },
-    assets.photo ? h("img", { src: assets.photo, width: SIZE, height: SIZE, style: { position: "absolute", left: 0, top: 0, objectFit: "cover" } }) : null,
-    box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 700, backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,0.55) 45%, ${shade} 100%)` }),
-    box({ position: "absolute", left: 0, right: 0, top: 0, height: 220, backgroundImage: "linear-gradient(180deg, rgba(0,0,0,0.45), rgba(0,0,0,0))" }),
-    box({ position: "absolute", left: PAD - 16, top: PAD - 16, alignItems: "center", padding: "10px 26px 10px 10px", borderRadius: 999, background: "rgba(255,255,255,0.94)" },
-      LogoBadge({ spec, assets, size: 70 }),
-      box({ marginLeft: 16, flexDirection: "column" },
-        box({ fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 800, fontSize: 28, color: spec.brand.colours.ink }, spec.branding === "person" && spec.person ? spec.person.name : spec.brand.name),
-        box({ fontSize: 20, color: mix(spec.brand.colours.ink, "#FFFFFF", 0.4) }, spec.branding === "person" ? spec.brand.name : spec.brand.handle || spec.brand.tagline || ""))),
-    box({ position: "absolute", left: PAD, right: PAD, bottom: PAD, flexDirection: "column" },
-      spec.content.eyebrow ? Pill({ value: spec.content.eyebrow, bg: spec.brand.colours.accent, color: textOn(spec.brand.colours.accent, spec.brand.colours.ink), font, size: 22 }) : null,
-      box({ marginTop: 22 }, Headline({ value: spec.content.headline, highlight: spec.content.highlight, ...(({ size, lines }) => ({ size, rows: lines }))(layoutHeadline(spec.content.headline, { width: SIZE - PAD * 2, lines: 3, max: 100, min: 50, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.035 })), color: "#FFFFFF", accent: readable(spec.brand.colours.accent, "#111111", 3), font: spec.brand.heading, weight: spec.brand.headingWeight })),
-      box({ marginTop: 24, justifyContent: "space-between", alignItems: "center" },
-        box({ fontSize: 30, color: "rgba(255,255,255,0.82)", maxWidth: 640 }, spec.content.subline || ""),
-        spec.content.cta ? Pill({ value: spec.content.cta, bg: "#FFFFFF", color: spec.brand.colours.ink, font, size: 26, self: "center" }) : null)),
-  );
-}
-
-function framed(spec, assets, p) {
-  const font = spec.brand.body;
-  const bottom = footerSpace(spec);
-  // The photo starts below the headline, however many lines it took.
-  const heading = layoutHeadline(spec.content.headline, { width: SIZE - PAD * 2, lines: 2, max: 84, min: 46, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.035 });
-  const top = PAD - 6 + (spec.branding === "person" ? 64 : 34) + 16 + Math.ceil(heading.lines.length * heading.size * 1.06) + 40;
-  const height = SIZE - top - bottom - 40;
-  return frame(p, font,
-    box({ flexDirection: "column", padding: `${PAD - 6}px ${PAD}px 0` },
-      box({ justifyContent: "space-between", alignItems: "center" },
-        spec.branding === "person" ? (SeriesPill({ spec, p }) || Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font })) : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
-        spec.branding === "person" ? CornerBrand({ spec, assets, p }) : null),
-      box({ marginTop: 16 }, headlineBlock(spec, p, { width: SIZE - PAD * 2, lines: 2, max: 84, min: 46 }))),
-    box({ position: "absolute", left: PAD, right: PAD, top, height, borderRadius: 36, overflow: "hidden", background: p.soft, border: `8px solid ${p.card}` },
-      assets.photo ? h("img", { src: assets.photo, width: SIZE - PAD * 2, height, style: { objectFit: "cover" } }) : null),
-    box({ position: "absolute", right: PAD - 20, top: top - 36, width: 96, height: 96, borderRadius: 96, background: p.accent, alignItems: "center", justifyContent: "center", border: `6px solid ${p.bg}` }, Icon({ assets, name: spec.content.icon, color: p.onAccent, size: 46 })),
-    Footer({ spec, assets, p }),
+    ...c.nodes,
   );
 }
 
@@ -502,16 +742,16 @@ function notes(spec, assets, p) {
   const font = spec.brand.body;
   const body = spec.content.points.length >= 2
     ? box({ flexDirection: "column", marginTop: 40 },
-      spec.content.points.slice(0, 3).map((point, index) => box({ key: index, alignItems: "center", marginTop: index ? 20 : 0, padding: "22px 28px", borderRadius: 26, background: p.card },
-        box({ width: 50, height: 50, borderRadius: 50, background: p.accent, alignItems: "center", justifyContent: "center", fontSize: 24, fontWeight: 600, color: p.onAccent }, String(index + 1)),
+      spec.content.points.slice(0, 3).map((point, index) => box({ key: index, alignItems: "center", marginTop: index ? 20 : 0, padding: "22px 28px", borderRadius: R(spec, 26), background: p.card },
+        box({ width: 50, height: 50, flexShrink: 0, borderRadius: 50, background: p.accent, alignItems: "center", justifyContent: "center", fontSize: 24, fontWeight: 600, color: p.onAccent }, String(index + 1)),
         box({ marginLeft: 22, fontSize: 33, fontWeight: 600, color: p.ink }, point.text))))
-    : box({ flexDirection: "column", marginTop: 40, padding: "34px 36px", borderRadius: 30, background: p.card },
+    : box({ flexDirection: "column", marginTop: 40, padding: "34px 36px", borderRadius: R(spec, 30), background: p.card },
       box({ fontSize: 34, lineHeight: 1.35, color: p.ink }, spec.content.subline || spec.content.quote || ""));
   return frame(p, font,
     box({ position: "absolute", left: -200, bottom: -260, width: 640, height: 640, borderRadius: 640, background: p.soft }),
     box({ flexDirection: "column", padding: `${PAD - 6}px ${PAD}px 0` },
       box({ justifyContent: "space-between", alignItems: "center" }, SeriesPill({ spec, p }) || Eyebrow({ value: spec.content.eyebrow, color: p.highlight, font }), CornerBrand({ spec, assets, p })),
-      box({ marginTop: 44 }, headlineBlock(spec, p, { width: SIZE - PAD * 2, lines: 3, max: 104, min: 52 })),
+      box({ marginTop: 44 }, headlineBlock(spec, p, { width: W, lines: 3, max: 104, min: 52 })),
       body,
       spec.content.quote && spec.content.points.length >= 2 ? box({ marginTop: 30, alignItems: "center" },
         Icon({ assets, name: "lightbulb", color: p.highlight, size: 34 }),
@@ -521,6 +761,267 @@ function notes(spec, assets, p) {
   );
 }
 
+// ---------------------------------------------------------------------------
+// Layouts: with a photo
+
+/** Dark shades over a photo so white words read on any picture. */
+function shade({ top = 0, bottom = 0, strength = 0.92 }) {
+  return [
+    bottom ? box({ position: "absolute", left: 0, right: 0, bottom: 0, height: bottom, backgroundImage: `linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,${strength * 0.6}) 45%, rgba(0,0,0,${strength}) 100%)` }) : null,
+    top ? box({ position: "absolute", left: 0, right: 0, top: 0, height: top, backgroundImage: "linear-gradient(180deg, rgba(0,0,0,0.55), rgba(0,0,0,0))" }) : null,
+  ];
+}
+
+/** Colours for words and bands over a photo, from the brand and the design's colours. */
+function overPhoto(spec, p) {
+  const c = spec.brand.colours;
+  const accent = readable(spec.accentShift ? shiftHue(c.accent, spec.accentShift) : c.accent, "#111111", 3);
+  if (spec.theme === "light") return { band: "#FFFFFF", bandInk: c.ink, bandAccent: readable(c.primary, "#FFFFFF", 3), accent, second: c.primary };
+  if (spec.theme === "accent") return { band: c.accent, bandInk: textOn(c.accent, c.ink), bandAccent: contrast(c.primary, c.accent) >= 3 ? c.primary : textOn(c.accent, c.ink), accent, second: c.primary };
+  if (spec.theme === "dark") return { band: mix(c.primary, "#000000", 0.7), bandInk: "#FFFFFF", bandAccent: accent, accent, second: c.accent };
+  return { band: c.primary, bandInk: textOn(c.primary, c.ink), bandAccent: contrast(c.accent, c.primary) >= 3 ? c.accent : textOn(c.primary, c.ink), accent, second: c.accent };
+}
+
+function photoFrame(font, ...children) {
+  return box({ width: SIZE, height: SIZE, position: "relative", flexDirection: "column", background: "#111111", fontFamily: font, overflow: "hidden" }, ...children);
+}
+
+function photo(spec, assets, p) {
+  const font = spec.brand.body;
+  const o = overPhoto(spec, p);
+  const badge = spec.logoAt === "badge" && spec.branding === "full";
+  return photoFrame(font,
+    Photo({ assets, width: SIZE, height: SIZE, style: { position: "absolute", left: 0, top: 0 } }),
+    ...shade({ top: 240, bottom: 720 }),
+    badge ? BigBadge({ spec, assets, p: { ...p, stickerBg: o.accent }, size: 150, style: { left: PAD - 16, top: PAD - 16 } }) : PhotoPill({ spec, assets }),
+    Sticker({ spec, p: { ...p, stickerBg: o.accent, stickerInk: textOn(o.accent, spec.brand.colours.ink) }, size: 200, rotate: 10, style: { right: PAD - 20, top: PAD - 20 } }),
+    box({ position: "absolute", left: PAD, right: PAD, bottom: PAD, flexDirection: "column" },
+      spec.content.eyebrow ? Pill({ value: spec.content.eyebrow, bg: o.accent, color: textOn(o.accent, spec.brand.colours.ink), font, size: 23 }) : null,
+      box({ marginTop: 22 }, Headline({ value: spec.content.headline, highlight: spec.content.highlight, ...(({ size, lines }) => ({ size, rows: lines }))(layoutHeadline(spec.content.headline, { width: W, lines: 3, max: 104, min: 50, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.035 })), color: "#FFFFFF", accent: o.accent, font: spec.brand.heading, weight: spec.brand.headingWeight })),
+      box({ marginTop: 24, justifyContent: "space-between", alignItems: "center" },
+        box({ fontSize: 31, color: "rgba(255,255,255,0.86)", maxWidth: 640, lineHeight: 1.3 }, badge ? `${spec.brand.name}${spec.brand.handle ? ` · ${spec.brand.handle}` : ""}` : spec.content.subline || ""),
+        spec.content.cta ? Pill({ value: spec.content.cta, bg: "#FFFFFF", color: spec.brand.colours.ink, font, size: 27, self: "center" }) : null)),
+  );
+}
+
+function framed(spec, assets, p) {
+  const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
+  const person = spec.branding === "person";
+  // The photo starts below the headline, however many lines it took.
+  const head = headlineHeight(spec, { width: W - c.narrow, lines: 2, max: 84, min: 46 });
+  const top = PAD - 6 + c.top + (person ? 64 : spec.content.eyebrow ? 34 : 0) + 16 + head + 40;
+  const height = SIZE - top - c.bottom - 40;
+  return frame(p, font,
+    box({ flexDirection: "column", padding: `${PAD - 6 + c.top}px ${PAD}px 0` },
+      box({ justifyContent: "space-between", alignItems: "center" },
+        person ? (SeriesPill({ spec, p }) || Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font })) : Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
+        person ? CornerBrand({ spec, assets, p }) : null),
+      box({ marginTop: 16 }, headlineBlock(spec, p, { width: W - c.narrow, lines: 2, max: 84, min: 46 }))),
+    box({ position: "absolute", left: PAD, right: PAD, top, height, borderRadius: R(spec, 36), background: p.card, padding: 8 },
+      Photo({ assets, width: W - 16, height: height - 16, radius: Math.max(0, R(spec, 36) - 8) })),
+    spec.content.sticker
+      ? Sticker({ spec, p, size: 180, rotate: 10, style: { right: PAD - 30, top: top - 70 } })
+      : box({ position: "absolute", right: PAD - 20, top: top - 36, width: 96, height: 96, borderRadius: 96, background: p.accent, alignItems: "center", justifyContent: "center", border: `6px solid ${p.bg}` }, Icon({ assets, name: spec.content.icon, color: p.onAccent, size: 46 })),
+    ...c.nodes,
+  );
+}
+
+/** Words on the colour at the top, the photo filling the rest with a big round edge. */
+function hero(spec, assets, p) {
+  const font = spec.brand.body;
+  const person = spec.branding === "person";
+  const full = spec.branding === "full";
+  const at = full ? spec.logoAt : "";
+  const headerTop = at === "top" ? 124 : person ? 86 : 0;
+  const narrow = at === "badge" ? 190 : 0;
+  const sub = { width: W - (spec.content.sticker ? 240 : narrow), maxLines: 2, size: 32, marginTop: 14 };
+  const head = headlineHeight(spec, { width: W - narrow, lines: 2, max: 92, min: 50 });
+  const top = PAD + headerTop + (spec.content.eyebrow ? 44 : 0) + head + sublineHeight(spec, sub) + 44;
+  const bar = at === "bar";
+  const bottom = bar ? 150 : 0;
+  const radius = R(spec, 70);
+  return frame(p, font,
+    spec.decor === "dots" || spec.decor === "confetti" ? Decor({ spec, p, assets }) : null,
+    at === "top" ? box({ position: "absolute", left: PAD, top: PAD - 20, alignItems: "center" },
+      LogoBadge({ spec, assets, size: 100, ring: p.line }),
+      box({ flexDirection: "column", marginLeft: 20 },
+        box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 34, color: p.ink, letterSpacing: "-0.02em" }, spec.brand.name),
+        spec.brand.handle || spec.brand.tagline ? box({ fontSize: 23, color: p.muted }, spec.brand.tagline || spec.brand.handle) : null)) : null,
+    person ? box({ position: "absolute", left: PAD, right: PAD, top: PAD - 10, justifyContent: "space-between", alignItems: "center" }, SeriesPill({ spec, p }) || box({}), CornerBrand({ spec, assets, p })) : null,
+    box({ position: "absolute", left: PAD, right: PAD, top: PAD + headerTop, flexDirection: "column" },
+      Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
+      box({ marginTop: spec.content.eyebrow ? 14 : 0 }, headlineBlock(spec, p, { width: W - narrow, lines: 2, max: 92, min: 50 })),
+      subline(spec, p, sub),
+    ),
+    Photo({ assets, width: SIZE, height: SIZE - top - bottom, radius: `${radius}px ${radius}px 0 0`, style: { position: "absolute", left: 0, top } }),
+    at === "badge" ? BigBadge({ spec, assets, p, size: 172, style: { right: PAD - 20, top: PAD - 20 } }) : null,
+    Sticker({ spec, p, size: 200, rotate: -10, style: { right: PAD - 10, top: top - 70 } }),
+    !bar && spec.content.cta && !person ? box({ position: "absolute", right: PAD, bottom: PAD - 10 }, Pill({ value: spec.content.cta, bg: "#FFFFFF", color: spec.brand.colours.ink, font, size: 28 })) : null,
+    at === "badge" && !bar ? box({ position: "absolute", left: PAD, bottom: PAD - 6, padding: "10px 24px", borderRadius: 999, background: "rgba(255,255,255,0.94)", fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 28, color: spec.brand.colours.ink }, spec.brand.name) : null,
+    bar ? BrandBar({ spec, assets, p }) : null,
+    person ? box({ position: "absolute", left: PAD, bottom: PAD - 10, padding: "12px 26px", borderRadius: 999, background: "rgba(255,255,255,0.94)", flexDirection: "column" },
+      spec.signature ? box({ fontFamily: "Caveat", fontWeight: 700, fontSize: 46, lineHeight: 1, color: spec.brand.colours.primary }, (spec.person?.name || "").split(/\s+/)[0]) : null,
+      box({ fontSize: 22, color: spec.brand.colours.ink }, `${spec.person?.name || ""} · ${spec.brand.name}`)) : null,
+  );
+}
+
+/** One star thing in a round spotlight, the words beside it. */
+function plate(spec, assets, p) {
+  const font = spec.brand.body;
+  const c = chrome(spec, assets, p);
+  const D = 700;
+  const left = SIZE - D + 170;
+  const top = Math.max(PAD + c.top + 160, SIZE - c.bottom - D + 150);
+  const points = spec.content.points.slice(0, c.top ? 2 : 3);
+  const sub = { width: 440, maxLines: 2, size: 32 };
+  const room = SIZE - c.bottom - 40 - (PAD + c.top) - (spec.content.eyebrow ? 50 : 0) - sublineHeight(spec, sub) - (points.length ? 28 + points.length * 52 : 0);
+  return frame(p, font,
+    spec.decor === "dots" || spec.decor === "confetti" || spec.decor === "icons" ? null : Decor({ spec, p, assets }),
+    box({ position: "absolute", left: left - 34, top: top - 34, width: D + 68, height: D + 68, borderRadius: D, border: `3px solid ${p.line}` }),
+    box({ position: "absolute", left, top, width: D, height: D, borderRadius: D, background: p.card, padding: 14 },
+      Photo({ assets, width: D - 28, height: D - 28, radius: D })),
+    box({ position: "absolute", left: PAD, top: PAD + c.top, width: 560 - c.narrow / 2, flexDirection: "column" },
+      Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
+      box({ marginTop: 16 }, headlineBlock(spec, p, { width: 560, lines: 4, max: 96, min: 44, height: Math.min(400, room) })),
+      subline(spec, p, sub),
+      points.length ? box({ flexDirection: "column", marginTop: 28 },
+        points.map((point, index) => box({ key: index, alignItems: "center", marginTop: index ? 14 : 0 },
+          box({ width: 16, height: 16, borderRadius: 16, background: p.highlight, flexShrink: 0 }),
+          box({ marginLeft: 16, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: 32, color: p.ink }, point.text)))) : null,
+    ),
+    Sticker({ spec, p, size: 200, rotate: -12, style: { left: left - 70, top: top - 20 } }),
+    ...c.nodes,
+  );
+}
+
+/** The photo on one half, the words on the other. */
+function split(spec, assets, p) {
+  const font = spec.brand.body;
+  const half = 520;
+  const full = spec.branding === "full";
+  const person = spec.branding === "person";
+  const badge = full && spec.logoAt === "badge";
+  const colWidth = SIZE - half - 120;
+  const points = spec.content.points.slice(0, 3);
+  return frame(p, font,
+    Photo({ assets, width: half, height: SIZE, style: { position: "absolute", left: 0, top: 0 } }),
+    box({ position: "absolute", left: half, top: 0, width: SIZE - half, height: SIZE, flexDirection: "column", padding: `${PAD - 10 + (badge ? 150 : 0)}px 60px ${PAD - 10}px 60px` },
+      full && !badge ? box({ alignItems: "center", marginBottom: 40 },
+        LogoBadge({ spec, assets, size: 84, ring: p.line }),
+        box({ marginLeft: 16, flexDirection: "column" },
+          box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 28, color: p.ink, letterSpacing: "-0.02em" }, spec.brand.name),
+          spec.brand.handle ? box({ fontSize: 21, color: p.muted }, spec.brand.handle) : null)) : null,
+      person ? box({ marginBottom: 36 }, SeriesPill({ spec, p }) || Eyebrow({ value: spec.brand.name, color: p.eyebrow, font, size: 22 })) : null,
+      Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font, size: 24 }),
+      box({ marginTop: 14 }, headlineBlock(spec, p, { width: colWidth, lines: 5, max: 84, min: 44, height: (points.length ? 330 : 440) - (badge ? 120 : 0) })),
+      subline(spec, p, { width: colWidth, maxLines: 3, size: 30 }),
+      points.length ? box({ flexDirection: "column", marginTop: 30 },
+        points.map((point, index) => box({ key: index, alignItems: "center", marginTop: index ? 14 : 0 },
+          box({ width: 40, height: 40, borderRadius: 40, flexShrink: 0, background: p.accent, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: "check", color: p.onAccent, size: 24 })),
+          box({ marginLeft: 14, fontSize: 29, fontWeight: 600, color: p.ink, lineHeight: 1.2, maxWidth: colWidth - 60 }, point.text)))) : null,
+      box({ flexGrow: 1 }),
+      person
+        ? box({ flexDirection: "column" },
+          spec.signature ? box({ fontFamily: "Caveat", fontWeight: 700, fontSize: 60, lineHeight: 1, color: p.highlight }, (spec.person?.name || "").split(/\s+/)[0]) : null,
+          box({ fontSize: 22, color: p.muted, marginTop: 4 }, `${spec.person?.name || ""} · ${spec.brand.name}`))
+        : badge
+          ? box({ flexDirection: "column" },
+            box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 30, color: p.ink }, spec.brand.name),
+            spec.brand.handle ? box({ fontSize: 22, color: p.muted }, spec.brand.handle) : null,
+            spec.content.cta ? box({ marginTop: 18 }, Pill({ value: spec.content.cta, bg: p.accent, color: p.onAccent, font, size: 27 })) : null)
+          : spec.content.cta ? Pill({ value: spec.content.cta, bg: p.accent, color: p.onAccent, font, size: 27 }) : null,
+    ),
+    badge ? BigBadge({ spec, assets, p, size: 160, style: { left: half - 80, top: PAD - 20 } }) : null,
+    Sticker({ spec, p, size: 190, rotate: -10, style: { left: half - 230, bottom: PAD } }),
+  );
+}
+
+/** A photo on top and the items below like a menu (names, a dotted line, a short note). */
+function menu(spec, assets, p) {
+  const font = spec.brand.body;
+  const full = spec.branding === "full";
+  const bar = full && spec.logoAt === "bar";
+  const bottom = bar ? 150 : spec.branding === "person" ? 150 : 0;
+  const items = spec.content.points.slice(0, 4);
+  const photoHeight = items.length > 3 ? 380 : 430;
+  const panelTop = photoHeight - 60;
+  const rowSize = items.length > 3 ? 36 : 40;
+  return frame(p, font,
+    Photo({ assets, width: SIZE, height: photoHeight + 40, style: { position: "absolute", left: 0, top: 0 } }),
+    ...shade({ top: 200 }),
+    full && !bar ? PhotoPill({ spec, assets }) : null,
+    spec.branding === "person" ? box({ position: "absolute", right: PAD - 16, top: PAD - 16, padding: 8, borderRadius: 999, background: "rgba(255,255,255,0.94)" }, CornerBrand({ spec, assets, p: { ...p, ink: spec.brand.colours.ink, line: "#EEEEEE" } })) : null,
+    box({ position: "absolute", left: PAD - 30, right: PAD - 30, top: panelTop, bottom: bottom + (bar ? 30 : PAD - 40), borderRadius: R(spec, 40), background: p.bg, flexDirection: "column", padding: "40px 48px 34px" },
+      Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font, size: 24 }),
+      box({ marginTop: 10 }, headlineBlock(spec, p, { width: W - 40, lines: 2, max: 72, min: 44 })),
+      box({ flexDirection: "column", marginTop: 22 },
+        items.map((item, index) => box({ key: index, alignItems: "flex-end", marginTop: index ? 14 : 0 },
+          box({ fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: rowSize, color: p.ink, letterSpacing: "-0.02em", flexShrink: 0 }, item.text),
+          box({ flexGrow: 1, marginLeft: 16, marginRight: 16, marginBottom: rowSize * 0.28, borderBottom: `3px dashed ${p.line}` }),
+          box({ fontSize: 25, color: p.highlight, fontWeight: 600, marginBottom: 4, flexShrink: 0 }, item.label || "")))),
+      box({ flexGrow: 1 }),
+      !bar && (spec.content.cta || spec.brand.handle) && full ? box({ justifyContent: "space-between", alignItems: "center", marginTop: 16 },
+        box({ fontSize: 24, color: p.muted }, spec.brand.handle || ""),
+        spec.content.cta ? Pill({ value: spec.content.cta, bg: p.accent, color: p.onAccent, font, size: 26 }) : null) : null,
+    ),
+    Sticker({ spec, p, size: 190, rotate: 10, style: { right: PAD - 20, top: panelTop - 150 } }),
+    bar ? BrandBar({ spec, assets, p }) : null,
+    spec.branding === "person" ? PersonBar({ spec, assets, p }) : null,
+  );
+}
+
+/** A magazine cover: the business's name big at the top, the headline at the bottom. */
+function magazine(spec, assets, p) {
+  const font = spec.brand.body;
+  const o = overPhoto(spec, p);
+  const name = spec.brand.name;
+  const logoSize = 96;
+  const nameSize = fitSize(name, { width: W - logoSize - 24, lines: 1, max: 120, min: 48, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.03 });
+  return photoFrame(font,
+    Photo({ assets, width: SIZE, height: SIZE, style: { position: "absolute", left: 0, top: 0 } }),
+    ...shade({ top: 380, bottom: 640 }),
+    box({ position: "absolute", left: PAD, right: PAD, top: PAD - 24, flexDirection: "column" },
+      box({ alignItems: "center" },
+        LogoBadge({ spec, assets, size: logoSize }),
+        box({ marginLeft: 24, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight, fontSize: nameSize, color: "#FFFFFF", letterSpacing: "-0.03em", lineHeight: 1 }, name)),
+      box({ marginTop: 18, paddingTop: 14, borderTop: "2px solid rgba(255,255,255,0.6)", justifyContent: "space-between", fontSize: 22, letterSpacing: "0.16em", textTransform: "uppercase", color: "rgba(255,255,255,0.9)" },
+        box({}, spec.content.eyebrow || spec.brand.tagline || ""), box({}, spec.brand.handle || ""))),
+    Sticker({ spec, p: { ...p, stickerBg: o.accent, stickerInk: textOn(o.accent, spec.brand.colours.ink) }, size: 210, rotate: 12, style: { right: PAD - 20, top: 380 } }),
+    box({ position: "absolute", left: PAD, right: PAD, bottom: PAD, flexDirection: "column" },
+      Headline({ value: spec.content.headline, highlight: spec.content.highlight, ...(({ size, lines }) => ({ size, rows: lines }))(layoutHeadline(spec.content.headline, { width: W, lines: 3, max: 100, min: 50, font: spec.brand.heading, weight: spec.brand.headingWeight, spacing: -0.035 })), color: "#FFFFFF", accent: o.accent, font: spec.brand.heading, weight: spec.brand.headingWeight }),
+      box({ marginTop: 22, justifyContent: "space-between", alignItems: "center" },
+        box({ fontSize: 31, color: "rgba(255,255,255,0.86)", maxWidth: 640, lineHeight: 1.3 }, spec.content.subline || ""),
+        spec.content.cta ? Pill({ value: spec.content.cta, bg: o.accent, color: textOn(o.accent, spec.brand.colours.ink), font, size: 27, self: "center" }) : null)),
+  );
+}
+
+/** A bold tilted band across the photo carrying the headline. */
+function banner(spec, assets, p) {
+  const font = spec.brand.body;
+  const o = overPhoto(spec, p);
+  const badge = spec.logoAt === "badge" && spec.branding === "full";
+  const { font: hFont, weight } = headlineFont(spec);
+  const fitted = layoutHeadline(spec.content.headline, { width: W - 40, lines: 2, max: 92, min: 48, font: hFont, weight, spacing: -0.035 });
+  const bandHeight = Math.ceil(fitted.lines.length * fitted.size * 1.06) + (spec.content.eyebrow ? 44 : 0) + 76;
+  const bandTop = SIZE - bandHeight - 230;
+  const tag = spec.content.cta || spec.content.subline;
+  return photoFrame(font,
+    Photo({ assets, width: SIZE, height: SIZE, style: { position: "absolute", left: 0, top: 0 } }),
+    ...shade({ top: 230, bottom: 420, strength: 0.55 }),
+    badge ? BigBadge({ spec, assets, p: { ...p, stickerBg: o.accent }, size: 150, style: { left: PAD - 16, top: PAD - 16 } }) : PhotoPill({ spec, assets }),
+    Sticker({ spec, p: { ...p, stickerBg: o.accent, stickerInk: textOn(o.accent, spec.brand.colours.ink) }, size: 196, rotate: 10, style: { right: PAD - 20, top: PAD - 20 } }),
+    box({ position: "absolute", left: -60, right: -60, top: bandTop, height: bandHeight, background: o.band, transform: "rotate(-4deg)", flexDirection: "column", justifyContent: "center", padding: `0 ${PAD + 80}px` },
+      spec.content.eyebrow ? box({ fontSize: 24, fontWeight: 600, letterSpacing: "0.16em", textTransform: "uppercase", color: o.bandAccent, marginBottom: 12 }, spec.content.eyebrow) : null,
+      Headline({ value: spec.content.headline, highlight: spec.content.highlight, size: fitted.size, rows: fitted.lines, color: o.bandInk, accent: o.bandAccent, font: hFont, weight })),
+    tag ? box({ position: "absolute", left: PAD + 30, top: bandTop + bandHeight + 36, padding: "16px 34px", background: o.second, color: textOn(o.second, spec.brand.colours.ink), transform: "rotate(-4deg)", fontFamily: spec.brand.heading, fontWeight: headingWeight(spec, 700), fontSize: 32, borderRadius: R(spec, 12) }, tag) : null,
+    badge ? box({ position: "absolute", right: PAD, bottom: PAD - 10, fontFamily: spec.brand.heading, fontWeight: headingWeight(spec), fontSize: 30, color: "#FFFFFF" }, spec.brand.name) : null,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Personal posts: no brand
+
 function personal(spec, assets, p) {
   const name = spec.person?.name || "";
   const said = spec.content.quote || spec.content.subline;
@@ -529,9 +1030,9 @@ function personal(spec, assets, p) {
     box({ position: "absolute", left: -90, bottom: 120, width: 260, height: 260, borderRadius: 260, background: p.soft }),
     box({ flexDirection: "column", padding: `${PAD + 30}px ${PAD + 10}px 0` },
       box({ fontFamily: "Inter", fontWeight: 600, fontSize: 24, letterSpacing: "0.18em", color: p.accent, textTransform: "uppercase" }, spec.content.eyebrow || "A note"),
-      box({ marginTop: 34 }, headlineBlock(spec, p, { width: SIZE - PAD * 2 - 20, lines: 4, max: 104, min: 56 })),
+      box({ marginTop: 34 }, headlineBlock(spec, p, { width: W - 20, lines: 4, max: 104, min: 56 })),
       box({ marginTop: 34, width: 140, height: 6, borderRadius: 6, background: p.accent }),
-      said ? box({ marginTop: 34, fontFamily: "Inter", fontSize: fitSize(said, { width: 860, lines: 4, max: 36, min: 26, font: "Inter", weight: 400 }), lineHeight: 1.45, color: p.muted, maxWidth: 860 }, said) : null,
+      said ? box({ marginTop: 34, fontFamily: "Inter", fontSize: fitSize(said, { width: 860, lines: 4, max: 36, min: 28, font: "Inter", weight: 400 }), lineHeight: 1.45, color: p.muted, maxWidth: 860 }, said) : null,
     ),
     box({ position: "absolute", left: PAD + 10, bottom: PAD, flexDirection: "column" },
       box({ fontFamily: "Caveat", fontWeight: 700, fontSize: 76, color: p.ink, lineHeight: 1 }, name.split(/\s+/)[0] || ""),
@@ -543,23 +1044,32 @@ function personalPhoto(spec, assets, p) {
   const name = spec.person?.name || "";
   const width = 760;
   return frame(p, "Inter",
-    box({ position: "absolute", left: (SIZE - width) / 2, top: 64, width, height: 700, flexDirection: "column", padding: 22, background: "#FFFFFF", borderRadius: 18, transform: "rotate(-2deg)", boxShadow: "0 30px 60px rgba(0,0,0,0.18)" },
-      box({ width: width - 44, height: 560, borderRadius: 8, overflow: "hidden", background: p.soft },
-        assets.photo ? h("img", { src: assets.photo, width: width - 44, height: 560, style: { objectFit: "cover" } }) : null),
+    box({ position: "absolute", left: (SIZE - width) / 2 + 10, top: 80, width, height: 700, background: "rgba(0,0,0,0.10)", borderRadius: 18, transform: "rotate(-2deg)" }),
+    box({ position: "absolute", left: (SIZE - width) / 2, top: 64, width, height: 700, flexDirection: "column", padding: 22, background: "#FFFFFF", borderRadius: 18, transform: "rotate(-2deg)" },
+      Photo({ assets, width: width - 44, height: 560, radius: 8 }),
       box({ marginTop: 22, justifyContent: "center", fontFamily: "Caveat", fontWeight: 700, fontSize: 52, color: "#2A2420" }, spec.content.eyebrow || name.split(/\s+/)[0] || "")),
     box({ position: "absolute", left: PAD, right: PAD, bottom: 76, flexDirection: "column", alignItems: "center" },
-      headlineBlock(spec, p, { width: SIZE - PAD * 2, lines: 2, max: 64, min: 40, align: "center" }),
+      headlineBlock(spec, p, { width: W, lines: 2, max: 64, min: 40, align: "center" }),
       box({ marginTop: 14, fontSize: 24, color: p.muted }, name)),
   );
 }
 
-const LAYOUT_DRAW = { poster, steps, list, compare, stat, quote, photo, frame: framed, notes, personal, personalPhoto };
+const LAYOUT_DRAW = { poster, announce, bigtype, hero, plate, split, menu, photo, magazine, banner, frame: framed, steps, list, compare, stat, quote, notes, personal, personalPhoto };
 
 /** One picture's tree, ready for ImageResponse. */
 export function drawPost(spec, assets = {}) {
-  const draw = LAYOUT_DRAW[spec.layout] || poster;
   const fixed = spec.branding === "none" && !["personal", "personalPhoto"].includes(spec.layout) ? { ...spec, layout: "personal" } : spec;
-  return (LAYOUT_DRAW[fixed.layout] || draw)(fixed, assets, paletteOf(fixed));
+  const draw = LAYOUT_DRAW[fixed.layout] || poster;
+  return draw(fixed, assets, paletteOf(fixed));
+}
+
+/**
+ * For a poster the AI painted: the real logo and name on a white pill at the
+ * top left (the AI was told to leave that corner plain), over a see-through square.
+ */
+export function drawLogoOverlay(spec, assets = {}) {
+  if (spec.branding === "none") return box({ width: SIZE, height: SIZE });
+  return box({ width: SIZE, height: SIZE, position: "relative" }, PhotoPill({ spec, assets, left: 40, top: 40 }));
 }
 
 // ---------------------------------------------------------------------------

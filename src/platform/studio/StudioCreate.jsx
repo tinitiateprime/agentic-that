@@ -6,19 +6,23 @@
 //   2 How to start: their photo or video, their idea, or ideas we suggest;
 //     plus an optional reference (a YouTube link at a time, a web page, a
 //     screenshot, a note).
-//   3 Pick: three designs of the same words and the text for every app; tick
-//     the ones they like and save them to Google Drive (the picture and a .txt
-//     with the same name), optionally adding them to the posting sheet.
+//   3 Pick: the AI art director's four designs of the same words, every other
+//     layout in several looks, or posters the AI paints (spelling checked, the
+//     real logo added); the text for every app. Tick the ones they like and save
+//     them to Google Drive (the picture and a .txt with the same name),
+//     optionally adding them to the posting sheet.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Briefcase, Building2, CalendarPlus, Check, ChevronDown, Clapperboard, Copy, ExternalLink, FileText, FolderOpen, Heart, ImagePlus,
-  Lightbulb, Link2, Loader2, Palette, PenLine, Plus, RefreshCw, Shuffle, Sparkles, Trash2, Upload, Wand2, X,
+  AlertTriangle, BookOpen, Briefcase, Building2, CalendarPlus, ChartNoAxesColumnIncreasing, Check, ChevronDown, CircleDot, Clapperboard,
+  Columns2, Copy, ExternalLink, FileText, FolderOpen, Frame, Hash, Heart, Image as ImageIcon, ImagePlus, Lightbulb, Link2, ListChecks, Loader2,
+  Megaphone, NotebookPen, Paintbrush, Palette, PanelLeft, PanelTop, PenLine, Plus, Quote, RectangleHorizontal, RefreshCw, ScrollText,
+  Shuffle, Sparkles, Trash2, Type, Upload, Wand2, X,
 } from "lucide-react";
 import { FaFacebook, FaGoogle, FaGoogleDrive, FaInstagram, FaLinkedin, FaXTwitter, FaYoutube } from "react-icons/fa6";
 import BrandKit, { logoUrl } from "./BrandKit";
 import { coloursFromPalette, KIND_LABELS, LAYOUTS, stylesFor, THEME_LABELS } from "./brand-model";
-import { CAPTION_LIMITS, describeReference, firstDesigns, formatSeconds, nextDesign, parseReference } from "./studio-model";
+import { CAPTION_LIMITS, describeReference, formatSeconds, galleryFor, nextDesign, parseReference, restyle, variationsOf } from "./studio-model";
 import { fileKind, photoDataUrl, renderDesignUrl, studioApi, uploadVideoToDrive, videoFrames } from "./studio-client";
 import personaStyles from "../personas/personas.module.css";
 import styles from "./studio.module.css";
@@ -35,7 +39,12 @@ const APPS = [
 const initials = (name) => (String(name).match(/\p{L}+/gu) || ["?"]).slice(0, 2).map((word) => word[0]).join("").toUpperCase();
 const firstName = (name) => String(name || "").split(/\s+/)[0];
 const SAVE_BATCH = 3;
-const STAGES = ["Reading what you gave us…", "Writing the words…", "Writing the text for each app…", "Drawing three designs…"];
+const STAGES = ["Reading what you gave us…", "Writing the words…", "Writing the text for each app…", "Choosing four designs for your post…"];
+const LAYOUT_ICONS = {
+  poster: Type, announce: Megaphone, bigtype: Type, hero: PanelTop, plate: CircleDot, split: PanelLeft, menu: ScrollText, photo: ImageIcon,
+  magazine: BookOpen, banner: RectangleHorizontal, frame: Frame, steps: ChartNoAxesColumnIncreasing, list: ListChecks, compare: Columns2,
+  stat: Hash, quote: Quote, notes: NotebookPen, personal: PenLine, personalPhoto: ImageIcon,
+};
 
 export default function StudioCreate({ business }) {
   const [overview, setOverview] = useState(null);
@@ -140,6 +149,8 @@ function Maker({ business, overview, onOverview, onEditKit }) {
   const [content, setContent] = useState(null);
   const [captions, setCaptions] = useState(null);
   const [designs, setDesigns] = useState([]);
+  const [view, setView] = useState("ai");
+  const [painting, setPainting] = useState(false);
   const [picked, setPicked] = useState([]);
   const [app, setApp] = useState("instagram");
   const [notes, setNotes] = useState([]);
@@ -226,21 +237,26 @@ function Maker({ business, overview, onOverview, onEditKit }) {
   };
 
   // ---- Designs
+  // Each design belongs to a group: "ai" (the AI art director's picks), a
+  // layout (that layout in several looks) or "painted" (posters the AI painted).
   // The photo (or video cover) the designs were made with, kept even if the owner picks another file later.
   const coverPhoto = postMedia?.kind === "photo" ? postMedia.photo : postMedia?.kind === "video" ? postMedia.cover : "";
   const draw = useCallback(async (key, spec, photo = coverPhoto) => {
-    setDesigns((current) => current.map((item) => (item.key === key ? { ...item, spec, loading: true, error: "" } : item)));
+    setDesigns((current) => current.map((item) => (item.key === key ? { ...item, spec, loading: true, error: "", stale: false } : item)));
     try {
       const url = await renderDesignUrl(business.id, spec, photo);
       setDesigns((current) => current.map((item) => {
         if (item.key !== key) return item;
-        if (item.url) URL.revokeObjectURL(item.url);
+        if (item.url?.startsWith("blob:")) URL.revokeObjectURL(item.url);
         return { ...item, url, loading: false };
       }));
     } catch (reason) {
       setDesigns((current) => current.map((item) => (item.key === key ? { ...item, loading: false, error: reason.message } : item)));
     }
   }, [business.id, coverPhoto]);
+
+  const drawn = useRef(null);
+  const forget = (items) => items.forEach((item) => item.url?.startsWith("blob:") && URL.revokeObjectURL(item.url));
 
   const make = async () => {
     setProblem("");
@@ -262,8 +278,8 @@ function Maker({ business, overview, onOverview, onEditKit }) {
           reference: parsedReference ? { link: reference.link, time: reference.from ? `${reference.from}${reference.to ? ` to ${reference.to}` : ""}` : "", note: reference.note, use: reference.use, image: reference.image || undefined } : undefined,
         },
       });
-      designs.forEach((item) => item.url && URL.revokeObjectURL(item.url));
-      const fresh = result.post.designs.map((spec, index) => ({ key: `${Date.now()}-${index}`, spec, url: "", loading: true, error: "" }));
+      forget(designs);
+      const fresh = result.post.designs.map((spec, index) => ({ key: `${Date.now()}-ai${index}`, group: "ai", spec, url: "", loading: true, error: "" }));
       const used = start === "media" ? media : null;
       drawn.current = result.post.content;
       setPost(result.post);
@@ -271,6 +287,7 @@ function Maker({ business, overview, onOverview, onEditKit }) {
       setContent(result.post.content);
       setCaptions(result.post.captions);
       setDesigns(fresh);
+      setView("ai");
       setPicked(fresh.length ? [fresh[0].key] : []);
       setApp("instagram");
       setNotes(result.notes || []);
@@ -292,19 +309,19 @@ function Maker({ business, overview, onOverview, onEditKit }) {
     }
   };
 
-  // The AI's photo of the things the post names (dishes, products), then designs made around it.
+  // The AI's photo of the things the post names (dishes, products), then the AI's picks made around it.
   const makePicture = async (forPost, current) => {
     setPicturing(true);
     try {
       const { photo } = await studioApi(business.id, "/picture", { method: "POST", body: { picture: forPost.picture, kind: forPost.kind } });
       const media = { kind: "photo", photo, preview: photo, name: "AI picture", ai: true };
-      const base = current[0].spec;
-      const fresh = firstDesigns(forPost.photoChoices).map((choice, index) => ({
-        key: `${Date.now()}-p${index}`, spec: { ...base, content: drawn.current || base.content, layout: choice.layout, theme: choice.theme, photo: true }, url: "", loading: true, error: "",
-      }));
+      const base = { ...current[0].spec, content: drawn.current || current[0].spec.content, photo: true };
+      const fresh = forPost.photoPlan.map((choice, index) => ({ key: `${Date.now()}-p${index}`, group: "ai", spec: restyle(base, choice), url: "", loading: true, error: "" }));
+      forget(designs);
       setPostMedia(media);
-      setPost((value) => (value ? { ...value, choices: forPost.photoChoices } : value));
+      setPost((value) => (value ? { ...value, choices: forPost.photoChoices, hasPhoto: true } : value));
       setDesigns(fresh);
+      setView("ai");
       setPicked(fresh.length ? [fresh[0].key] : []);
       fresh.forEach((item) => void draw(item.key, item.spec, photo));
     } catch (reason) {
@@ -315,29 +332,89 @@ function Maker({ business, overview, onOverview, onEditKit }) {
     }
   };
 
+  const shownIn = (group) => designs.filter((item) => item.group === group);
+  const baseSpec = () => designs.find((item) => !item.painted)?.spec;
+  const looksOf = (items) => items.map((item) => ({ layout: item.spec.layout, theme: item.spec.theme, logoAt: item.spec.logoAt }));
+  const candidatesFor = (group, count = 12) => (group === "ai" ? post.choices : variationsOf({ layout: group, kind: post.kind, house: post.house, count }));
+
+  // Posters painted by the AI: the unpicked ones are replaced, the picked ones stay.
+  const paint = async () => {
+    const base = baseSpec();
+    if (!base || painting) return;
+    setPainting(true);
+    const holders = [0, 1].map((index) => ({ key: `${Date.now()}-painted${index}`, group: "painted", painted: true, spec: { ...base, content }, url: "", loading: true, error: "", check: null }));
+    setDesigns((current) => [...current.filter((item) => item.group !== "painted" || picked.includes(item.key)), ...holders]);
+    try {
+      const { posters } = await studioApi(business.id, "/paint", {
+        method: "POST",
+        body: { content, kind: post.kind, who: post.who, photo: coverPhoto || undefined, picture: coverPhoto ? "" : post.picture || "" },
+      });
+      setDesigns((current) => {
+        let at = 0;
+        return current.map((item) => {
+          if (!holders.some((holder) => holder.key === item.key)) return item;
+          const poster = posters[at];
+          at += 1;
+          return poster ? { ...item, url: poster.image, loading: false, check: poster.check } : null;
+        }).filter(Boolean);
+      });
+    } catch (reason) {
+      setDesigns((current) => current.filter((item) => !holders.some((holder) => holder.key === item.key)));
+      setNotes([reason.message]);
+    } finally {
+      setPainting(false);
+    }
+  };
+
+  // A layout in the bar: its looks are drawn the first time it's opened.
+  const openView = (group) => {
+    setView(group);
+    if (group === "painted") {
+      if (!shownIn("painted").length) void paint();
+      return;
+    }
+    const existing = shownIn(group);
+    if (existing.length) {
+      existing.filter((item) => item.stale).forEach((item) => void draw(item.key, { ...item.spec, content }));
+      return;
+    }
+    const base = baseSpec();
+    if (!base) return;
+    const fresh = variationsOf({ layout: group, kind: post.kind, house: post.house, count: 4 })
+      .map((choice, index) => ({ key: `${Date.now()}-${group}${index}`, group, spec: restyle({ ...base, content }, choice), url: "", loading: true, error: "" }));
+    setDesigns((current) => [...current, ...fresh]);
+    fresh.forEach((item) => void draw(item.key, item.spec));
+  };
+
   const another = (key) => {
     const current = designs.find((item) => item.key === key);
-    const choice = nextDesign(post.choices, designs.map((item) => ({ layout: item.spec.layout, theme: item.spec.theme })));
-    if (!choice) { setNotes(["That's every design these words can have. Change the words for more."]); return; }
-    void draw(key, { ...current.spec, content, layout: choice.layout, theme: choice.theme });
+    if (!current || current.painted) return;
+    const choice = nextDesign(candidatesFor(current.group), looksOf(shownIn(current.group)));
+    if (!choice) { setNotes(["That's every look this layout has. Try another layout in the bar."]); return; }
+    void draw(key, restyle({ ...current.spec, content }, choice));
   };
 
   const addDesign = () => {
-    const choice = nextDesign(post.choices, designs.map((item) => ({ layout: item.spec.layout, theme: item.spec.theme })));
-    if (!choice) { setNotes(["That's every design these words can have."]); return; }
+    if (view === "painted") { void paint(); return; }
+    const base = shownIn(view)[0]?.spec || baseSpec();
+    const choice = base && nextDesign(candidatesFor(view), looksOf(shownIn(view)));
+    if (!choice) { setNotes(["That's every look here. Try another layout in the bar."]); return; }
     const key = `${Date.now()}-more`;
-    const spec = { ...designs[0].spec, layout: choice.layout, theme: choice.theme, content };
-    setDesigns((current) => [...current, { key, spec, url: "", loading: true, error: "" }]);
+    const spec = restyle({ ...base, content }, choice);
+    setDesigns((current) => [...current, { key, group: view, spec, url: "", loading: true, error: "" }]);
     void draw(key, spec);
   };
 
-  // Words changed: every design is redrawn a moment after the owner stops typing.
-  const drawn = useRef(null);
+  // Words changed: what's on screen and what's picked are redrawn a moment
+  // after the owner stops typing; the rest when they're opened. (Painted
+  // posters keep the words they were painted with.)
   useEffect(() => {
     if (!content || content === drawn.current) return undefined;
     const timer = window.setTimeout(() => {
       drawn.current = content;
-      designs.forEach((item) => void draw(item.key, { ...item.spec, content }));
+      const now = (item) => !item.painted && (item.group === view || picked.includes(item.key));
+      setDesigns((current) => current.map((item) => (item.painted || now(item) ? item : { ...item, stale: true })));
+      designs.filter(now).forEach((item) => void draw(item.key, { ...item.spec, content }));
     }, 700);
     return () => window.clearTimeout(timer);
   }, [content]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -355,7 +432,9 @@ function Maker({ business, overview, onOverview, onEditKit }) {
     setProblem("");
     try {
       const base = { captions, alt: post.alt, name: post.name, who: post.who };
-      let items = chosen.map((item) => ({ ...base, spec: { ...item.spec, content }, photo: coverPhoto || undefined }));
+      let items = chosen.map((item) => (item.painted
+        ? { ...base, spec: { ...item.spec, content }, painted: item.url }
+        : { ...base, spec: { ...item.spec, content }, photo: coverPhoto || undefined }));
       if (postMedia?.kind === "video") {
         const target = await studioApi(business.id, "/video-target", { method: "POST", body: { by: post.by, name: post.name, extension: (postMedia.name.split(".").pop() || "mp4") } });
         const videoFileId = await uploadVideoToDrive(target, postMedia.file, (percent) => setSaving(`video-${percent}`));
@@ -388,6 +467,14 @@ function Maker({ business, overview, onOverview, onEditKit }) {
   const captionApps = APPS.filter(([id]) => id !== "google" || kind === "brand");
   const isVideo = postMedia?.kind === "video";
   const ideaChanged = Boolean(post) && start !== "media" && idea.trim() !== usedIdea.trim();
+  const gallery = post ? galleryFor({ content: content || post.content, kind: post.kind, hasPhoto: Boolean(coverPhoto) }) : [];
+  const pickedIn = (group) => designs.filter((item) => item.group === group && picked.includes(item.key)).length;
+  const visible = designs.filter((item) => item.group === view);
+  const viewText = view === "ai"
+    ? "The AI chose these four for your post. Tap to pick. Every layout is in the bar."
+    : view === "painted"
+      ? "Painted by the AI with your words. We read every word back and add your real logo."
+      : `${LAYOUTS[view]?.label || "This layout"} in different looks.`;
 
   return (
     <div className={styles.page}>
@@ -577,7 +664,7 @@ function Maker({ business, overview, onOverview, onEditKit }) {
         {problem && <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert" style={{ marginTop: 14 }}>{problem}</p>}
         <div className={styles.makeRow}>
           <button type="button" className={styles.make} disabled={making || mediaBusy || picturing} onClick={() => void make()}>
-            {making ? <Loader2 className={personaStyles.spin} size={18} /> : <Sparkles size={18} />}{post ? "Make new designs" : "Make 3 designs"}
+            {making ? <Loader2 className={personaStyles.spin} size={18} /> : <Sparkles size={18} />}{post ? "Make new designs" : "Make 4 designs"}
           </button>
           {making && <span className={styles.working} role="status">{STAGES[stage]}</span>}
           {!making && picturing && <span className={styles.working} role="status">Making the picture…</span>}
@@ -592,35 +679,70 @@ function Maker({ business, overview, onOverview, onEditKit }) {
             <span className={styles.stepNumber}>3</span>
             <div className={styles.grow}>
               <h2>Pick the ones you like</h2>
-              <p>{isVideo ? "Pick the cover for your video." : "Tap a design to pick it. Pick as many as you like."}{post.reference ? ` Reference: ${post.reference}.` : ""}</p>
+              <p>{isVideo ? "Pick the cover for your video." : viewText}{post.reference ? ` Reference: ${post.reference}.` : ""}</p>
             </div>
-            <button type="button" className={personaStyles.secondary} onClick={addDesign}><Plus size={15} />More designs</button>
+            <button type="button" className={personaStyles.secondary} disabled={painting} onClick={addDesign}>
+              {view === "painted" ? <Paintbrush size={15} /> : <Plus size={15} />}{view === "painted" ? "Paint again" : "More designs"}
+            </button>
           </div>
+          <div className={styles.layoutBar} aria-label="Layouts">
+            <button type="button" className={styles.layoutChip} data-special="true" aria-pressed={view === "ai"} onClick={() => openView("ai")}>
+              <Sparkles size={15} />AI picks{pickedIn("ai") > 0 && <b>{pickedIn("ai")}</b>}
+            </button>
+            {gallery.map((item) => {
+              const Icon = LAYOUT_ICONS[item.layout] || Type;
+              return (
+                <button key={item.layout} type="button" className={styles.layoutChip} aria-pressed={view === item.layout} disabled={!item.fits} title={item.why || item.label} onClick={() => openView(item.layout)}>
+                  <Icon size={15} />{item.label}{pickedIn(item.layout) > 0 && <b>{pickedIn(item.layout)}</b>}
+                </button>
+              );
+            })}
+            {!isVideo && (
+              <button type="button" className={styles.layoutChip} data-special="true" aria-pressed={view === "painted"} onClick={() => openView("painted")}>
+                <Paintbrush size={15} />AI painted{pickedIn("painted") > 0 && <b>{pickedIn("painted")}</b>}
+              </button>
+            )}
+          </div>
+          {view === "painted" && (
+            <p className={styles.viewNote}>
+              {painting ? <Loader2 className={personaStyles.spin} size={15} /> : <Paintbrush size={15} />}
+              {painting ? "The AI is painting two posters with your words. About 30 seconds." : "A look no template has. Changed the words? Press “Paint again”."}
+            </p>
+          )}
           {notes.map((text) => <p key={text} className={cx(personaStyles.notice, personaStyles.warn)}>{text}</p>)}
           {picturing && <p className={personaStyles.notice}><Loader2 className={personaStyles.spin} size={16} />Making a picture of what your post is about, then the designs. About 15 seconds.</p>}
           {postMedia?.ai && !picturing && (
             <div className={styles.picked} style={{ marginBottom: 14 }}>
               <img src={postMedia.photo} alt="The AI picture used in the designs" />
               <div className={styles.grow}><strong>AI picture</strong><small>Made from your idea. For your real dishes or products, use “My photo or video”.</small></div>
-              <button type="button" className={personaStyles.secondary} onClick={() => void makePicture({ ...post, photoChoices: post.choices }, designs)}><RefreshCw size={14} />Another picture</button>
+              <button type="button" className={personaStyles.secondary} disabled={picturing} onClick={() => void makePicture(post, designs.filter((item) => !item.painted))}><RefreshCw size={14} />Another picture</button>
             </div>
           )}
 
           <div className={styles.designs}>
-            {designs.map((item) => {
+            {visible.map((item) => {
               const isPicked = picked.includes(item.key);
+              const label = item.painted ? "AI painted" : `${LAYOUTS[item.spec.layout]?.label || "Design"} · ${THEME_LABELS[item.spec.theme] || ""}`;
+              const slips = item.check ? [...item.check.missing.map((word) => `“${word}” is missing`), ...item.check.extra.map((word) => `“${word}” wasn't asked for`)] : [];
               return (
                 <div key={item.key} className={styles.design} data-picked={isPicked}>
-                  <button type="button" className={styles.designImage} onClick={() => togglePick(item.key)} aria-pressed={isPicked} aria-label={`${LAYOUTS[item.spec.layout]?.label || "Design"}, ${isPicked ? "picked" : "not picked"}`}>
-                    {item.url && <img src={item.url} alt={`${LAYOUTS[item.spec.layout]?.label || "Design"} design`} />}
+                  <button type="button" className={styles.designImage} disabled={item.loading && !item.url} onClick={() => togglePick(item.key)} aria-pressed={isPicked} aria-label={`${label}, ${isPicked ? "picked" : "not picked"}`}>
+                    {item.url && <img src={item.url} alt={`${label} design`} />}
                     {item.loading && <span className={styles.shimmer} />}
                   </button>
                   <div className={styles.designFoot}>
                     <button type="button" className={styles.pick} onClick={() => togglePick(item.key)} aria-hidden="true" tabIndex={-1}>
-                      <i>{isPicked && <Check size={13} strokeWidth={3} />}</i>{LAYOUTS[item.spec.layout]?.label} · {THEME_LABELS[item.spec.theme]}
+                      <i>{isPicked && <Check size={13} strokeWidth={3} />}</i>{label}
                     </button>
-                    <button type="button" className={styles.iconButton} disabled={item.loading} onClick={() => another(item.key)} title="Another design"><Shuffle size={14} />Another</button>
+                    {item.painted
+                      ? item.check?.ok === true
+                        ? <span className={cx(styles.checkBadge, styles.checkOk)}><Check size={12} />Words checked</span>
+                        : item.check?.ok === false
+                          ? <span className={cx(styles.checkBadge, styles.checkWarn)} title={slips.join(", ")}><AlertTriangle size={12} />Check the words</span>
+                          : null
+                      : <button type="button" className={styles.iconButton} disabled={item.loading} onClick={() => another(item.key)} title="Another look"><Shuffle size={14} />Another</button>}
                   </div>
+                  {item.painted && item.check?.ok === false && <small className={styles.hint} style={{ color: "#8a5a00" }}>{slips.join(" · ")}</small>}
                   {item.error && <small className={styles.hint} style={{ color: "#b42318" }}>{item.error}</small>}
                 </div>
               );
@@ -924,7 +1046,7 @@ function StyleMaker({ business, kind, who, person, onClose, onSaved }) {
         <div>
           <span className={styles.label}>Colours</span>
           <div className={styles.segments}>
-            {(kind === "personal" ? ["light", "dark"] : ["light", "dark", "brand"]).map((id) => (
+            {(kind === "personal" ? ["light", "dark"] : ["light", "dark", "brand", "accent"]).map((id) => (
               <button key={id} type="button" aria-pressed={draft.theme === id} onClick={() => setDraft({ ...draft, theme: id })}>{THEME_LABELS[id]}</button>
             ))}
           </div>
