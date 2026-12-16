@@ -12,6 +12,9 @@ const FOLDER_TYPE = "application/vnd.google-apps.folder";
 export const POSTS_SHEET_ID = 101;
 export const HELP_SHEET_ID = 102;
 export const LISTS_SHEET_ID = 103;
+/** The hidden Post texts tab (each saved post's words per app, for the Post text formula). */
+export const TEXTS_SHEET_ID = 104;
+const TEXTS_TAB = "Post texts";
 const LIST_ROWS = 500;
 
 function googleError(message, status) {
@@ -297,8 +300,8 @@ export async function readPostingSheet(token, spreadsheetId, postsSheetId = POST
   };
 }
 
-/** Writes cells: [{ row, column (index), value }]. */
-export async function writeCells(token, spreadsheetId, postsTitle, cells) {
+/** Writes cells: [{ row, column (index), value }]. With raw, words go in exactly as they are (never read as a formula or number). */
+export async function writeCells(token, spreadsheetId, postsTitle, cells, { raw = false } = {}) {
   for (let start = 0; start < cells.length; start += 500) {
     const data = cells.slice(start, start + 500).map((cell) => ({
       range: `${quote(postsTitle)}!${columnLetter(cell.column)}${cell.row}`,
@@ -306,8 +309,41 @@ export async function writeCells(token, spreadsheetId, postsTitle, cells) {
     }));
     await call(token, `${SHEETS}/${spreadsheetId}/values:batchUpdate`, {
       method: "POST",
-      body: { valueInputOption: "USER_ENTERED", data },
+      body: { valueInputOption: raw ? "RAW" : "USER_ENTERED", data },
     });
+  }
+}
+
+/** Writes rows from a row number down (the first free row: Post text formulas don't count as filled). */
+export async function writeRows(token, spreadsheetId, postsTitle, startRow, rows) {
+  const range = `${quote(postsTitle)}!A${startRow}:${columnLetter(SHEET_COLUMNS.length - 1)}${startRow + rows.length - 1}`;
+  return call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`, { method: "PUT", body: { values: rows } });
+}
+
+/** The Post text column as written (formulas as formulas), rows first..last. */
+export async function readTextFormulas(token, spreadsheetId, postsTitle, column, first, last) {
+  const letter = columnLetter(column);
+  const range = `${quote(postsTitle)}!${letter}${first}:${letter}${last}`;
+  const data = await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(range)}?valueRenderOption=FORMULA&majorDimension=COLUMNS`);
+  return Array.isArray(data.values?.[0]) ? data.values[0].map((value) => String(value ?? "")) : [];
+}
+
+/** Rewrites the hidden Post texts tab (made on first use): [key, words] rows. */
+export async function writeTexts(token, spreadsheetId, rows) {
+  const meta = await call(token, `${SHEETS}/${spreadsheetId}?fields=sheets(properties(sheetId))`);
+  const has = (meta.sheets || []).some((sheet) => sheet.properties?.sheetId === TEXTS_SHEET_ID);
+  const gridProperties = { rowCount: Math.max(100, rows.length + 50), columnCount: 2 };
+  await call(token, `${SHEETS}/${spreadsheetId}:batchUpdate`, {
+    method: "POST",
+    body: {
+      requests: [has
+        ? { updateSheetProperties: { properties: { sheetId: TEXTS_SHEET_ID, gridProperties }, fields: "gridProperties(rowCount,columnCount)" } }
+        : { addSheet: { properties: { sheetId: TEXTS_SHEET_ID, title: TEXTS_TAB, hidden: true, gridProperties } } }],
+    },
+  });
+  await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`${quote(TEXTS_TAB)}!A:B`)}:clear`, { method: "POST", body: {} });
+  if (rows.length) {
+    await call(token, `${SHEETS}/${spreadsheetId}/values/${encodeURIComponent(`${quote(TEXTS_TAB)}!A1:B${rows.length}`)}?valueInputOption=RAW`, { method: "PUT", body: { values: rows } });
   }
 }
 

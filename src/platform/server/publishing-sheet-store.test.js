@@ -18,6 +18,8 @@ const {
   syncCompanyDriveSharing, syncCompanyDriveSharingIfDue, myDriveFolders, saveToCompanyDrive, setDriveEmail, driveTeam,
 } = await import("./publishing-sheet-store.js");
 const { SHEET_HEADERS } = await import("../sheets/sheet-model.js");
+const { isTextFormula, textKey } = await import("../studio/sheet-fill.js");
+const { rememberSaved } = await import("./studio-records.js");
 
 let now = Date.parse("2026-12-01T00:00:00.000Z");
 const realNow = Date.now;
@@ -102,7 +104,9 @@ function fakeWorld() {
         google.beforeSecondRead();
         google.beforeSecondRead = null;
       }
-      return { title: "Saffron – Posts", timeZone: "Asia/Kolkata", postsTitle: "Posts", values: grid.map((row) => row.slice()) };
+      // Like Google: a Post text formula shows what it looks up (at once, as Sheets does).
+      const values = grid.map((row) => row.map((value, column) => (column === 5 && isTextFormula(value) ? google.texts.get(textKey(row[6], row[2])) || "" : value)));
+      return { title: "Saffron – Posts", timeZone: "Asia/Kolkata", postsTitle: "Posts", values };
     },
     writeCells: async (_token, _id, _title, cells) => {
       for (const cell of cells) {
@@ -111,6 +115,15 @@ function fakeWorld() {
       }
     },
     appendRows: async (_token, _id, _title, rows) => { grid.push(...rows); },
+    texts: new Map(),
+    writeTexts: async (_token, _id, rows) => { google.texts = new Map(rows); google.textWrites = (google.textWrites || 0) + 1; },
+    readTextFormulas: async (_token, _id, _title, column, first, last) => Array.from({ length: last - first + 1 }, (_, index) => String(grid[first - 1 + index]?.[column] ?? "")),
+    writeRows: async (_token, _id, _title, start, rows) => {
+      rows.forEach((values, index) => {
+        while (grid.length < start + index) grid.push([]);
+        grid[start - 1 + index] = values.slice();
+      });
+    },
     listMediaFiles: async () => files,
     getDriveFile: async (_token, id) => files.find((file) => file.id === id),
     downloadRange: async (_token, id, start, end) => Buffer.from(files.find((file) => file.id === id).content.slice(start, end + 1)),
@@ -344,6 +357,46 @@ test("Google Drive's notices start a check, and only signed notices for this she
   await checkSheet(principal.workspaceId, { force: true });
   assert.equal(world.google.watches.length, 2);
   assert.deepEqual(world.google.stopped, [watch.id]);
+});
+
+test("a saved post's text shows the moment Media and App are picked, then becomes plain words", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_text");
+  await rememberSaved(principal.workspaceId, "biz1", [{ fileId: "f_idly", name: "2026-12-16 Idly.png", captions: { instagram: "Idly for Instagram #idly", facebook: "Idly for Facebook", x: "Idly for X" }, kind: "brand", createdAt: "2026-12-01T00:00:00.000Z" }]);
+  world.grid.push(row({ app: "Instagram", account: "Saffron Table (Instagram)", text: "", media: "", ready: false }));
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.google.texts.get("2026-12-16 idly.png|instagram"), "Idly for Instagram #idly");
+  assert.ok(isTextFormula(world.grid[1][5]), "an empty Post text holds the formula");
+  assert.ok(isTextFormula(world.grid[40][5]), "rows below get it too");
+  assert.match(world.grid[1][5], /XLOOKUP\(LOWER\(TRIM\(\$G2\)&"\|"&TRIM\(\$C2\)\)/);
+
+  // Picking the Media shows the words at once (Sheets works the formula out).
+  world.grid[1][6] = "2026-12-16 Idly.png";
+  const shown = await world.google.readPostingSheet();
+  assert.equal(shown.values[1][5], "Idly for Instagram #idly");
+  // The next check makes them plain words, to edit like any other.
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.grid[1][5], "Idly for Instagram #idly");
+
+  // Another app: the untouched words follow it.
+  world.grid[1][2] = "X";
+  world.grid[1][3] = "Saffron Table (X)";
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.ok(isTextFormula(world.grid[1][5]));
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.grid[1][5], "Idly for X");
+
+  // Words someone changed stay, whatever is picked.
+  world.grid[1][5] = "My own words";
+  world.grid[1][2] = "Instagram";
+  world.grid[1][3] = "Saffron Table (Instagram)";
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal(world.grid[1][5], "My own words");
+
+  // Rows added from Create go right under the last filled row, not below the formulas.
+  await importRowsToSheet(principal, [["Date", "Time", "App", "Account", "Post text"], ["2026-12-20", "10:00", "X", "Saffron Table (X)", "Hello"]]);
+  assert.equal(world.grid[2][5], "Hello");
 });
 
 test("after posts are saved from Create, the sheet is checked every minute even while Drive reports changes", async (t) => {

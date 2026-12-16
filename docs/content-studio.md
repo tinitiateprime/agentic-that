@@ -96,12 +96,19 @@ and its Post text is empty, the sheet check fills in the text for that row's
 app (and the YouTube title and the Kind). Words someone typed are never
 replaced. If the .txt is edited in Drive, the new words are used.
 
-It happens on the sheet's next check, not the moment a cell changes (a sheet
-can't call us). Saving from Create checks at once (the new files reach the
-Media list) and then every minute for half an hour (`expectSheetEdits`,
-`busyUntil`), instead of every five minutes while Drive reports changes. So
-a picked post's text appears within about a minute; "Check now" on the Sheet
-page does it straight away.
+The text shows the moment Media and App are picked: a hidden **Post texts**
+tab holds every saved post's words per app (`file name|App`), and each empty
+Post text cell (down to 100 rows below the last filled one) holds a formula
+that looks them up (`textFormula` in sheet-fill.js). Sheets works it out at
+once. The next check turns shown words into plain text so they can be edited,
+and remembers them (`autoText`): if that row's Media or App changes and nobody
+edited the words, the formula goes back and the new words show. Sheets with no
+posts saved from Create get no formulas. Rows added by Create or a file go
+under the last filled row (`writeRows`), not below the formulas. The slower
+fill on each check still covers rows the formulas don't reach.
+
+Saving from Create also checks the sheet at once (the new files reach the
+Media list) and then every minute for half an hour (`expectSheetEdits`).
 
 ## Rules kept
 

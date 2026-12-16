@@ -16,6 +16,7 @@ import {
   accountLabels,
   applySheetResults,
   driveFileId,
+  mapHeader,
   planSheet,
   readSheetRows,
   rowStatus,
@@ -26,9 +27,9 @@ import {
   SheetInputError,
   sheetLocale,
 } from "../sheets/sheet-model.js";
-import { mediaKindOf, validTimeZone } from "../../../services/publishing/queue-runner/shared/personas.js";
+import { APP_LABELS, mediaKindOf, validTimeZone } from "../../../services/publishing/queue-runner/shared/personas.js";
 import * as sheetsApi from "./google-sheets-api.js";
-import { fillCells, applyCells, savedFor } from "../studio/sheet-fill.js";
+import { applyCells, fillCells, instantTextCells, lastFilledRow, savedFor, textKey, textRows, wordsHash } from "../studio/sheet-fill.js";
 import { readPostText } from "../studio/studio-model.js";
 import { savedPostsLookup, updateSavedWords } from "./studio-records.js";
 import { decryptGoogleToken, encryptGoogleToken, googleConnectionConfiguration, publicSiteOrigin, refreshGoogleGrant } from "./phone-front-desk-google.js";
@@ -52,6 +53,8 @@ const LEASE_MS = 90_000;
 export const AUTO_CHECK_MS = 60_000;
 /** …or this often while Google Drive tells us about each change. */
 export const WATCHED_CHECK_MS = 5 * 60_000;
+/** Post text formulas go down to this row at most (a new sheet has 1,000 rows). */
+const TEXT_ROWS_MAX = 1000;
 /** Drive watches on a file last at most a day; renewed when this much is left. */
 const WATCH_MS = 24 * 60 * 60_000;
 const WATCH_RENEW_MS = 3 * 60 * 60_000;
@@ -122,6 +125,8 @@ function coerceDocument(value) {
     memberFolders: object(document.memberFolders),
     driveEmails: object(document.driveEmails),
     busyUntil: typeof document.busyUntil === "string" ? document.busyUntil : null,
+    textsKey: String(document.textsKey || ""),
+    autoText: object(document.autoText),
   };
 }
 
@@ -314,8 +319,11 @@ export async function importRowsToSheet(principal, grid) {
     await google.refreshSheetLook(token, document.sheet.spreadsheetId);
     await storeFor(principal.workspaceId).mutate((current) => { if (current.sheet) current.sheet.lookVersion = sheetsApi.SHEET_LOOK_VERSION; });
   }
-  const { postsTitle } = await google.readPostingSheet(token, document.sheet.spreadsheetId, document.sheet.postsSheetId);
-  await google.appendRows(token, document.sheet.spreadsheetId, postsTitle, rows);
+  const { postsTitle, values } = await google.readPostingSheet(token, document.sheet.spreadsheetId, document.sheet.postsSheetId);
+  // Into the first free row: the Post text formulas in empty rows don't count as filled.
+  const start = lastFilledRow(values, mapHeader(values[0] || []).text) + 1;
+  if (start + rows.length - 1 <= TEXT_ROWS_MAX) await google.writeRows(token, document.sheet.spreadsheetId, postsTitle, start, rows);
+  else await google.appendRows(token, document.sheet.spreadsheetId, postsTitle, rows);
   return { added: rows.length };
 }
 
@@ -445,6 +453,43 @@ async function mediaFolderFiles(token, mediaFolderId) {
     }
   }
   return files;
+}
+
+/**
+ * Instant text (sheet-fill.js): the hidden Post texts tab is kept up to date,
+ * empty Post text cells get the formula, shown words become plain text, and a
+ * row whose Media or App changed gets the formula back. Only for sheets with
+ * posts saved from Create.
+ */
+async function instantText(workspaceId, token, document, read, parsed, filled) {
+  const columns = parsed.columns;
+  if ([columns.text, columns.media, columns.app].some((index) => index === undefined)) return;
+  const store = storeFor(workspaceId);
+  const { spreadsheetId } = document.sheet;
+  const rows = textRows(await savedPostsLookup(workspaceId), SHEET_APPS, APP_LABELS);
+  if (!rows.length) return;
+  const key = createHash("sha256").update(JSON.stringify(rows)).digest("base64url");
+  if (key !== document.textsKey) {
+    await google.writeTexts(token, spreadsheetId, rows);
+    await store.mutate((current) => { current.textsKey = key; });
+  }
+  const last = Math.min(TEXT_ROWS_MAX, Math.max(100, lastFilledRow(read.values, columns.text) + 100));
+  const formulas = await google.readTextFormulas(token, spreadsheetId, read.postsTitle, columns.text, 2, last);
+  // Words the slower fill wrote just now count as filled in, too.
+  const marks = { ...document.autoText };
+  for (const cell of filled) {
+    if (cell.column !== columns.text) continue;
+    const row = parsed.rows.find((item) => item.number === cell.row);
+    const cells = read.values[cell.row - 1] || [];
+    if (row?.rowId) marks[row.rowId] = { pair: textKey(cells[columns.media], cells[columns.app]), hash: wordsHash(cell.value) };
+  }
+  const plan = instantTextCells({ values: read.values, formulas, columns, rows: parsed.rows, marks, first: 2, last });
+  if (plan.words.length) await google.writeCells(token, spreadsheetId, read.postsTitle, plan.words, { raw: true });
+  if (plan.formulas.length) await google.writeCells(token, spreadsheetId, read.postsTitle, plan.formulas);
+  Object.assign(marks, plan.marks);
+  const live = new Set(parsed.rows.map((row) => row.rowId).filter(Boolean));
+  const kept = Object.fromEntries(Object.entries(marks).filter(([rowId, mark]) => mark && live.has(rowId)));
+  if (JSON.stringify(kept) !== JSON.stringify(document.autoText)) await store.mutate((current) => { current.autoText = kept; });
 }
 
 async function fillSavedText(workspaceId, token, parsed, folderFiles) {
@@ -721,10 +766,15 @@ async function runCheck(workspaceId, startedAt) {
     return [];
   });
   if (filledCells.length) {
-    await google.writeCells(token, spreadsheetId, read.postsTitle, filledCells);
+    await google.writeCells(token, spreadsheetId, read.postsTitle, filledCells, { raw: true });
     read.values = applyCells(read.values, filledCells);
     parsed = readSheetRows(read.values, { accounts: snapshot.accounts, timeZone: read.timeZone, now: clock() });
   }
+
+  // The Post text shows itself the moment Media and App are picked (a formula in the sheet).
+  await instantText(workspaceId, token, document, read, parsed, filledCells).catch((error) => {
+    console.warn("Instant post text couldn't be set up", message(error, ""));
+  });
 
   // Media: match names to Drive files, then copy new ones (big videos carry on next check).
   const uploadsBefore = new Map(snapshot.uploads.map((upload) => [upload.id, upload]));
