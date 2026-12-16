@@ -96,6 +96,13 @@ and its Post text is empty, the sheet check fills in the text for that row's
 app (and the YouTube title and the Kind). Words someone typed are never
 replaced. If the .txt is edited in Drive, the new words are used.
 
+It happens on the sheet's next check, not the moment a cell changes (a sheet
+can't call us). Saving from Create checks at once (the new files reach the
+Media list) and then every minute for half an hour (`expectSheetEdits`,
+`busyUntil`), instead of every five minutes while Drive reports changes. So
+a picked post's text appears within about a minute; "Check now" on the Sheet
+page does it straight away.
+
 ## Rules kept
 
 - Picture text is English (the renderer can't shape Indian scripts); the

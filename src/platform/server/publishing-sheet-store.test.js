@@ -13,7 +13,7 @@ process.env.GOOGLE_OAUTH_CLIENT_SECRET = "secret";
 process.env.PLATFORM_PUBLIC_URL = "https://www.agenticthat.com";
 
 const {
-  checkSheet, checkSheetIfDue, createPostingSheet, disconnectSheets, finishSheetUpload, importRowsToSheet,
+  checkSheet, checkSheetIfDue, createPostingSheet, expectSheetEdits, disconnectSheets, finishSheetUpload, importRowsToSheet,
   saveSheetsConnection, sheetHookWorkspace, sheetOverview, sheetTestHooks, startSheetUpload,
   syncCompanyDriveSharing, syncCompanyDriveSharingIfDue, myDriveFolders, saveToCompanyDrive, setDriveEmail, driveTeam,
 } = await import("./publishing-sheet-store.js");
@@ -344,6 +344,32 @@ test("Google Drive's notices start a check, and only signed notices for this she
   await checkSheet(principal.workspaceId, { force: true });
   assert.equal(world.google.watches.length, 2);
   assert.deepEqual(world.google.stopped, [watch.id]);
+});
+
+test("after posts are saved from Create, the sheet is checked every minute even while Drive reports changes", async (t) => {
+  t.after(() => { Date.now = realNow; });
+  Date.now = () => now;
+  const { world, principal } = await setUp("ws_sheet_8b");
+  world.grid.push(row({ date: "2026-12-09" }));
+  await checkSheet(principal.workspaceId, { force: true });
+  assert.equal((await sheetOverview(principal.workspaceId)).live, true);
+  const reads = world.google.reads;
+  // Watched: a minute later the helper's call waits for Drive's notice.
+  now += 61_000;
+  await checkSheetIfDue(principal.workspaceId);
+  assert.equal(world.google.reads, reads);
+  // Just saved from Create: the next minute call reads the sheet.
+  assert.equal(await expectSheetEdits(principal.workspaceId), true);
+  now += 61_000;
+  await checkSheetIfDue(principal.workspaceId);
+  assert.ok(world.google.reads > reads, "checked within a minute");
+  // Half an hour later it goes back to waiting for Drive.
+  now += 31 * 60_000;
+  await checkSheetIfDue(principal.workspaceId);
+  const after = world.google.reads;
+  now += 61_000;
+  await checkSheetIfDue(principal.workspaceId);
+  assert.equal(world.google.reads, after);
 });
 
 test("a photo uploaded on the Sheet page is ready at once: nothing is copied from Drive", async (t) => {

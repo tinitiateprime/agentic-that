@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { after } from "next/server";
 import { accessErrorResponse, assertPrincipalCapability, getCurrentPrincipal, principalHasAccess } from "@platform/server/access-control";
 import {
   completeGoogleConnect,
@@ -11,7 +12,7 @@ import {
   takeFromGoogle,
 } from "@platform/server/google-business-store";
 import { draftBusinessPost, postChannels, postIdeas, publishBusinessPost, writeVideoScript } from "@platform/server/business-posts-store";
-import { authorizeSheetUploadParts, completeSheetUploadParts, startSheetUpload } from "@platform/server/publishing-sheet-store";
+import { authorizeSheetUploadParts, checkSheet, completeSheetUploadParts, startSheetUpload } from "@platform/server/publishing-sheet-store";
 import { addPerson, draftPerson, makePersonAvatar, peopleOverview, personProfile, updatePersonProfile, uploadPersonPhoto } from "@platform/server/people-store";
 import { customersOverview, draftCustomerReply, markCustomerDone, sendCustomerReply } from "@platform/server/customers-store";
 import {
@@ -214,7 +215,12 @@ async function studioPost(principal, id, action, more, input) {
     return new Response(png, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
   }
   if (action === "video-target") return Response.json(await videoTarget(principal, id, input));
-  if (action === "save") return Response.json(await savePosts(principal, id, input));
+  if (action === "save") {
+    const result = await savePosts(principal, id, input);
+    // The new files reach the sheet's Media list now, not at the next check.
+    if (result.sheet) after(() => checkSheet(principal.workspaceId, { force: true }).catch((error) => console.warn("Sheet check after saving posts failed", error?.message)));
+    return Response.json({ saved: result.saved, folderUrl: result.folderUrl, planned: result.planned });
+  }
   return Response.json({ message: "Not found." }, { status: 404 });
 }
 

@@ -121,6 +121,7 @@ function coerceDocument(value) {
     linkClosed: document.linkClosed === true,
     memberFolders: object(document.memberFolders),
     driveEmails: object(document.driveEmails),
+    busyUntil: typeof document.busyUntil === "string" ? document.busyUntil : null,
   };
 }
 
@@ -561,6 +562,19 @@ function watchActive(document) {
 }
 
 /**
+ * Posts were just saved from Create: for a while the sheet is checked every
+ * minute (not every five while Drive reports changes), so when someone picks a
+ * saved post in Media, its text fills in within a minute or so.
+ */
+export async function expectSheetEdits(workspaceId, minutes = 30) {
+  const store = storeFor(workspaceId);
+  const document = await store.read();
+  if (!document.google || !document.sheet) return false;
+  await store.mutate((current) => { current.busyUntil = iso(clock() + minutes * 60_000); });
+  return true;
+}
+
+/**
  * For the desktop helper's call every minute; never throws. Checks when one
  * of the sheet's posts was posted, failed or started posting (so its status
  * shows at once), while media is still copying, or when the last check is
@@ -570,7 +584,8 @@ export async function checkSheetIfDue(workspaceId) {
   try {
     const document = await storeFor(workspaceId).read();
     if (!document.google || !document.sheet || document.google.problem) return;
-    const every = watchActive(document) ? WATCHED_CHECK_MS : AUTO_CHECK_MS;
+    // Just after posts were saved from Create, every minute: a picked post's text fills in quickly.
+    const every = watchActive(document) && !(Date.parse(document.busyUntil || "") > clock()) ? WATCHED_CHECK_MS : AUTO_CHECK_MS;
     let due = !document.lastAttemptAt || Date.parse(document.lastAttemptAt) <= clock() - every || document.lastCheck?.mediaWaiting > 0;
     if (!due) {
       const { uploads } = await publishing.snapshot(workspaceId);

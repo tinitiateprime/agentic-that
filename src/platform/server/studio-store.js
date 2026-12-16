@@ -21,7 +21,7 @@ import { businessType } from "../personas/business-types.js";
 import { geminiJson, readBusinessRecord } from "./businesses-store.js";
 import { generateImage } from "./gemini-images.js";
 import { listPersonaViews, personaAccountChoices } from "./personas-store.js";
-import { companyDriveFileInfo, companyDriveFolder, companyDriveStatus, importRowsToSheet, saveToCompanyDrive } from "./publishing-sheet-store.js";
+import { companyDriveFileInfo, companyDriveFolder, companyDriveStatus, expectSheetEdits, importRowsToSheet, saveToCompanyDrive } from "./publishing-sheet-store.js";
 import { renderLettersLogo, renderLogoOverlay, renderPost, renderProfilePicture } from "./studio-render.js";
 import { logoStore, rememberSaved, studioStore } from "./studio-records.js";
 
@@ -43,6 +43,7 @@ let deps = {
   driveFolder: companyDriveFolder,
   driveFile: companyDriveFileInfo,
   addSheetRows: importRowsToSheet,
+  expectSheetEdits,
   render: renderPost,
   renderOverlay: renderLogoOverlay,
   fetchPage: fetchPageText,
@@ -879,7 +880,9 @@ export async function savePosts(principal, businessId, { items = [], plan = fals
 
   let planned = { rows: 0, skipped: [] };
   if (plan) planned = await planInSheet(principal, business, people, saved, records);
-  return { saved: saved.map(({ name, txtName, url, video }) => ({ name, txtName, url, video })), folderUrl, planned };
+  // The sheet is checked every minute for a while, so a post picked in Media gets its text quickly.
+  const sheet = await deps.expectSheetEdits(workspaceId).catch(() => false);
+  return { sheet, saved: saved.map(({ name, txtName, url, video }) => ({ name, txtName, url, video })), folderUrl, planned };
 }
 
 /** Rows in the posting sheet for the saved posts: one per account, a day apart from tomorrow, Ready unticked. */
