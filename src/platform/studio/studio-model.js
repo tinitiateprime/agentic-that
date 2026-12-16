@@ -153,7 +153,14 @@ export function contentPrompt({ business, skill, who = null, kind = "brand", ide
   ];
   if (person?.skill) lines.push("", `## ${person.name}`, text(person.skill, 1500));
   lines.push("", "## What the post is about");
-  if (idea) lines.push(`The owner's idea: ${text(idea, 600)}`);
+  if (idea) {
+    lines.push(
+      `The owner's idea: """${text(idea, 600)}"""`,
+      "The owner's idea IS the topic. Follow it exactly, even when it's different from the business details above (those may be old or incomplete).",
+      "Name the things the owner names (dishes, products, services, places) in the picture's words and in every app's text, spelled correctly (fix typos like \"jucie\" → \"juice\").",
+      "The idea may also say how the picture should look (\"with the items' images\", \"make it attractive\"): follow that, but never write those instructions as words on the picture.",
+    );
+  }
   if (hasPhoto) lines.push("The owner's photo is attached. Write about what is really in it; never describe things you can't see.");
   if (hasVideo) lines.push("Frames from the owner's video are attached. Write about what really happens in it; never describe things you can't see.");
   if (!idea && !hasPhoto && !hasVideo && !reference) lines.push("Pick one useful, specific topic from the business details.");
@@ -188,10 +195,15 @@ export function contentPrompt({ business, skill, who = null, kind = "brand", ide
   );
   if (series) lines.push(`- This post is part of the series "${series}".`);
   if (layouts.length) lines.push(`- Best picture layouts, most fitting first, from: ${layouts.join(", ")}.`);
+  if (!hasPhoto && !hasVideo) {
+    lines.push(kind === "personal"
+      ? "- \"picture\": if the post is about a thing or a place people can see (a dish, a book, a view), describe one photo of it in English for an image maker; never a person. Else leave it empty."
+      : "- \"picture\": if the post is about things people can see (dishes, products, a place, a result of the work), describe one photo that shows exactly those things, in English, for an image maker: what's in it, how it's arranged, the setting and light. Never people's faces, words or logos. Leave it empty only for advice or ideas with nothing to show.");
+  }
   lines.push(
     "",
     "Answer as JSON only:",
-    '{"eyebrow":"","headline":"","highlight":"","subline":"","points":[{"label":"","text":""}],"compare":{"left":{"title":"","note":""},"right":{"title":"","note":""}},"stat":{"value":"","label":""},"quote":"","cta":"","icon":"","layouts":[""],"look":{"theme":"light|dark|brand"},"captions":{"instagram":"","facebook":"","linkedin":"","x":"","youtube":{"title":"","description":""},"google":""},"alt":"one sentence describing the picture","name":"3-6 word file name"}',
+    '{"eyebrow":"","headline":"","highlight":"","subline":"","points":[{"label":"","text":""}],"compare":{"left":{"title":"","note":""},"right":{"title":"","note":""}},"stat":{"value":"","label":""},"quote":"","cta":"","icon":"","layouts":[""],"look":{"theme":"light|dark|brand"},"captions":{"instagram":"","facebook":"","linkedin":"","x":"","youtube":{"title":"","description":""},"google":""},"alt":"one sentence describing the picture","name":"3-6 word file name","picture":""}',
     "Leave out compare, stat or quote when they don't fit; never fill them with made-up facts.",
   );
   return lines.join("\n");
@@ -290,6 +302,7 @@ export function readContent(answer, { kind = "brand" } = {}) {
     name: fileWords(raw.name) || fileWords(content.headline),
     layouts: (Array.isArray(raw.layouts) ? raw.layouts : []).filter((layout) => LAYOUTS[layout]),
     look: THEMES.includes(raw.look?.theme) ? raw.look.theme : "",
+    picture: text(raw.picture, 600),
   };
 }
 
@@ -395,7 +408,8 @@ export function layoutsFor({ content, kind, hasPhoto = false, preferred = [] }) 
     frame: hasPhoto,
     personalPhoto: hasPhoto,
     compare: Boolean(content.compare),
-    steps: content.points.length >= 2 && content.points.length <= 4,
+    // Steps only when the points are really steps (labelled, or the AI chose it): never for a list of dishes.
+    steps: content.points.length >= 2 && content.points.length <= 4 && (content.points.some((point) => point.label) || preferred.includes("steps")),
     list: content.points.length >= 2,
     stat: Boolean(content.stat),
     quote: Boolean(content.quote),

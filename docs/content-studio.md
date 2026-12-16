@@ -11,8 +11,10 @@ company's Google Drive, ready to pick in the posting sheet.
      words in them, white made see-through, plus a letters logo), or use the
      letters logo instantly. "My logo already shows the name" stops the name
      being written twice.
-   - Colours: taken from the logo while the kit is being set up; after that a
-     new logo only *suggests* its colours.
+   - Colours: taken from the logo while the kit is being set up (its most
+     used colour leads, even a deep green or navy; only near-black becomes the
+     text colour); after that a new logo only *suggests* its colours. When the
+     kit's colours drift from the logo's, Create shows "Use my logo's colours".
    - Fonts: five pairs (Modern, Clean, Bold, Friendly, Elegant), all OFL
      fonts in `public/studio-fonts/`.
    - Handle and tagline; a live preview (Light / Dark / Colour).
@@ -33,7 +35,12 @@ company's Google Drive, ready to pick in the posting sheet.
    (Instagram, Facebook, X, TikTok, Threads and LinkedIn can't be read, so
    these ask for one), a note, and whether to use it for the idea, the look or
    both. It's inspiration only: the words are never copied.
-5. **Make 3 designs**: the AI writes the words on the picture and the text for
+5. **Make 3 designs**: the owner's idea is the topic, even when it differs
+   from the business details, and the things it names (dishes, products) are
+   named in the words. With no photo, "Make an AI photo of what I mention"
+   (on by default) has the AI describe a photo of those things; a second
+   request (`POST /studio/picture`) makes it (no faces, words or logos) and the
+   designs are drawn around it ("Another picture" makes a new one). The AI writes the words on the picture and the text for
    every app (Instagram, Facebook, LinkedIn, X, YouTube title and
    description, Google for the business's own posts), within each app's
    limits and with search-friendly words. Three different layouts are drawn
@@ -76,7 +83,7 @@ replaced. If the .txt is edited in Drive, the new words are used.
 
 API (all under `/api/businesses/<id>/studio`): `GET` (overview), `GET /logo`,
 `POST /brand`, `/logo`, `/logo/make`, `/styles`, `/styles/describe`, `/ideas`,
-`/create`, `/render` (PNG), `/video-target`, `/save`; `DELETE /logo`,
+`/create`, `/picture`, `/render` (PNG), `/video-target`, `/save`; `DELETE /logo`,
 `/styles/<styleId>`.
 
 ## Later

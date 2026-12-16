@@ -117,7 +117,8 @@ export async function studioOverview(workspaceId, businessId) {
     peopleOf(workspaceId, business),
     deps.driveStatus(workspaceId).catch(() => ({ ready: false, reason: "Google Drive isn't reachable right now." })),
   ]);
-  const brand = cleanBrand({}, document.brands[business.id] || emptyBrand(business));
+  let brand = cleanBrand({}, document.brands[business.id] || emptyBrand(business));
+  if (brand.logo && !brand.logo.palette.length) brand = await rememberLogoPalette(workspaceId, business, brand);
   return {
     brand,
     drawing: brandForDrawing(brand, business),
@@ -130,6 +131,23 @@ export async function studioOverview(workspaceId, businessId) {
     ai: Boolean(String(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "").trim()),
     city: business.profile?.city || "",
   };
+}
+
+/** A logo saved before its colours were kept: read them once, so "Use my logo's colours" can be offered. */
+async function rememberLogoPalette(workspaceId, business, brand) {
+  try {
+    const logo = await logoStore(workspaceId, business.id).read();
+    if (!logo.data) return brand;
+    const sharp = await sharpModule();
+    const { data } = await sharp(Buffer.from(logo.data, "base64")).resize(96, 96, { fit: "inside" }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const palette = paletteFromPixels(data);
+    await studioStore(workspaceId).mutate((document) => {
+      if (document.brands[business.id]?.logo) document.brands[business.id].logo.palette = palette;
+    });
+    return { ...brand, logo: { ...brand.logo, palette } };
+  } catch {
+    return brand;
+  }
 }
 
 /** Saves the brand kit's colours, fonts, handle and tagline. */
@@ -188,7 +206,7 @@ export async function setLogo(principal, businessId, { dataUrl, source = "upload
     document.brands[business.id] = {
       ...current,
       colours: applied ? suggested : current.colours,
-      logo: { source: ["upload", "made", "letters"].includes(source) ? source : "upload", version, width: prepared.width, height: prepared.height, showsName: showsName === undefined ? wide : Boolean(showsName) },
+      logo: { source: ["upload", "made", "letters"].includes(source) ? source : "upload", version, width: prepared.width, height: prepared.height, palette: prepared.palette, showsName: showsName === undefined ? wide : Boolean(showsName) },
       updatedAt: new Date(deps.now()).toISOString(),
     };
   });
@@ -510,6 +528,9 @@ export async function createPost(principal, businessId, input = {}) {
   words ||= fallbackContent({ business: { ...business, typeLabel: businessType(business.type).label }, kind, idea: idea || reference?.note || "", who: person });
 
   const hasPhoto = Boolean(photo || frames.length);
+  // No photo, but the post is about things people can see (dishes, products): an AI picture of them can be made next.
+  const picture = !hasPhoto && input.aiPicture !== false && words.picture && !words.plain ? words.picture : "";
+  const photoChoices = picture ? designChoices({ content: words.content, kind, style: used, hasPhoto: true, preferred: words.layouts, look: reference?.use !== "idea" ? words.look : "" }) : [];
   const choices = designChoices({ content: words.content, kind, style: used, hasPhoto, preferred: words.layouts, look: reference?.use !== "idea" ? words.look : "" });
   const series = seriesName ? { name: seriesName, number: (document.series[seriesKey(business.id, person.id, seriesName)] || 0) + 1 } : null;
   const drawing = brandForDrawing(brand, business);
@@ -529,11 +550,40 @@ export async function createPost(principal, businessId, input = {}) {
       plain: Boolean(words.plain),
       choices,
       designs,
+      picture,
+      photoChoices,
       series,
       reference: reference ? describeReference(reference) : "",
     },
     notes,
   };
+}
+
+/**
+ * A photo-like picture of what the post is about (the AI's description of it),
+ * as a JPEG data URL for the designs. Never people's faces, words or logos:
+ * those come from the owner and from our templates.
+ */
+export async function makePostPicture(workspaceId, businessId, { picture = "", kind = "brand" } = {}) {
+  const business = await readBusinessRecord(workspaceId, businessId);
+  const scene = String(picture || "").replace(/\s+/g, " ").trim().slice(0, 600);
+  if (!scene) throw new StudioError("Say what the picture should show.");
+  const city = business.profile?.city ? ` in ${business.profile.city}` : "";
+  const prompt = [
+    `A professional, appetising social media photo for ${kind === "personal" ? "a personal post" : `${business.name}, a ${businessType(business.type).label.toLowerCase()}${city}`}.`,
+    `It shows: ${scene}`,
+    "Realistic photo, natural soft light, rich true colours, sharp focus on the main things, simple uncluttered background, square.",
+    "No people's faces. No text, letters, numbers, labels, logos or watermarks anywhere in the picture.",
+  ].join(" ");
+  let made;
+  try {
+    made = await deps.makeImage({ prompt, aspectRatio: "1:1" });
+  } catch (error) {
+    throw new StudioError(`The picture couldn't be made (${error?.message || "the AI is busy"}). Try again, or add your own photo.`, error?.status === 503 ? 503 : 502);
+  }
+  const sharp = await sharpModule();
+  const bytes = await sharp(made.bytes).rotate().resize(1400, 1400, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 86, mozjpeg: true }).toBuffer();
+  return { photo: toDataUrl({ mimeType: "image/jpeg", bytes }) };
 }
 
 /** A design as the server will draw it: only known values, the brand's own logo. */

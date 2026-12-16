@@ -241,9 +241,10 @@ function LogoBadge({ spec, assets, size = 96, ring = "" }) {
 /** The business's footer: logo, name, handle, call to action. */
 function BrandBar({ spec, assets, p, cta = true }) {
   const logo = spec.brand.logo;
-  // A logo that already shows the name (a wide one) stands alone, without the name typed again.
-  const wide = Boolean(assets.logo && logo?.showsName);
+  // A wide logo that already shows the name stands alone, without the name typed again.
+  // A round or square one (an emblem) always gets the name beside it: its own small words can't be read in a post.
   const ratio = (logo?.width || 1) / (logo?.height || 1);
+  const wide = Boolean(assets.logo && logo?.showsName && ratio >= 1.6);
   return box(
     { position: "absolute", left: 0, right: 0, bottom: 0, height: 150, padding: `0 ${PAD}px`, alignItems: "center", justifyContent: "space-between", background: p.footerBg, borderTop: `4px solid ${p.ink === p.footerInk ? p.ink : p.line}` },
     box({ alignItems: "center" },
@@ -319,20 +320,22 @@ function subline(spec, p, { size = 34, width = SIZE - PAD * 2, maxLines = 2 } = 
 
 function poster(spec, assets, p) {
   const font = spec.brand.body;
+  const points = spec.content.points.slice(0, 3);
   return frame(p, font,
     Rings({ color: p.line }),
     box({ flexDirection: "column", padding: `${PAD}px ${PAD}px 0`, width: SIZE },
       Eyebrow({ value: spec.content.eyebrow, color: p.eyebrow, font }),
-      box({ marginTop: 18 }, headlineBlock(spec, p, { width: 860, lines: 3, max: 120 })),
-      subline(spec, p, { width: 820 }),
+      box({ marginTop: 18 }, headlineBlock(spec, p, { width: 860, lines: 3, max: points.length ? 104 : 120 })),
+      subline(spec, p, { width: 820, maxLines: points.length ? 1 : 2 }),
+      // The points follow the words (never on top of them), beside the icon tile.
+      points.length ? box({ flexDirection: "column", width: 540, marginTop: 40 },
+        points.map((point, index) => box({ key: index, alignItems: "center", marginTop: index ? 16 : 0 },
+          box({ width: 44, height: 44, flexShrink: 0, borderRadius: 44, background: p.soft, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: "check", color: p.primary, size: 26 })),
+          box({ marginLeft: 18, fontSize: 30, fontWeight: 600, color: p.ink, lineHeight: 1.2 }, point.text)))) : null,
     ),
     box({ position: "absolute", right: PAD, bottom: 150 + 64, width: 300, height: 300, borderRadius: 72, background: p.accent, alignItems: "center", justifyContent: "center", transform: "rotate(-6deg)" },
       Icon({ assets, name: spec.content.icon, color: p.onAccent, size: 150 })),
     box({ position: "absolute", right: PAD + 250, bottom: 150 + 300, width: 54, height: 54, borderRadius: 54, background: p.second || p.highlight, opacity: 0.9 }),
-    spec.content.points.length ? box({ position: "absolute", left: PAD, top: 560, flexDirection: "column", width: 560 },
-      spec.content.points.slice(0, 3).map((point, index) => box({ key: index, alignItems: "center", marginTop: index ? 18 : 0 },
-        box({ width: 44, height: 44, borderRadius: 44, background: p.soft, alignItems: "center", justifyContent: "center" }, Icon({ assets, name: "check", color: p.primary, size: 26 })),
-        box({ marginLeft: 18, fontSize: 30, fontWeight: 600, color: p.ink }, point.text)))) : null,
     Footer({ spec, assets, p }),
   );
 }
@@ -361,7 +364,7 @@ function steps(spec, assets, p) {
         const bg = mix(mix(p.bg, p.primary, 0.18), p.primary, tint);
         const fg = textOn(bg, p.ink === "#FFFFFF" ? "#111111" : p.ink);
         return box({ key: index, width, height, marginLeft: index ? gap : 0, borderRadius: "28px 28px 0 0", background: bg, flexDirection: "column", padding: "26px 24px" },
-          box({ fontSize: 21, fontWeight: 600, letterSpacing: "0.14em", color: mix(fg, bg, 0.25), textTransform: "uppercase" }, point.label || `Step ${index + 1}`),
+          box({ fontSize: 21, fontWeight: 600, letterSpacing: "0.14em", color: mix(fg, bg, 0.25), textTransform: "uppercase" }, point.label || String(index + 1).padStart(2, "0")),
           box({ marginTop: 10, fontFamily: spec.brand.heading, fontWeight: spec.brand.headingWeight === 400 ? 400 : 700, fontSize: fitSize(point.text, { width: width - 48, lines: 3, max: 38, min: 24, font: spec.brand.heading, weight: 700 }), lineHeight: 1.15, color: fg }, point.text));
       })),
     Footer({ spec, assets, p }),

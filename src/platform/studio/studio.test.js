@@ -152,3 +152,26 @@ test("sheet: a row with a saved picture and no text gets the text for its app; t
   assert.equal(values[1][5], "LI text");
   assert.equal(values[2][7], "YT title");
 });
+
+test("a dark green and gold logo is a green brand (the green isn't taken for the text colour)", () => {
+  const pixels = [];
+  for (let i = 0; i < 500; i += 1) pixels.push(16, 61, 38, 255); // deep green
+  for (let i = 0; i < 160; i += 1) pixels.push(196, 140, 30, 255); // gold
+  for (let i = 0; i < 80; i += 1) pixels.push(10, 10, 10, 255); // black
+  for (let i = 0; i < 600; i += 1) pixels.push(255, 255, 255, 255);
+  const colours = coloursFromPalette(paletteFromPixels(pixels));
+  assert.equal(colours.primary.toUpperCase(), "#103D26");
+  assert.equal(colours.accent.toUpperCase(), "#C48C1E");
+  assert.notEqual(colours.ink, colours.primary);
+});
+
+test("the owner's idea leads, and the AI may describe a photo of what it names", async () => {
+  const { contentPrompt, readContent } = await import("./studio-model.js");
+  const prompt = contentPrompt({ business: { name: "Bella Cucina", profile: { city: "Austin" } }, skill: "# Bella Cucina\nItalian.", kind: "brand", idea: "Idly, dosa, vada, fruite jucie are ready" });
+  assert.match(prompt, /IS the topic/);
+  assert.match(prompt, /Idly, dosa, vada/);
+  assert.match(prompt, /"picture"/);
+  assert.doesNotMatch(contentPrompt({ business: { name: "B", profile: {} }, skill: "", kind: "brand", idea: "x", hasPhoto: true }), /"picture": if/);
+  const words = readContent({ headline: "Hot idly and dosa now", captions: { instagram: "Ready!" }, picture: "Idli, dosa and vada on a banana leaf" });
+  assert.equal(words.picture, "Idli, dosa and vada on a banana leaf");
+});

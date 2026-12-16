@@ -137,7 +137,8 @@ export function paletteFromPixels(pixels, { max = 4 } = {}) {
     const rgb = [pixels[at], pixels[at + 1], pixels[at + 2]];
     const { h, s, l } = hsl(rgbToHex(rgb));
     if (l > 0.92 || (s < 0.14 && l > 0.22)) continue; // white and greys (dark greys stay: they can be the ink)
-    const key = l <= 0.16 ? "dark" : `${Math.round(h / 20) % 18}:${l < 0.4 ? 0 : l < 0.7 ? 1 : 2}`;
+    // Near-black is one "dark"; a deep but clearly coloured shade (a dark green, a navy) keeps its hue.
+    const key = l <= 0.16 && s < 0.35 ? "dark" : `${Math.round(h / 20) % 18}:${l < 0.4 ? 0 : l < 0.7 ? 1 : 2}`;
     const bucket = buckets.get(key) || { weight: 0, best: null, bestScore: -1 };
     bucket.weight += 1 + s * 3;
     const score = s * (1 - Math.abs(l - 0.5));
@@ -159,10 +160,13 @@ function colourDistance(a, b) {
   return Math.sqrt(x.reduce((total, part, index) => total + (part - y[index]) ** 2, 0));
 }
 
+const primaryOf = (colourful) => colourful[0] || "";
+
 /** Brand colours from a logo's palette: the most colourful main shade, a second one, ink and paper. */
 export function coloursFromPalette(palette = [], fallback = DEFAULT_COLOURS) {
-  const colourful = palette.filter((hex) => hsl(hex).s >= 0.25 && hsl(hex).l > 0.12 && hsl(hex).l < 0.85);
-  const darks = palette.filter((hex) => hsl(hex).l <= 0.22);
+  // The logo's most used colour leads, even a deep one (a dark green logo is a green brand, not a brown one).
+  const colourful = palette.filter((hex) => hsl(hex).s >= 0.25 && hsl(hex).l > 0.07 && hsl(hex).l < 0.85);
+  const darks = palette.filter((hex) => hsl(hex).l <= 0.22 && hex !== primaryOf(colourful));
   const primary = colourful[0] || darks[0] || fallback.primary;
   // The accent: another colour of the logo, else a warm gold that suits most colours.
   const hueGap = (a, b) => {
@@ -172,7 +176,7 @@ export function coloursFromPalette(palette = [], fallback = DEFAULT_COLOURS) {
   const accent = colourful.find((hex) => hueGap(hex, primary) > 40 && colourDistance(hex, primary) > 90)
     || colourful.find((hex) => colourDistance(hex, primary) > 90)
     || (colourDistance(primary, "#F2B52C") > 90 ? "#F2B52C" : "#2E7D6B");
-  const ink = darks[0] && darks[0] !== primary ? darks[0] : mix(primary, "#000000", 0.78);
+  const ink = darks[0] && darks[0] !== primary && hsl(darks[0]).s < 0.35 ? darks[0] : mix(primary, "#000000", 0.78);
   const paper = mix(primary, "#FFFFFF", 0.95);
   return { primary, accent, ink, paper };
 }
@@ -225,7 +229,7 @@ export function cleanBrand(input = {}, current = {}) {
     if (input.colours?.[key] !== undefined) colours[key] = cleanHex(input.colours[key], colours[key]);
   }
   const handle = input.handle !== undefined ? text(input.handle, 40).replace(/\s+/g, "").replace(/^@*/, "") : base.handle;
-  const logo = base.logo ? { ...base.logo } : null;
+  const logo = base.logo ? { ...base.logo, palette: (Array.isArray(base.logo.palette) ? base.logo.palette : []).map((hex) => cleanHex(hex)).filter(Boolean).slice(0, 4) } : null;
   if (logo && input.logoShowsName !== undefined) logo.showsName = Boolean(input.logoShowsName);
   return {
     ready: input.ready !== undefined ? Boolean(input.ready) : Boolean(base.ready),

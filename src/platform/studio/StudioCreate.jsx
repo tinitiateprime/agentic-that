@@ -17,8 +17,8 @@ import {
 } from "lucide-react";
 import { FaFacebook, FaGoogle, FaGoogleDrive, FaInstagram, FaLinkedin, FaXTwitter, FaYoutube } from "react-icons/fa6";
 import BrandKit, { logoUrl } from "./BrandKit";
-import { KIND_LABELS, LAYOUTS, stylesFor, THEME_LABELS } from "./brand-model";
-import { CAPTION_LIMITS, describeReference, formatSeconds, nextDesign, parseReference } from "./studio-model";
+import { coloursFromPalette, KIND_LABELS, LAYOUTS, stylesFor, THEME_LABELS } from "./brand-model";
+import { CAPTION_LIMITS, describeReference, firstDesigns, formatSeconds, nextDesign, parseReference } from "./studio-model";
 import { fileKind, photoDataUrl, renderDesignUrl, studioApi, uploadVideoToDrive, videoFrames } from "./studio-client";
 import personaStyles from "../personas/personas.module.css";
 import styles from "./studio.module.css";
@@ -76,9 +76,31 @@ export default function StudioCreate({ business }) {
 
 // ---------------------------------------------------------------------------
 
-function BrandStrip({ business, overview, onEdit }) {
+const hexDistance = (a, b) => {
+  const parts = (hex) => [1, 3, 5].map((at) => parseInt(String(hex).slice(at, at + 2), 16) || 0);
+  const [x, y] = [parts(a), parts(b)];
+  return Math.sqrt(x.reduce((total, part, index) => total + (part - y[index]) ** 2, 0));
+};
+
+function BrandStrip({ business, overview, onEdit, onOverview }) {
   const { brand } = overview;
+  const [busy, setBusy] = useState(false);
+  const fromLogo = brand.logo?.palette?.length ? coloursFromPalette(brand.logo.palette, brand.colours) : null;
+  const differs = fromLogo && (hexDistance(fromLogo.primary, brand.colours.primary) > 60 || hexDistance(fromLogo.accent, brand.colours.accent) > 60);
+  const useLogoColours = async () => {
+    setBusy(true);
+    try { onOverview(await studioApi(business.id, "/brand", { method: "POST", body: { colours: fromLogo } })); } finally { setBusy(false); }
+  };
   return (
+    <>
+    {differs && (
+      <div className={cx(personaStyles.notice, personaStyles.warn)} style={{ alignItems: "center", margin: 0 }}>
+        <Palette size={16} />
+        <span className={styles.grow}>Your posts don&apos;t use your logo&apos;s colours.</span>
+        <span className={styles.swatches}>{["primary", "accent"].map((key) => <span key={key} className={styles.swatch} style={{ background: fromLogo[key] }} title={fromLogo[key]} />)}</span>
+        <button type="button" className={personaStyles.secondary} disabled={busy} onClick={() => void useLogoColours()}>{busy ? <Loader2 className={personaStyles.spin} size={15} /> : <Check size={15} />}Use my logo&apos;s colours</button>
+      </div>
+    )}
     <div className={styles.strip}>
       <span className={styles.stripLogo}>
         {brand.logo ? <img src={logoUrl(business.id, brand.logo.version)} alt="" /> : <b style={{ color: brand.colours.primary }}>{initials(business.name)}</b>}
@@ -90,6 +112,7 @@ function BrandStrip({ business, overview, onEdit }) {
       <span className={styles.swatches}>{["primary", "accent", "ink", "paper"].map((key) => <span key={key} className={styles.swatch} style={{ background: brand.colours[key] }} title={brand.colours[key]} />)}</span>
       <button type="button" className={personaStyles.secondary} onClick={onEdit}><Palette size={15} />Edit brand kit</button>
     </div>
+    </>
   );
 }
 
@@ -111,6 +134,9 @@ function Maker({ business, overview, onOverview, onEditKit }) {
   const [stage, setStage] = useState(0);
   const [post, setPost] = useState(null);
   const [postMedia, setPostMedia] = useState(null);
+  const [aiPicture, setAiPicture] = useState(true);
+  const [usedIdea, setUsedIdea] = useState("");
+  const [picturing, setPicturing] = useState(false);
   const [content, setContent] = useState(null);
   const [captions, setCaptions] = useState(null);
   const [designs, setDesigns] = useState([]);
@@ -230,7 +256,7 @@ function Maker({ business, overview, onOverview, onEditKit }) {
       const result = await studioApi(business.id, "/create", {
         method: "POST",
         body: {
-          who, kind, styleId: style?.id || "", idea,
+          who, kind, styleId: style?.id || "", idea, aiPicture: start !== "media" && aiPicture,
           photo: start === "media" && media?.kind === "photo" ? media.photo : undefined,
           frames: start === "media" && media?.kind === "video" ? media.frames : undefined,
           reference: parsedReference ? { link: reference.link, time: reference.from ? `${reference.from}${reference.to ? ` to ${reference.to}` : ""}` : "", note: reference.note, use: reference.use, image: reference.image || undefined } : undefined,
@@ -248,7 +274,14 @@ function Maker({ business, overview, onOverview, onEditKit }) {
       setPicked(fresh.length ? [fresh[0].key] : []);
       setApp("instagram");
       setNotes(result.notes || []);
+      setUsedIdea(idea);
       window.setTimeout(() => results.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+      if (result.post.picture) {
+        // A picture of what the post is about comes next; the designs wait for it.
+        setMaking(false);
+        await makePicture(result.post, fresh);
+        return;
+      }
       const photo = used?.kind === "photo" ? used.photo : used?.kind === "video" ? used.cover : "";
       fresh.forEach((item) => void draw(item.key, item.spec, photo));
     } catch (reason) {
@@ -256,6 +289,29 @@ function Maker({ business, overview, onOverview, onEditKit }) {
     } finally {
       window.clearInterval(timer);
       setMaking(false);
+    }
+  };
+
+  // The AI's photo of the things the post names (dishes, products), then designs made around it.
+  const makePicture = async (forPost, current) => {
+    setPicturing(true);
+    try {
+      const { photo } = await studioApi(business.id, "/picture", { method: "POST", body: { picture: forPost.picture, kind: forPost.kind } });
+      const media = { kind: "photo", photo, preview: photo, name: "AI picture", ai: true };
+      const base = current[0].spec;
+      const fresh = firstDesigns(forPost.photoChoices).map((choice, index) => ({
+        key: `${Date.now()}-p${index}`, spec: { ...base, content: drawn.current || base.content, layout: choice.layout, theme: choice.theme, photo: true }, url: "", loading: true, error: "",
+      }));
+      setPostMedia(media);
+      setPost((value) => (value ? { ...value, choices: forPost.photoChoices } : value));
+      setDesigns(fresh);
+      setPicked(fresh.length ? [fresh[0].key] : []);
+      fresh.forEach((item) => void draw(item.key, item.spec, photo));
+    } catch (reason) {
+      setNotes([`${reason.message}`]);
+      current.forEach((item) => void draw(item.key, item.spec, ""));
+    } finally {
+      setPicturing(false);
     }
   };
 
@@ -331,10 +387,11 @@ function Maker({ business, overview, onOverview, onEditKit }) {
       : `No logo, no business name, no brand colours: just ${firstName(person?.name) || "them"}.`;
   const captionApps = APPS.filter(([id]) => id !== "google" || kind === "brand");
   const isVideo = postMedia?.kind === "video";
+  const ideaChanged = Boolean(post) && start !== "media" && idea.trim() !== usedIdea.trim();
 
   return (
     <div className={styles.page}>
-      <BrandStrip business={business} overview={overview} onEdit={onEditKit} />
+      <BrandStrip business={business} overview={overview} onEdit={onEditKit} onOverview={onOverview} />
 
       {/* 1 · Who */}
       <section className={styles.panel}>
@@ -431,6 +488,12 @@ function Maker({ business, overview, onOverview, onEditKit }) {
             <input id="studio-about" className={styles.input} value={idea} maxLength={600} placeholder="Like “our new weekend thali” or “first day of the batch”" onChange={(event) => setIdea(event.target.value)} />
           </div>
         )}
+        {start !== "media" && (
+          <label className={styles.check} style={{ marginTop: 12 }}>
+            <input type="checkbox" checked={aiPicture} onChange={(event) => setAiPicture(event.target.checked)} />
+            <ImagePlus size={15} />Make an AI photo of what I mention (dishes, products, a place). For the real thing, use “My photo or video”.
+          </label>
+        )}
         {start === "idea" && (
           <div className={styles.area}>
             <textarea className={styles.textarea} value={idea} maxLength={600} placeholder={kind === "personal" ? "Like “what I learned from my first month”" : kind === "niche" ? "Like “one project beats ten certificates”" : "Like “our weekend thali is back” or “why freshers should build one project”"} onChange={(event) => setIdea(event.target.value)} />
@@ -513,10 +576,12 @@ function Maker({ business, overview, onOverview, onEditKit }) {
 
         {problem && <p className={cx(personaStyles.notice, personaStyles.bad)} role="alert" style={{ marginTop: 14 }}>{problem}</p>}
         <div className={styles.makeRow}>
-          <button type="button" className={styles.make} disabled={making || mediaBusy} onClick={() => void make()}>
+          <button type="button" className={styles.make} disabled={making || mediaBusy || picturing} onClick={() => void make()}>
             {making ? <Loader2 className={personaStyles.spin} size={18} /> : <Sparkles size={18} />}{post ? "Make new designs" : "Make 3 designs"}
           </button>
           {making && <span className={styles.working} role="status">{STAGES[stage]}</span>}
+          {!making && picturing && <span className={styles.working} role="status">Making the picture…</span>}
+          {!making && !picturing && ideaChanged && <span className={styles.working}>Your idea changed: press “Make new designs” to use it.</span>}
         </div>
       </section>
 
@@ -532,6 +597,14 @@ function Maker({ business, overview, onOverview, onEditKit }) {
             <button type="button" className={personaStyles.secondary} onClick={addDesign}><Plus size={15} />More designs</button>
           </div>
           {notes.map((text) => <p key={text} className={cx(personaStyles.notice, personaStyles.warn)}>{text}</p>)}
+          {picturing && <p className={personaStyles.notice}><Loader2 className={personaStyles.spin} size={16} />Making a picture of what your post is about, then the designs. About 15 seconds.</p>}
+          {postMedia?.ai && !picturing && (
+            <div className={styles.picked} style={{ marginBottom: 14 }}>
+              <img src={postMedia.photo} alt="The AI picture used in the designs" />
+              <div className={styles.grow}><strong>AI picture</strong><small>Made from your idea. For your real dishes or products, use “My photo or video”.</small></div>
+              <button type="button" className={personaStyles.secondary} onClick={() => void makePicture({ ...post, photoChoices: post.choices }, designs)}><RefreshCw size={14} />Another picture</button>
+            </div>
+          )}
 
           <div className={styles.designs}>
             {designs.map((item) => {
@@ -542,9 +615,10 @@ function Maker({ business, overview, onOverview, onEditKit }) {
                     {item.url && <img src={item.url} alt={`${LAYOUTS[item.spec.layout]?.label || "Design"} design`} />}
                     {item.loading && <span className={styles.shimmer} />}
                   </button>
-                  <span className={styles.pick}>{isPicked && <Check size={16} strokeWidth={3} />}</span>
                   <div className={styles.designFoot}>
-                    <span>{LAYOUTS[item.spec.layout]?.label} · {THEME_LABELS[item.spec.theme]}</span>
+                    <button type="button" className={styles.pick} onClick={() => togglePick(item.key)} aria-hidden="true" tabIndex={-1}>
+                      <i>{isPicked && <Check size={13} strokeWidth={3} />}</i>{LAYOUTS[item.spec.layout]?.label} · {THEME_LABELS[item.spec.theme]}
+                    </button>
                     <button type="button" className={styles.iconButton} disabled={item.loading} onClick={() => another(item.key)} title="Another design"><Shuffle size={14} />Another</button>
                   </div>
                   {item.error && <small className={styles.hint} style={{ color: "#b42318" }}>{item.error}</small>}
