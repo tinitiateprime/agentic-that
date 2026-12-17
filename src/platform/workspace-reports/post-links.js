@@ -15,6 +15,14 @@ export function linkedinPublicPage(target) {
   return match ? `https://www.linkedin.com/company/${match[1]}/` : "";
 }
 
+const PUBLISHING_PLATFORMS = new Set(["instagram", "facebook", "x", "youtube", "linkedin", "reddit"]);
+
+/** Publishing, opened at one post's result. "" for a platform Publishing doesn't have. */
+export function publishingPostHref(platform, postId) {
+  if (!PUBLISHING_PLATFORMS.has(platform) || !postId) return "";
+  return `/publishing?platform=${platform}&post=${encodeURIComponent(postId)}`;
+}
+
 /** Two captions are the same post when the shorter one's opening words match the other's. */
 export function sameText(left, right) {
   const a = normal(left);

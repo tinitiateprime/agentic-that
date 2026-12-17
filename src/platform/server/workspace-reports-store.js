@@ -1,13 +1,15 @@
 import { OPERATIONAL_ROLE_CATALOG } from "../access-catalog.js";
-import { principalHasAccess } from "./access-control.js";
+import { principalHasAccess, principalHasCapability } from "./access-control.js";
 import { getPlatformSql } from "./auth-store.js";
 import { publishedPostUrl, publishingWorkspaceSnapshot } from "./publishing-central-store.js";
-import { attachPostLinks, linkedinPublicPage } from "../workspace-reports/post-links.js";
+import { attachPostLinks, linkedinPublicPage, publishingPostHref } from "../workspace-reports/post-links.js";
 
 const RANGE_DAYS = new Set([7, 30, 90]);
 const DAY_MS = 24 * 60 * 60 * 1000;
 const FEED_LIMIT = 200;
 const LIST_LIMIT = 500;
+// The longest caption any platform takes (YouTube), so a post can be shown as it was sent.
+const CAPTION_LIMIT = 5000;
 const SCAN_MODES = {
   profile_url: "Profile link", post_url: "Post link", hashtag: "Hashtag", keyword: "Keyword",
   username: "Profile", profile: "Profile", page: "Page", search: "Search", location: "Location",
@@ -61,10 +63,10 @@ export function summarizePosts({ uploads = [], accounts = [], principal, sinceMs
       const when = state === "published" ? upload.postedAt : state === "scheduled" ? upload.scheduledAt : state === "failed" ? (upload.updatedAt || upload.uploadedAt) : upload.uploadedAt;
       const mimeType = String(upload.mimeType || "");
       const format = upload.postFormat || (mimeType.startsWith("video/") ? "video" : mimeType.startsWith("image/") ? "image" : "text");
-      // Pictures are shown only to people whose role can open that platform's
-      // media; the media address checks this again when it is loaded.
-      const preview = format === "image" && upload.fileName && principalHasAccess(principal, `publishing.${upload.platform}`, "view")
-        ? `/api/publishing/media/${encodeURIComponent(upload.fileName)}` : null;
+      // Media and the Publishing link are given only to people whose role can
+      // open that platform; both addresses check this again when they are loaded.
+      const canOpen = principalHasCapability(principal, "publishing.view") && principalHasAccess(principal, `publishing.${upload.platform}`, "view");
+      const media = canOpen && format !== "text" && upload.fileName ? `/api/publishing/media/${encodeURIComponent(upload.fileName)}` : null;
       return {
         id: String(upload.id),
         platform: String(upload.platform || ""),
@@ -72,8 +74,11 @@ export function summarizePosts({ uploads = [], accounts = [], principal, sinceMs
         account: accountNames.get(upload.accountId) || "",
         format,
         title: String(upload.title || "").slice(0, 200),
-        caption: String(upload.caption || "").slice(0, 600),
-        preview,
+        caption: String(upload.caption || "").slice(0, CAPTION_LIMIT),
+        preview: format === "image" ? media : null,
+        media,
+        mediaHidden: !canOpen && format !== "text",
+        publishingHref: canOpen ? publishingPostHref(String(upload.platform || ""), String(upload.id)) : "",
         userId: upload.createdByUserId ? String(upload.createdByUserId) : null,
         createdBy: nameFor(upload.createdByUserId, upload.createdByName),
         state,
@@ -159,7 +164,7 @@ export async function workspaceActivityReport(principal, { days } = {}) {
 
   for (const upload of publishing.uploads || []) {
     const platform = platformLabel(upload.platform);
-    const actor = { userId: upload.createdByUserId, actorName: nameFor(upload.createdByUserId, upload.createdByName) };
+    const actor = { userId: upload.createdByUserId, actorName: nameFor(upload.createdByUserId, upload.createdByName), postId: String(upload.id) };
     push({ ...actor, id: `${upload.id}:created`, at: upload.uploadedAt, product: "publishing", kind: "postsCreated",
       label: upload.scheduledAt ? `scheduled ${withArticle(platform)} post` : `created ${withArticle(platform)} post`, outcome: "in_progress" });
     if (upload.status === "posted" && upload.postedAt) {

@@ -3,7 +3,7 @@
 import { BarChart3, CheckCircle2, Clock3, Download, MessagesSquare, Search, SquarePen, TriangleAlert, Users } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { CompanyTile } from "@platform/CompanySwitcher";
-import { MessagesReport, PostsReport, ScansReport, downloadCsv, messageCsv, postCsv, scanCsv } from "./ServiceReports";
+import { MessagesReport, PostDialog, PostsReport, ScansReport, downloadCsv, messageCsv, postCsv, scanCsv } from "./ServiceReports";
 
 const RANGES = [7, 30, 90];
 const TABS = [
@@ -130,6 +130,8 @@ export default function WorkspaceReports({ initialReport, currentUserId, workspa
   const [person, setPerson] = useState("all");
   const [product, setProduct] = useState("all");
   const [tab, setTab] = useState("overview");
+  const [openPost, setOpenPost] = useState(null);
+  const postById = useMemo(() => new Map(report.posts.map((post) => [post.id, post])), [report.posts]);
   const filteredRef = useRef(null);
 
   async function changeRange(days) {
@@ -197,7 +199,7 @@ export default function WorkspaceReports({ initialReport, currentUserId, workspa
         })}
       </nav>
 
-      {tab === "posts" && <PostsReport key={`posts-${report.rangeDays}`} posts={report.posts} platforms={report.postPlatforms} filteredRef={filteredRef} />}
+      {tab === "posts" && <PostsReport key={`posts-${report.rangeDays}`} posts={report.posts} platforms={report.postPlatforms} filteredRef={filteredRef} onOpenPost={setOpenPost} />}
       {tab === "research" && <ScansReport key={`scans-${report.rangeDays}`} scans={report.scans} filteredRef={filteredRef} />}
       {tab === "groups" && <MessagesReport key={`messages-${report.rangeDays}`} messages={report.groupMessages} filteredRef={filteredRef} />}
 
@@ -275,6 +277,7 @@ export default function WorkspaceReports({ initialReport, currentUserId, workspa
                 <div>
                   <p><strong>{event.actorName}</strong> {event.label}</p>
                   {event.detail && <small className="report-detail">{event.detail}</small>}
+                  {postById.has(event.postId) && <button type="button" className="report-feed-link" onClick={() => setOpenPost(postById.get(event.postId))}>View post</button>}
                 </div>
                 <span className={`report-outcome ${event.outcome}`}>
                   {event.outcome === "failed" ? <><TriangleAlert size={13} />Failed</> : event.outcome === "in_progress" ? <><Clock3 size={13} />In progress</> : <><CheckCircle2 size={13} />Done</>}
@@ -288,6 +291,8 @@ export default function WorkspaceReports({ initialReport, currentUserId, workspa
         )}
       </section>
       </>}
+
+      {openPost && <PostDialog post={openPost} onClose={() => setOpenPost(null)} />}
     </main>
   );
 }

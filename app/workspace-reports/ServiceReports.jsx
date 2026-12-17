@@ -1,7 +1,8 @@
 "use client";
 
-import { AtSign, CalendarClock, CheckCircle2, Clock3, ExternalLink, FileText, Film, ImageIcon, MessagesSquare, Search, TriangleAlert, UserRound } from "lucide-react";
-import { useMemo, useState } from "react";
+import { AtSign, CalendarClock, CheckCircle2, Clock3, ExternalLink, Eye, FileText, Film, ImageIcon, MessagesSquare, Search, SquarePen, TriangleAlert, UserRound, X } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useMemo, useRef, useState } from "react";
 import PlatformLogo from "@platform/PlatformLogo";
 
 const PAGE = 30;
@@ -45,9 +46,9 @@ const SCAN_STATES = {
 };
 
 export const postCsv = (posts) => toCsv(
-  ["When", "Status", "Platform", "Account", "Created by", "Title", "Caption", "Created", "Scheduled for", "Published", "Failure reason"],
+  ["When", "Status", "Platform", "Account", "Created by", "Title", "Caption", "Created", "Scheduled for", "Published", "Failure reason", "Post link"],
   posts.map((post) => [post.at, POST_STATES[post.state].label, post.platformLabel, post.account, post.createdBy, post.title, post.caption,
-    post.createdAt, post.scheduledAt, post.publishedAt, post.failureReason]),
+    post.createdAt, post.scheduledAt, post.publishedAt, post.failureReason, post.linkKind === "post" ? post.link : ""]),
 );
 export const scanCsv = (scans) => toCsv(
   ["When", "Status", "Platform", "Type", "Search", "Results", "Run by", "Finished", "Error"],
@@ -118,7 +119,73 @@ function Caption({ post }) {
   );
 }
 
-export function PostsReport({ posts, platforms, filteredRef }) {
+// The post's address on its platform, or the Page it went out on when the exact address isn't known.
+function PlatformLink({ post }) {
+  if (!post.link) return null;
+  return (
+    <a className="report-open" href={post.link} target="_blank" rel="noopener noreferrer"
+      title={post.linkKind === "post" ? `Open this post on ${post.platformLabel}` : `This post's exact link isn't known yet; open ${post.account || "the account"} on ${post.platformLabel}`}>
+      {post.linkKind === "post" ? "Open post" : `Open on ${post.platformLabel}`}<ExternalLink size={13} />
+    </a>
+  );
+}
+
+function PostMedia({ post }) {
+  const [broken, setBroken] = useState(false);
+  if (post.format === "text") return null;
+  if (post.mediaHidden) return <p className="report-post-nomedia">Your role can&apos;t open {post.platformLabel} media in Publishing.</p>;
+  const kind = post.format === "video" ? "video" : "picture";
+  if (!post.media) return <p className="report-post-nomedia">There is no {kind} stored for this post.</p>;
+  if (broken) return <p className="report-post-nomedia">The {kind} couldn&apos;t be loaded here.</p>;
+  return post.format === "video"
+    ? <video className="report-post-media" src={post.media} controls preload="metadata" playsInline onError={() => setBroken(true)} />
+    : <img className="report-post-media" src={post.media} alt="The picture in this post" onError={() => setBroken(true)} />;
+}
+
+/** The post as it was sent, with links to it on its platform and in Publishing. */
+export function PostDialog({ post, onClose }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+  const dates = [
+    ["Created", post.createdAt],
+    ["Scheduled for", post.scheduledAt],
+    ["Published", post.publishedAt],
+  ].filter(([, value]) => value);
+
+  return (
+    <dialog ref={ref} className="report-dialog" aria-labelledby="report-dialog-title" onClose={onClose}
+      onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+      <div className="report-dialog-body">
+        <header>
+          <PlatformLogo platform={post.platform} label={post.platformLabel} size={26} />
+          <div>
+            <h2 id="report-dialog-title">{post.platformLabel} post</h2>
+            <small>{post.account ? `${post.account} · ` : ""}by {post.createdBy}</small>
+          </div>
+          <StatePill state={POST_STATES[post.state]} />
+          <button type="button" className="report-dialog-close" onClick={() => ref.current?.close()} aria-label="Close"><X size={18} /></button>
+        </header>
+        <PostMedia key={post.id} post={post} />
+        {post.title && <strong className="report-post-title">{post.title}</strong>}
+        <p className={`report-dialog-caption ${post.caption ? "" : "muted"}`}>{post.caption || "No caption"}</p>
+        {post.failureReason && <p className="report-dialog-failure"><TriangleAlert size={15} />{post.failureReason}</p>}
+        <dl>{dates.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{fullDate(value)}</dd></div>)}</dl>
+        {post.state === "published" && post.linkKind !== "post" && <p className="report-dialog-note">This post&apos;s own link on {post.platformLabel} isn&apos;t known.</p>}
+        {(post.link || post.publishingHref) && (
+          <footer>
+            <PlatformLink post={post} />
+            {post.publishingHref && <Link className="report-open primary" href={post.publishingHref}><SquarePen size={14} />Open in Publishing</Link>}
+          </footer>
+        )}
+      </div>
+    </dialog>
+  );
+}
+
+export function PostsReport({ posts, platforms, filteredRef, onOpenPost }) {
   const [query, setQuery] = useState("");
   const [person, setPerson] = useState("all");
   const [platform, setPlatform] = useState("all");
@@ -175,7 +242,7 @@ export function PostsReport({ posts, platforms, filteredRef }) {
               const status = POST_STATES[post.state];
               return (
                 <li key={post.id}>
-                  <PostThumb post={post} />
+                  <button type="button" className="report-thumb-button" onClick={() => onOpenPost(post)} aria-label={`View this ${post.platformLabel} post`}><PostThumb post={post} /></button>
                   <div className="report-post-body">
                     {post.title && <strong className="report-post-title">{post.title}</strong>}
                     <Caption post={post} />
@@ -189,12 +256,8 @@ export function PostsReport({ posts, platforms, filteredRef }) {
                   <div className="report-post-side">
                     <StatePill state={status} />
                     <time dateTime={post.at}>{status.time} {fullDate(post.at)}</time>
-                    {post.link && (
-                      <a className="report-open" href={post.link} target="_blank" rel="noopener noreferrer"
-                        title={post.linkKind === "post" ? `Open this post on ${post.platformLabel}` : `This post's exact link isn't known yet; open ${post.account || "the account"} on ${post.platformLabel}`}>
-                        {post.linkKind === "post" ? "Open post" : `Open on ${post.platformLabel}`}<ExternalLink size={13} />
-                      </a>
-                    )}
+                    <button type="button" className="report-open" onClick={() => onOpenPost(post)}><Eye size={14} />View post</button>
+                    <PlatformLink post={post} />
                   </div>
                 </li>
               );
