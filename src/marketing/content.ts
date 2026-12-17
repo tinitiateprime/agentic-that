@@ -23,7 +23,8 @@ import {
 export type NavLink = { label: string; href: string };
 
 export const NAV_LINKS: NavLink[] = [
-  { label: "Store", href: "/apps" },
+  { label: "Store", href: "/apps/all" },
+  { label: "Biz studio", href: "/personas" },
   { label: "Scraping", href: "#capabilities" },
   { label: "Publishing", href: "#capabilities" },
   { label: "Messaging", href: "#capabilities" },

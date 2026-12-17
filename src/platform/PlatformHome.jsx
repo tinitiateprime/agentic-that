@@ -123,7 +123,8 @@ const engagementShowcaseFeatures = [
 ];
 
 const navItems = [
-  { label: "Store", href: "/apps" },
+  { label: "Store", href: "/apps/all" },
+  { label: "Biz studio", href: "/personas" },
   { label: "Messaging", href: "#messaging" },
   { label: "Publishing", href: "#publishing" },
   { label: "Scraping", href: "#scraping" },
@@ -2938,7 +2939,7 @@ function PlatformHome({ initialUser = null, initialAuthMode = "", initialNextPat
           </p>
 
           <div className="hero-cta-row">
-            <a href="/apps" className="hero-primary-cta">Explore the Store</a>
+            <a href="/apps/all" className="hero-primary-cta">Explore the Store</a>
             <a href="#system-visual" className="hero-secondary-cta">
               <Play aria-hidden="true" /> Watch the system run
             </a>
