@@ -166,6 +166,8 @@
 .drive { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 16px; border: 1px solid #111827; border-radius: 12px; background: #111827; color: #fff; font-size: 14px; font-weight: 750; cursor: pointer; }
 .drive:disabled { opacity: .5; cursor: not-allowed; }
 .drive svg { color: #facc15; }
+/* As a link (Open the folder in Drive): the page frame gives links the text colour around them, which hid the words on the dark button. */
+.done a.drive { color: #fff; }
 
 .done { display: grid; gap: 12px; padding: 18px; border: 1px solid #b9e3cc; border-radius: 16px; background: #f1faf5; }
 .done h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: #14532d; font-size: 16px; }
